@@ -5,6 +5,25 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.2.2] - 2026-11-29
+
+### Fixed
+- **Windows Hover Opening Stuttering** (`src/platform/windows_overlay.rs`, `src/ui/soft_render.rs`):
+  - Replaced quantized `SetTimer(8)` + `GetMessageW` blocking during active animations with `DwmFlush()` VSync pacing (with `8 ms` sleep fallback) and coalesced consecutive `WM_MOUSEMOVE` events.
+  - Added `LayeredDib::ensure_capacity` + `SoftCanvas::rasterize_with_stride` so the Win32 DIB buffer is reused across expanding/collapsing frames without per-frame `CreateDIBSection` reallocations.
+  - Optimized `SoftCanvas` (`rasterize_triangle` incremental edge stepping, scanline early-exit, opaque solid-color fast path, and `SoftTexture::sample` 1D vertical gradient fast path).
+- **Ghosted / Shadowed Music Lyrics Font** (`src/ui/mod.rs`): Removed the two-pass horizontal `±spread` overdraw in `render_blurred_aligned_text` so inactive lyric lines render as a single crisp faded pass without double-vision ghosting.
+- **Media Transport Button Alignment** (`src/ui/mod.rs`, `src/ui/icons.rs`): Replaced `ui.horizontal` with `ui.allocate_ui_with_layout(..., Layout::left_to_right(Align::Center), ...)` and `item_spacing.x = 0.0` + explicit equal `gap` spacing across `Shuffle`, `Previous`, `Play/Pause`, `Next`, and `Repeat`, and made `IconKind::Shuffle` horizontally symmetric.
+
+### Changed
+- Release metadata and User-Agent strings bumped to **`0.2.2`** across `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, and `README.md`.
+
+### Measured
+- `cargo test` **71 passed**, `cargo clippy --all-targets -- -D warnings` clean, `cargo build --release` clean.
+- Windows release RAM (`Get-Process`): overlay `--demo` **45.25 MB WorkingSet / 13.89 MB Private**; `--settings` **24.83 MB WorkingSet / 5.89 MB Private**. Target `< 10 MB` is met on Settings Private Bytes, not yet on WorkingSet or Overlay Private Bytes.
+
+---
+
 ## [0.2.1] - 2026-11-28
 
 ### Added

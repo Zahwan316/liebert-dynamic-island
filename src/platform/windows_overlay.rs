@@ -12,7 +12,7 @@ use egui::{
 };
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
 use windows::Win32::Graphics::Dwm::{
-    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute,
+    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmFlush, DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
@@ -93,11 +93,12 @@ unsafe extern "system" fn layered_wnd_proc(
         let state = unsafe { &mut *ptr };
         match msg {
             WM_MOUSEMOVE => {
-                state
-                    .pending_events
-                    .push(Event::PointerMoved(lparam_to_logical_pos(
-                        lparam, state.ppp,
-                    )));
+                let pos = lparam_to_logical_pos(lparam, state.ppp);
+                if let Some(Event::PointerMoved(last)) = state.pending_events.last_mut() {
+                    *last = pos;
+                } else {
+                    state.pending_events.push(Event::PointerMoved(pos));
+                }
                 state.needs_redraw = true;
                 return LRESULT(0);
             }
@@ -224,10 +225,31 @@ impl LayeredDib {
         })
     }
 
-    fn ensure_size(&mut self, screen_dc: HDC, w: u32, h: u32) -> Result<&mut [u8], String> {
+    fn ensure_capacity(
+        &mut self,
+        screen_dc: HDC,
+        w: u32,
+        h: u32,
+        allow_shrink: bool,
+    ) -> Result<(&mut [u8], usize), String> {
         let w = w.max(1);
         let h = h.max(1);
-        if self.width != w || self.height != h || self.bmp.is_invalid() || self.bits.is_null() {
+        let has_valid = !self.bmp.is_invalid() && !self.bits.is_null();
+        let too_small = self.width < w || self.height < h;
+        let should_shrink = allow_shrink
+            && has_valid
+            && !too_small
+            && (u64::from(self.width) * u64::from(self.height)) > (u64::from(w) * u64::from(h) * 2);
+
+        if !has_valid || too_small || should_shrink {
+            let (alloc_w, alloc_h) = if should_shrink {
+                (w, h)
+            } else {
+                (
+                    w.max(self.width).next_multiple_of(128),
+                    h.max(self.height).next_multiple_of(64),
+                )
+            };
             if !self.old_bmp.is_invalid() {
                 unsafe {
                     SelectObject(self.mem_dc, self.old_bmp);
@@ -245,9 +267,9 @@ impl LayeredDib {
             let bmi = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
                     biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: w as i32,
+                    biWidth: alloc_w as i32,
                     // Negative height selects top-down DIB rows matching SoftCanvas scanlines.
-                    biHeight: -(h as i32),
+                    biHeight: -(alloc_h as i32),
                     biPlanes: 1,
                     biBitCount: 32,
                     biCompression: BI_RGB.0,
@@ -273,11 +295,14 @@ impl LayeredDib {
             self.old_bmp = unsafe { SelectObject(self.mem_dc, HGDIOBJ(bmp.0)) };
             self.bmp = bmp;
             self.bits = raw_bits as *mut u8;
-            self.width = w;
-            self.height = h;
+            self.width = alloc_w;
+            self.height = alloc_h;
         }
-        let byte_len = (w as usize) * (h as usize) * 4;
-        Ok(unsafe { std::slice::from_raw_parts_mut(self.bits, byte_len) })
+        let byte_len = (self.width as usize) * (self.height as usize) * 4;
+        Ok((
+            unsafe { std::slice::from_raw_parts_mut(self.bits, byte_len) },
+            self.width as usize,
+        ))
     }
 }
 
@@ -673,7 +698,7 @@ fn run_layered_loop(
                 set_window_passthrough(hwnd, true);
                 let screen_dc = unsafe { GetDC(None) };
                 if !screen_dc.is_invalid() {
-                    if let Ok(pixels) = dib.ensure_size(screen_dc, 1, 1) {
+                    if let Ok((pixels, _stride)) = dib.ensure_capacity(screen_dc, 1, 1, true) {
                         pixels[..4].fill(0);
                         let pt_dst = POINT {
                             x: win_x_px,
@@ -764,12 +789,16 @@ fn run_layered_loop(
                 let clipped_primitives = egui_ctx.tessellate(full_output.shapes, ppp);
                 soft_canvas.update_textures_before_paint(&mut full_output.textures_delta);
 
+                let allow_shrink = !step.repaint_after.is_zero();
                 let screen_dc = unsafe { GetDC(None) };
                 if !screen_dc.is_invalid() {
-                    if let Ok(pixels) = dib.ensure_size(screen_dc, phys_w, phys_h) {
-                        soft_canvas.rasterize(
+                    if let Ok((pixels, stride_px)) =
+                        dib.ensure_capacity(screen_dc, phys_w, phys_h, allow_shrink)
+                    {
+                        soft_canvas.rasterize_with_stride(
                             phys_w,
                             phys_h,
+                            stride_px,
                             ppp,
                             &clipped_primitives,
                             pixels,
@@ -842,26 +871,34 @@ fn run_layered_loop(
             &start_time,
         );
 
-        let desired_timer_ms = if step.repaint_after.is_zero() {
-            8
-        } else {
-            (step.repaint_after.as_millis() as u32).clamp(16, 120)
-        };
-        if desired_timer_ms != active_timer_ms {
-            active_timer_ms = desired_timer_ms;
-            unsafe {
-                let _ = SetTimer(Some(hwnd), TIMER_TICK_ID, active_timer_ms, None);
+        if step.repaint_after.is_zero() {
+            if active_timer_ms != 0 {
+                active_timer_ms = 0;
+                unsafe {
+                    let _ = KillTimer(Some(hwnd), TIMER_TICK_ID);
+                }
             }
-        }
+            if unsafe { DwmFlush() }.is_err() {
+                std::thread::sleep(Duration::from_millis(8));
+            }
+        } else {
+            let desired_timer_ms = (step.repaint_after.as_millis() as u32).clamp(16, 120);
+            if desired_timer_ms != active_timer_ms {
+                active_timer_ms = desired_timer_ms;
+                unsafe {
+                    let _ = SetTimer(Some(hwnd), TIMER_TICK_ID, active_timer_ms, None);
+                }
+            }
 
-        if unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
-            if msg.message == WM_QUIT {
+            if unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
+                if msg.message == WM_QUIT {
+                    break;
+                }
+                let _ = unsafe { TranslateMessage(&msg) };
+                unsafe { DispatchMessageW(&msg) };
+            } else {
                 break;
             }
-            let _ = unsafe { TranslateMessage(&msg) };
-            unsafe { DispatchMessageW(&msg) };
-        } else {
-            break;
         }
     }
 
@@ -1032,8 +1069,16 @@ impl TaskbarLayeredWindow {
 
         let screen_dc = unsafe { GetDC(None) };
         if !screen_dc.is_invalid() {
-            if let Ok(pixels) = dib.ensure_size(screen_dc, phys_w, phys_h) {
-                canvas.rasterize(phys_w, phys_h, ppp, &clipped, pixels, true);
+            if let Ok((pixels, stride_px)) = dib.ensure_capacity(screen_dc, phys_w, phys_h, true) {
+                canvas.rasterize_with_stride(
+                    phys_w,
+                    phys_h,
+                    stride_px,
+                    ppp,
+                    &clipped,
+                    pixels,
+                    true,
+                );
                 let pt_dst = POINT { x: x_px, y: y_px };
                 let sz = SIZE {
                     cx: phys_w as i32,

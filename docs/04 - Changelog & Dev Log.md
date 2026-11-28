@@ -8,6 +8,22 @@ tags:
 
 # 04 - Changelog & Dev Log
 
+## 2026-11-29
+
+### Fixed (v0.2.2)
+
+- `src/platform/windows_overlay.rs`, `src/ui/soft_render.rs`: **Perbaikan stuttering saat hover membuka Dynamic Island di Windows** — animasi aktif kini disinkronkan via `DwmFlush()` (bukan `SetTimer(8)` terkuantisasi), `WM_MOUSEMOVE` di-coalesce, `LayeredDib::ensure_capacity` menggunakan ulang DIB tanpa realokasi per-frame selama animasi, dan `SoftCanvas` memakai incremental edge stepping, scanline early-exit, fast path solid opaque, serta fast path tekstur vertikal 1D. Lihat [[01 - Arsitektur & Spesifikasi]].
+- `src/ui/mod.rs`: **Perbaikan font lirik musik berbayang** — `render_blurred_aligned_text` kini merender satu pass faded yang tajam tanpa overdraw horizontal `±spread`.
+- `src/ui/mod.rs`, `src/ui/icons.rs`: **Perbaikan alignment tombol kontrol media** (`Shuffle`, `Previous`, `Play/Pause`, `Next`, `Repeat`) — memakai `allocate_ui_with_layout(..., Layout::left_to_right(Align::Center))` dengan `item_spacing.x = 0.0` dan jarak eksplisit yang simetris, serta `IconKind::Shuffle` dibuat simetris terhadap pusat.
+
+### Changed (v0.2.2)
+
+- `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/PKGBUILD`, `packaging/aur/.SRCINFO`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`, `CHANGELOG.md`: Versi dinaikkan ke **`0.2.2`**. `cargo test` **71 passed**, `cargo clippy --all-targets -- -D warnings` bersih, dan `cargo build --release` berhasil.
+
+### Measured (v0.2.2)
+
+- Windows release (`Get-Process`): overlay `--demo` **`45,25 MB` WorkingSet / `13,89 MB` Private**; `--settings` **`24,83 MB` WorkingSet / `5,89 MB` Private**. Target `< 10 MB` tercapai pada Private Bytes Settings, belum tercapai pada WorkingSet maupun Private Bytes overlay.
+
 ## 2026-11-28
 
 ### Added (v0.2.1)

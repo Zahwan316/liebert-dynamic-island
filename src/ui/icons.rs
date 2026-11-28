@@ -929,7 +929,7 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, kind: IconKind, color: Co
             painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
         }
         IconKind::Shuffle => {
-            let lx = c.x - s * 0.34;
+            let lx = c.x - s * 0.32;
             let rx = c.x + s * 0.32;
             let ty = c.y - s * 0.20;
             let by = c.y + s * 0.20;

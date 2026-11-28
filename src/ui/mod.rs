@@ -5072,117 +5072,124 @@ impl IslandApp {
                     }
 
                     ui.add_space(4.0 * s);
-                    ui.horizontal(|ui| {
-                        let btn_sz = Vec2::splat(25.0 * s);
-                        let play_sz = Vec2::splat(29.0 * s);
-                        let gap = 3.0 * s;
-                        // Five controls also produce five gaps; count the trailing one so
-                        // the group lands exactly in the middle of the column.
-                        let controls_w = btn_sz.x * 4.0 + play_sz.x + gap * 5.0;
-                        let side = ((ui.available_width() - controls_w) * 0.5).max(0.0);
-                        ui.add_space(side);
-                        ui.spacing_mut().item_spacing.x = gap;
+                    let row_w = ui.available_width();
+                    let btn_sz = Vec2::splat(25.0 * s);
+                    let play_sz = Vec2::splat(29.0 * s);
+                    let gap = 5.0 * s;
+                    let controls_w = btn_sz.x * 4.0 + play_sz.x + gap * 4.0;
+                    let side = ((row_w - controls_w) * 0.5).max(0.0);
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(row_w, play_sz.y),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            ui.add_space(side);
 
-                        let shuf_col = if track.shuffle { accent } else { muted };
-                        let btn_rad = CornerRadius::same((8.0 * s).round() as u8);
-                        if icon_button(
-                            ui,
-                            IconKind::Shuffle,
-                            btn_sz,
-                            13.0 * s,
-                            shuf_col,
-                            Color32::TRANSPARENT,
-                            btn_rad,
-                        )
-                        .on_hover_text("Shuffle")
-                        .clicked()
-                        {
-                            let next_shuf = !track.shuffle;
-                            let _ = self
-                                .channels
-                                .media_cmd_tx
-                                .send(MediaCommand::SetShuffle(next_shuf));
-                            pending_shuffle = Some(next_shuf);
-                        }
+                            let shuf_col = if track.shuffle { accent } else { muted };
+                            let btn_rad = CornerRadius::same((8.0 * s).round() as u8);
+                            if icon_button(
+                                ui,
+                                IconKind::Shuffle,
+                                btn_sz,
+                                13.0 * s,
+                                shuf_col,
+                                Color32::TRANSPARENT,
+                                btn_rad,
+                            )
+                            .on_hover_text("Shuffle")
+                            .clicked()
+                            {
+                                let next_shuf = !track.shuffle;
+                                let _ = self
+                                    .channels
+                                    .media_cmd_tx
+                                    .send(MediaCommand::SetShuffle(next_shuf));
+                                pending_shuffle = Some(next_shuf);
+                            }
 
-                        if icon_button(
-                            ui,
-                            IconKind::Previous,
-                            btn_sz,
-                            14.0 * s,
-                            text_col,
-                            Color32::TRANSPARENT,
-                            btn_rad,
-                        )
-                        .on_hover_text("Previous")
-                        .clicked()
-                        {
-                            let _ = self.channels.media_cmd_tx.send(MediaCommand::Previous);
-                        }
+                            ui.add_space(gap);
+                            if icon_button(
+                                ui,
+                                IconKind::Previous,
+                                btn_sz,
+                                14.0 * s,
+                                text_col,
+                                Color32::TRANSPARENT,
+                                btn_rad,
+                            )
+                            .on_hover_text("Previous")
+                            .clicked()
+                            {
+                                let _ = self.channels.media_cmd_tx.send(MediaCommand::Previous);
+                            }
 
-                        let play_kind = if track.is_playing {
-                            IconKind::Pause
-                        } else {
-                            IconKind::Play
-                        };
-                        if icon_button(
-                            ui,
-                            play_kind,
-                            play_sz,
-                            15.5 * s,
-                            Color32::WHITE,
-                            Color32::from_rgba_unmultiplied(255, 255, 255, 24),
-                            CornerRadius::same((14.5 * s).round() as u8),
-                        )
-                        .on_hover_text("Play / Pause")
-                        .clicked()
-                        {
-                            let _ = self
-                                .channels
-                                .media_cmd_tx
-                                .send(MediaCommand::TogglePlayPause);
-                        }
+                            ui.add_space(gap);
+                            let play_kind = if track.is_playing {
+                                IconKind::Pause
+                            } else {
+                                IconKind::Play
+                            };
+                            if icon_button(
+                                ui,
+                                play_kind,
+                                play_sz,
+                                15.5 * s,
+                                Color32::WHITE,
+                                Color32::from_rgba_unmultiplied(255, 255, 255, 24),
+                                CornerRadius::same((14.5 * s).round() as u8),
+                            )
+                            .on_hover_text("Play / Pause")
+                            .clicked()
+                            {
+                                let _ = self
+                                    .channels
+                                    .media_cmd_tx
+                                    .send(MediaCommand::TogglePlayPause);
+                            }
 
-                        if icon_button(
-                            ui,
-                            IconKind::Next,
-                            btn_sz,
-                            14.0 * s,
-                            text_col,
-                            Color32::TRANSPARENT,
-                            btn_rad,
-                        )
-                        .on_hover_text("Next")
-                        .clicked()
-                        {
-                            let _ = self.channels.media_cmd_tx.send(MediaCommand::Next);
-                        }
+                            ui.add_space(gap);
+                            if icon_button(
+                                ui,
+                                IconKind::Next,
+                                btn_sz,
+                                14.0 * s,
+                                text_col,
+                                Color32::TRANSPARENT,
+                                btn_rad,
+                            )
+                            .on_hover_text("Next")
+                            .clicked()
+                            {
+                                let _ = self.channels.media_cmd_tx.send(MediaCommand::Next);
+                            }
 
-                        let (rep_kind, rep_col) = match track.repeat {
-                            RepeatMode::Off => (IconKind::Repeat, muted),
-                            RepeatMode::All => (IconKind::Repeat, accent),
-                            RepeatMode::One => (IconKind::RepeatOne, accent),
-                        };
-                        if icon_button(
-                            ui,
-                            rep_kind,
-                            btn_sz,
-                            13.0 * s,
-                            rep_col,
-                            Color32::TRANSPARENT,
-                            btn_rad,
-                        )
-                        .on_hover_text("Repeat (Off / All / One)")
-                        .clicked()
-                        {
-                            let next_rep = track.repeat.next();
-                            let _ = self
-                                .channels
-                                .media_cmd_tx
-                                .send(MediaCommand::SetRepeat(next_rep));
-                            pending_repeat = Some(next_rep);
-                        }
-                    });
+                            ui.add_space(gap);
+                            let (rep_kind, rep_col) = match track.repeat {
+                                RepeatMode::Off => (IconKind::Repeat, muted),
+                                RepeatMode::All => (IconKind::Repeat, accent),
+                                RepeatMode::One => (IconKind::RepeatOne, accent),
+                            };
+                            if icon_button(
+                                ui,
+                                rep_kind,
+                                btn_sz,
+                                13.0 * s,
+                                rep_col,
+                                Color32::TRANSPARENT,
+                                btn_rad,
+                            )
+                            .on_hover_text("Repeat (Off / All / One)")
+                            .clicked()
+                            {
+                                let next_rep = track.repeat.next();
+                                let _ = self
+                                    .channels
+                                    .media_cmd_tx
+                                    .send(MediaCommand::SetRepeat(next_rep));
+                                pending_repeat = Some(next_rep);
+                            }
+                        },
+                    );
                 },
             );
 
@@ -5376,10 +5383,10 @@ impl IslandApp {
                                                 }
                                             } else {
                                                 let dist = curr_idx.map_or(1, |c| idx.abs_diff(c));
-                                                let (blur_r, fade) = match dist {
-                                                    1 => (1.35 * s, 0.70),
-                                                    2 => (0.0, 0.48),
-                                                    _ => (0.0, 0.32),
+                                                let fade = match dist {
+                                                    1 => 0.62,
+                                                    2 => 0.42,
+                                                    _ => 0.28,
                                                 };
                                                 render_blurred_aligned_text(
                                                     ui,
@@ -5388,7 +5395,6 @@ impl IslandApp {
                                                     text_col,
                                                     wrap_w,
                                                     align,
-                                                    blur_r,
                                                     fade,
                                                 );
                                                 if let Some(sub) = romaji_sub {
@@ -5399,7 +5405,6 @@ impl IslandApp {
                                                         lit_romaji,
                                                         wrap_w,
                                                         align,
-                                                        blur_r * 0.75,
                                                         fade * 0.85,
                                                     );
                                                 }
@@ -5411,7 +5416,6 @@ impl IslandApp {
                                                         Color32::from_gray(215),
                                                         wrap_w,
                                                         align,
-                                                        blur_r * 0.75,
                                                         fade * 0.80,
                                                     );
                                                 }
@@ -6518,7 +6522,6 @@ fn render_aligned_wrapped_text(
     resp
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_blurred_aligned_text(
     ui: &mut egui::Ui,
     text: &str,
@@ -6526,62 +6529,28 @@ fn render_blurred_aligned_text(
     base_color: Color32,
     max_width: f32,
     align: egui::Align,
-    blur_radius: f32,
     opacity: f32,
 ) -> egui::Response {
-    // Lightweight soft focus: 2 horizontal subpixel-softened passes when blur_radius > 0.1,
-    // and 1 faded pass for distant lines, avoiding 12x text overdraw latency in CPU rasterization.
+    // Single crisp faded pass so adjacent lyric lines stay legible without horizontal ghosting.
     let wrap_w = max_width.max(40.0);
     let sharp_col = scale_color_alpha(base_color, opacity);
-    if blur_radius <= 0.1 {
-        let galley = ui.painter().layout_job(make_aligned_job(
-            text,
-            font.clone(),
-            sharp_col,
-            wrap_w,
-            align,
-        ));
-        let alloc_h = galley.size().y.max(font.size + 2.0);
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(wrap_w, alloc_h), Sense::hover());
-        if ui.is_rect_visible(rect) {
-            let draw_pos = galley_draw_pos(rect, wrap_w, &galley, align);
-            ui.painter().with_clip_rect(ui.clip_rect()).galley(
-                draw_pos,
-                galley,
-                Color32::TRANSPARENT,
-            );
-        }
-        return resp;
-    }
-
-    let soft_col = scale_color_alpha(base_color, opacity * 0.56);
     let galley = ui.painter().layout_job(make_aligned_job(
         text,
         font.clone(),
-        soft_col,
+        sharp_col,
         wrap_w,
         align,
     ));
     let alloc_h = galley.size().y.max(font.size + 2.0);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(wrap_w, alloc_h), Sense::hover());
-    if !ui.is_rect_visible(rect) {
-        return resp;
+    if ui.is_rect_visible(rect) {
+        let draw_pos = galley_draw_pos(rect, wrap_w, &galley, align);
+        ui.painter().with_clip_rect(ui.clip_rect()).galley(
+            draw_pos,
+            galley,
+            Color32::TRANSPARENT,
+        );
     }
-
-    let draw_pos = galley_draw_pos(rect, wrap_w, &galley, align);
-    let spread = (blur_radius * 0.55).clamp(0.4, 1.35);
-    let clip = ui.clip_rect().expand(spread + 1.0);
-    let painter = ui.painter().with_clip_rect(clip);
-    painter.galley(
-        draw_pos + Vec2::new(-spread, 0.0),
-        galley.clone(),
-        Color32::TRANSPARENT,
-    );
-    painter.galley(
-        draw_pos + Vec2::new(spread, 0.0),
-        galley,
-        Color32::TRANSPARENT,
-    );
     resp
 }
 
