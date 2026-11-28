@@ -5,6 +5,24 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.2.3] - 2026-11-29
+
+### Fixed
+- **Windows Hover Lag** (`src/platform/windows_overlay.rs`, `src/ui/soft_render.rs`, `src/ui/mod.rs`):
+  - Throttled `WM_MOUSEMOVE` redraws to `16 ms` (~60 FPS) when settled (`pointer_dirty` vs `urgent_redraw`) and skipped redundant `pt_dst`/`sz` updates in `UpdateLayeredWindow` when window geometry has not changed.
+  - Added `SoftCanvas::rasterize_aa_quad` for axis-aligned quads (solid fills, 1D vertical gradient row-sampling for `music_bg_grad`, and row-hoisted 2D sampling for font glyphs & album art), plus a `dst[3] == 0` fast path in `blend_premul_over`.
+  - Switched `acrylic_grain_tile` to `TextureOptions::NEAREST` to avoid 4-tap bilinear filtering on noise grain.
+
+### Changed
+- Enabled `opt-level = 2` in `[profile.release]` (`Cargo.toml`) for LLVM loop vectorization in `SoftCanvas` pixel loops.
+- Release metadata and User-Agent strings bumped to **`0.2.3`** across `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, and `README.md`.
+
+### Measured
+- `cargo test` **72 passed**, `cargo clippy --all-targets -- -D warnings` clean, `cargo build --release` clean.
+- Windows release RAM (`Get-Process`): overlay `--demo` **39.04 MB WorkingSet / 13.78 MB Private**; `--settings` **17.82 MB WorkingSet / 5.74 MB Private**. Target `< 10 MB` is met on Settings Private Bytes, not yet on WorkingSet or Overlay Private Bytes.
+
+---
+
 ## [0.2.2] - 2026-11-29
 
 ### Fixed

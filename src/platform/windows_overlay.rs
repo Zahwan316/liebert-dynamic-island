@@ -62,7 +62,8 @@ enum SettingsIpcCmd {
 struct OverlayWndState {
     ppp: f32,
     pending_events: Vec<Event>,
-    needs_redraw: bool,
+    urgent_redraw: bool,
+    pointer_dirty: bool,
     quit: bool,
 }
 
@@ -99,7 +100,7 @@ unsafe extern "system" fn layered_wnd_proc(
                 } else {
                     state.pending_events.push(Event::PointerMoved(pos));
                 }
-                state.needs_redraw = true;
+                state.pointer_dirty = true;
                 return LRESULT(0);
             }
             WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
@@ -114,7 +115,7 @@ unsafe extern "system" fn layered_wnd_proc(
                     pressed: true,
                     modifiers: Modifiers::NONE,
                 });
-                state.needs_redraw = true;
+                state.urgent_redraw = true;
                 return LRESULT(0);
             }
             WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP => {
@@ -129,7 +130,7 @@ unsafe extern "system" fn layered_wnd_proc(
                     pressed: false,
                     modifiers: Modifiers::NONE,
                 });
-                state.needs_redraw = true;
+                state.urgent_redraw = true;
                 return LRESULT(0);
             }
             WM_MOUSEWHEEL => {
@@ -143,7 +144,7 @@ unsafe extern "system" fn layered_wnd_proc(
                         source: MouseWheelSource::Unknown,
                         modifiers: Modifiers::NONE,
                     });
-                    state.needs_redraw = true;
+                    state.urgent_redraw = true;
                 }
                 return LRESULT(0);
             }
@@ -167,19 +168,19 @@ unsafe extern "system" fn layered_wnd_proc(
                     repeat: false,
                     modifiers: Modifiers::NONE,
                 });
-                state.needs_redraw = true;
+                state.urgent_redraw = true;
                 return LRESULT(0);
             }
             WM_DPICHANGED => {
                 let dpi_x = (wparam.0 & 0xFFFF) as u16 as f32;
                 if dpi_x > 0.0 {
                     state.ppp = (dpi_x / 96.0).max(1.0);
-                    state.needs_redraw = true;
+                    state.urgent_redraw = true;
                 }
                 return LRESULT(0);
             }
             WM_APP_WAKE => {
-                state.needs_redraw = true;
+                state.urgent_redraw = true;
                 return LRESULT(0);
             }
             WM_TIMER => {
@@ -502,10 +503,6 @@ pub fn run_layered_ipc_client(
     run_layered_loop(app, &config, wake_hwnd, Some(snapshot))
 }
 
-fn should_draw(needs_redraw: bool, repaint_after: Duration, since_last_draw: Duration) -> bool {
-    needs_redraw || repaint_after.is_zero() || since_last_draw >= repaint_after
-}
-
 fn run_layered_loop(
     mut app: IslandApp,
     initial_config: &Config,
@@ -564,7 +561,8 @@ fn run_layered_loop(
     let state_box = Box::new(OverlayWndState {
         ppp: initial_ppp,
         pending_events: Vec::new(),
-        needs_redraw: true,
+        urgent_redraw: true,
+        pointer_dirty: false,
         quit: false,
     });
     let state_ptr = Box::into_raw(state_box);
@@ -651,7 +649,7 @@ fn run_layered_loop(
                     app.send_calendar_command(CalendarCommand::Refresh);
                 }
             }
-            wnd_state.needs_redraw = true;
+            wnd_state.urgent_redraw = true;
         }
 
         let step = app.step_logic(&egui_ctx, OverlayBackendMode::WindowsLayered, false);
@@ -734,7 +732,8 @@ fn run_layered_loop(
                 committed_x = win_x_px;
                 committed_y = win_y_px;
                 hidden_frame_committed = true;
-                wnd_state.needs_redraw = false;
+                wnd_state.urgent_redraw = false;
+                wnd_state.pointer_dirty = false;
                 wnd_state.pending_events.clear();
             }
             last_hovered = false;
@@ -753,7 +752,7 @@ fn run_layered_loop(
             .unwrap_or(false);
             if last_hovered && !over_pill {
                 wnd_state.pending_events.push(Event::PointerGone);
-                wnd_state.needs_redraw = true;
+                wnd_state.urgent_redraw = true;
             }
             last_hovered = over_pill;
 
@@ -763,13 +762,15 @@ fn run_layered_loop(
                 || win_x_px != committed_x
                 || win_y_px != committed_y;
 
-            if geometry_changed
-                || should_draw(
-                    wnd_state.needs_redraw,
-                    step.repaint_after,
-                    last_draw.elapsed(),
-                )
-            {
+            const POINTER_REDRAW_INTERVAL: Duration = Duration::from_millis(16);
+            let elapsed = last_draw.elapsed();
+            let draw_now = geometry_changed
+                || wnd_state.urgent_redraw
+                || step.repaint_after.is_zero()
+                || (wnd_state.pointer_dirty && elapsed >= POINTER_REDRAW_INTERVAL)
+                || elapsed >= step.repaint_after;
+
+            if draw_now {
                 last_draw = Instant::now();
                 let raw_input = RawInput {
                     screen_rect: Some(Rect::from_min_size(
@@ -860,7 +861,8 @@ fn run_layered_loop(
                     unsafe { ReleaseDC(None, screen_dc) };
                 }
                 soft_canvas.free_textures_after_paint(full_output.textures_delta);
-                wnd_state.needs_redraw = false;
+                wnd_state.urgent_redraw = false;
+                wnd_state.pointer_dirty = false;
             }
         }
 
@@ -882,7 +884,10 @@ fn run_layered_loop(
                 std::thread::sleep(Duration::from_millis(8));
             }
         } else {
-            let desired_timer_ms = (step.repaint_after.as_millis() as u32).clamp(16, 120);
+            let mut desired_timer_ms = (step.repaint_after.as_millis() as u32).clamp(16, 120);
+            if wnd_state.pointer_dirty {
+                desired_timer_ms = desired_timer_ms.min(16);
+            }
             if desired_timer_ms != active_timer_ms {
                 active_timer_ms = desired_timer_ms;
                 unsafe {
