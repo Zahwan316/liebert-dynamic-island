@@ -10,6 +10,18 @@ tags:
 
 ## 2026-11-29
 
+### Fixed (v0.2.3)
+
+- `src/platform/windows_overlay.rs`, `src/ui/soft_render.rs`, `src/ui/mod.rs`: **Perbaikan lag saat hover di Dynamic Island Windows** — `WM_MOUSEMOVE` kini di-throttle ke `16 ms` (`pointer_dirty` terpisah dari `urgent_redraw`), `UpdateLayeredWindow` melewati update `pt_dst`/`sz` saat geometri tidak berubah, `SoftCanvas::rasterize_aa_quad` menangani quad axis-aligned (solid, gradien vertikal 1D per-baris, dan sampling 2D row-hoisted untuk glyph/album art), `blend_premul_over` melewati blending saat `dst[3] == 0`, dan `acrylic_grain_tile` memakai `TextureOptions::NEAREST`.
+
+### Changed (v0.2.3)
+
+- `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/PKGBUILD`, `packaging/aur/.SRCINFO`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`, `CHANGELOG.md`: `[profile.release]` memakai `opt-level = 2` untuk vektorisasi loop rasterizer, dan versi dinaikkan ke **`0.2.3`**. `cargo test` **72 passed**, `cargo clippy --all-targets -- -D warnings` bersih, dan `cargo build --release` berhasil.
+
+### Measured (v0.2.3)
+
+- Windows release (`Get-Process`): overlay `--demo` **`39,04 MB` WorkingSet / `13,78 MB` Private**; `--settings` **`17,82 MB` WorkingSet / `5,74 MB` Private**. Target `< 10 MB` tercapai pada Private Bytes Settings, belum tercapai pada WorkingSet maupun Private Bytes overlay.
+
 ### Fixed (v0.2.2)
 
 - `src/platform/windows_overlay.rs`, `src/ui/soft_render.rs`: **Perbaikan stuttering saat hover membuka Dynamic Island di Windows** — animasi aktif kini disinkronkan via `DwmFlush()` (bukan `SetTimer(8)` terkuantisasi), `WM_MOUSEMOVE` di-coalesce, `LayeredDib::ensure_capacity` menggunakan ulang DIB tanpa realokasi per-frame selama animasi, dan `SoftCanvas` memakai incremental edge stepping, scanline early-exit, fast path solid opaque, serta fast path tekstur vertikal 1D. Lihat [[01 - Arsitektur & Spesifikasi]].

@@ -637,7 +637,7 @@ impl IslandApp {
             img,
             TextureOptions {
                 wrap_mode: egui::TextureWrapMode::Repeat,
-                ..TextureOptions::LINEAR
+                ..TextureOptions::NEAREST
             },
         ));
     }

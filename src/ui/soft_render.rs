@@ -361,15 +361,51 @@ impl SoftCanvas {
         out: &mut [u8],
         bgr_order: bool,
     ) {
-        for tri in mesh.indices.as_chunks::<3>().0 {
+        let indices = &mesh.indices;
+        let verts = &mesh.vertices;
+        let mut i = 0usize;
+        while i + 2 < indices.len() {
+            if i + 5 < indices.len() {
+                let i0 = indices[i] as usize;
+                let i1 = indices[i + 1] as usize;
+                let i2 = indices[i + 2] as usize;
+                let i3 = indices[i + 3] as usize;
+                let i4 = indices[i + 4] as usize;
+                let i5 = indices[i + 5] as usize;
+                if i0 == i3
+                    && i2 == i4
+                    && let (Some(&v0), Some(&v1), Some(&v2), Some(&v3)) =
+                        (verts.get(i0), verts.get(i1), verts.get(i2), verts.get(i5))
+                    && v0.color == v1.color
+                    && v1.color == v2.color
+                    && v2.color == v3.color
+                    && v0.pos.y == v1.pos.y
+                    && v3.pos.y == v2.pos.y
+                    && v0.pos.x == v3.pos.x
+                    && v1.pos.x == v2.pos.x
+                    && v0.pos.x < v1.pos.x
+                    && v0.pos.y < v3.pos.y
+                    && v0.uv.y == v1.uv.y
+                    && v3.uv.y == v2.uv.y
+                    && v0.uv.x == v3.uv.x
+                    && v1.uv.x == v2.uv.x
+                {
+                    rasterize_aa_quad(v0, v2, tex, ppp, stride_px, clip, out, bgr_order);
+                    i += 6;
+                    continue;
+                }
+            }
+
             let (Some(&v0), Some(&v1), Some(&v2)) = (
-                mesh.vertices.get(tri[0] as usize),
-                mesh.vertices.get(tri[1] as usize),
-                mesh.vertices.get(tri[2] as usize),
+                verts.get(indices[i] as usize),
+                verts.get(indices[i + 1] as usize),
+                verts.get(indices[i + 2] as usize),
             ) else {
+                i += 3;
                 continue;
             };
             rasterize_triangle(v0, v1, v2, tex, ppp, stride_px, clip, out, bgr_order);
+            i += 3;
         }
     }
 }
@@ -405,17 +441,17 @@ fn blend_premul_over(dst: &mut [u8], src_rgba: [u8; 4], bgr_order: bool) {
         return;
     }
 
-    if sa == 255 {
+    if sa == 255 || dst[3] == 0 {
         if bgr_order {
             dst[0] = sb;
             dst[1] = sg;
             dst[2] = sr;
-            dst[3] = 255;
+            dst[3] = sa;
         } else {
             dst[0] = sr;
             dst[1] = sg;
             dst[2] = sb;
-            dst[3] = 255;
+            dst[3] = sa;
         }
         return;
     }
@@ -442,6 +478,238 @@ fn blend_premul_over(dst: &mut [u8], src_rgba: [u8; 4], bgr_order: bool) {
         dst[1] = out_g;
         dst[2] = out_b;
         dst[3] = out_a;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rasterize_aa_quad(
+    v0: Vertex,
+    v2: Vertex,
+    tex: Option<&SoftTexture>,
+    ppp: f32,
+    stride_px: usize,
+    clip: [i32; 4],
+    out: &mut [u8],
+    bgr_order: bool,
+) {
+    if v0.color == Color32::TRANSPARENT {
+        return;
+    }
+
+    let x0 = v0.pos.x * ppp;
+    let y0 = v0.pos.y * ppp;
+    let x1 = v2.pos.x * ppp;
+    let y1 = v2.pos.y * ppp;
+
+    let [clip_x0, clip_y0, clip_x1, clip_y1] = clip;
+    let px0 = ((x0 - 0.5).ceil() as i32).max(clip_x0);
+    let px1 = ((x1 - 0.5).ceil() as i32).min(clip_x1);
+    let py0 = ((y0 - 0.5).ceil() as i32).max(clip_y0);
+    let py1 = ((y1 - 0.5).ceil() as i32).min(clip_y1);
+    if px1 <= px0 || py1 <= py0 {
+        return;
+    }
+
+    let vc = v0.color.to_array();
+    let const_uv = v0.uv == v2.uv;
+    let white_uv = const_uv && v0.uv == WHITE_UV;
+
+    if white_uv || const_uv {
+        let tc = if white_uv {
+            [255, 255, 255, 255]
+        } else {
+            tex.map_or([255, 255, 255, 255], |t| t.sample(v0.uv.x, v0.uv.y))
+        };
+        let src = [
+            mul_div_255(vc[0], tc[0]),
+            mul_div_255(vc[1], tc[1]),
+            mul_div_255(vc[2], tc[2]),
+            mul_div_255(vc[3], tc[3]),
+        ];
+        if (u32::from(src[0]) | u32::from(src[1]) | u32::from(src[2]) | u32::from(src[3])) == 0 {
+            return;
+        }
+        if src[3] == 255 {
+            let packed = if bgr_order {
+                [src[2], src[1], src[0], 255]
+            } else {
+                [src[0], src[1], src[2], 255]
+            };
+            for py in py0..py1 {
+                let row_offset = (py as usize) * stride_px;
+                for px in px0..px1 {
+                    let dst_idx = (row_offset + px as usize) * 4;
+                    out[dst_idx..dst_idx + 4].copy_from_slice(&packed);
+                }
+            }
+        } else {
+            for py in py0..py1 {
+                let row_offset = (py as usize) * stride_px;
+                for px in px0..px1 {
+                    let dst_idx = (row_offset + px as usize) * 4;
+                    blend_premul_over(&mut out[dst_idx..dst_idx + 4], src, bgr_order);
+                }
+            }
+        }
+        return;
+    }
+
+    let dx = (x1 - x0).max(1e-5);
+    let dy = (y1 - y0).max(1e-5);
+    let du_dx = (v2.uv.x - v0.uv.x) / dx;
+    let dv_dy = (v2.uv.y - v0.uv.y) / dy;
+    let u_start = v0.uv.x + (px0 as f32 + 0.5 - x0) * du_dx;
+    let mut v = v0.uv.y + (py0 as f32 + 0.5 - y0) * dv_dy;
+
+    let Some(tex) = tex else {
+        for py in py0..py1 {
+            let row_offset = (py as usize) * stride_px;
+            for px in px0..px1 {
+                let dst_idx = (row_offset + px as usize) * 4;
+                blend_premul_over(&mut out[dst_idx..dst_idx + 4], vc, bgr_order);
+            }
+        }
+        return;
+    };
+
+    // Fast path for 1D vertical textures (e.g. `music_bg_grad`): sample once per scanline.
+    if tex.width == 1 {
+        for py in py0..py1 {
+            let tc = tex.sample(0.5, v);
+            v += dv_dy;
+            let src = [
+                mul_div_255(vc[0], tc[0]),
+                mul_div_255(vc[1], tc[1]),
+                mul_div_255(vc[2], tc[2]),
+                mul_div_255(vc[3], tc[3]),
+            ];
+            if (u32::from(src[0]) | u32::from(src[1]) | u32::from(src[2]) | u32::from(src[3])) == 0
+            {
+                continue;
+            }
+            let row_offset = (py as usize) * stride_px;
+            if src[3] == 255 {
+                let packed = if bgr_order {
+                    [src[2], src[1], src[0], 255]
+                } else {
+                    [src[0], src[1], src[2], 255]
+                };
+                for px in px0..px1 {
+                    let dst_idx = (row_offset + px as usize) * 4;
+                    out[dst_idx..dst_idx + 4].copy_from_slice(&packed);
+                }
+            } else {
+                for px in px0..px1 {
+                    let dst_idx = (row_offset + px as usize) * 4;
+                    blend_premul_over(&mut out[dst_idx..dst_idx + 4], src, bgr_order);
+                }
+            }
+        }
+        return;
+    }
+
+    // Row-hoisted 2D sampling for ClampToEdge linear textures (font atlas, album art).
+    if tex.options.wrap_mode == TextureWrapMode::ClampToEdge
+        && !(tex.options.magnification == TextureFilter::Nearest
+            && tex.options.minification == TextureFilter::Nearest)
+        && tex.width > 0
+        && tex.height > 0
+    {
+        let max_x = tex.width as isize - 1;
+        let max_y = tex.height as isize - 1;
+        let tex_w_f = tex.width as f32;
+        let tex_h_f = tex.height as f32;
+        for py in py0..py1 {
+            let vc_clamped = v.clamp(0.0, 1.0);
+            let fy = vc_clamped * tex_h_f - 0.5;
+            let y0_i = fy.floor() as isize;
+            let ty = fy - y0_i as f32;
+            let iy0 = y0_i.clamp(0, max_y) as usize;
+            let iy1 = (y0_i + 1).clamp(0, max_y) as usize;
+            let row0 = &tex.pixels[iy0 * tex.width..(iy0 + 1) * tex.width];
+            let row1 = &tex.pixels[iy1 * tex.width..(iy1 + 1) * tex.width];
+            let mut u = u_start;
+            let row_offset = (py as usize) * stride_px;
+            for px in px0..px1 {
+                let uc = u.clamp(0.0, 1.0);
+                u += du_dx;
+                let fx = uc * tex_w_f - 0.5;
+                let x0_i = fx.floor() as isize;
+                let tx = fx - x0_i as f32;
+                let ix0 = x0_i.clamp(0, max_x) as usize;
+                let ix1 = (x0_i + 1).clamp(0, max_x) as usize;
+                let p00 = row0[ix0].to_array();
+                let p10 = row0[ix1].to_array();
+                let p01 = row1[ix0].to_array();
+                let p11 = row1[ix1].to_array();
+                let tc = if p00 == p10 && p00 == p01 && p00 == p11 {
+                    p00
+                } else {
+                    let w00 = (1.0 - tx) * (1.0 - ty);
+                    let w10 = tx * (1.0 - ty);
+                    let w01 = (1.0 - tx) * ty;
+                    let w11 = tx * ty;
+                    [
+                        (p00[0] as f32 * w00
+                            + p10[0] as f32 * w10
+                            + p01[0] as f32 * w01
+                            + p11[0] as f32 * w11
+                            + 0.5) as u8,
+                        (p00[1] as f32 * w00
+                            + p10[1] as f32 * w10
+                            + p01[1] as f32 * w01
+                            + p11[1] as f32 * w11
+                            + 0.5) as u8,
+                        (p00[2] as f32 * w00
+                            + p10[2] as f32 * w10
+                            + p01[2] as f32 * w01
+                            + p11[2] as f32 * w11
+                            + 0.5) as u8,
+                        (p00[3] as f32 * w00
+                            + p10[3] as f32 * w10
+                            + p01[3] as f32 * w01
+                            + p11[3] as f32 * w11
+                            + 0.5) as u8,
+                    ]
+                };
+                if (u32::from(tc[0]) | u32::from(tc[1]) | u32::from(tc[2]) | u32::from(tc[3]))
+                    == 0
+                {
+                    continue;
+                }
+                let src = [
+                    mul_div_255(vc[0], tc[0]),
+                    mul_div_255(vc[1], tc[1]),
+                    mul_div_255(vc[2], tc[2]),
+                    mul_div_255(vc[3], tc[3]),
+                ];
+                let dst_idx = (row_offset + px as usize) * 4;
+                blend_premul_over(&mut out[dst_idx..dst_idx + 4], src, bgr_order);
+            }
+            v += dv_dy;
+        }
+        return;
+    }
+
+    for py in py0..py1 {
+        let mut u = u_start;
+        let row_offset = (py as usize) * stride_px;
+        for px in px0..px1 {
+            let tc = tex.sample(u, v);
+            u += du_dx;
+            if (u32::from(tc[0]) | u32::from(tc[1]) | u32::from(tc[2]) | u32::from(tc[3])) == 0 {
+                continue;
+            }
+            let src = [
+                mul_div_255(vc[0], tc[0]),
+                mul_div_255(vc[1], tc[1]),
+                mul_div_255(vc[2], tc[2]),
+                mul_div_255(vc[3], tc[3]),
+            ];
+            let dst_idx = (row_offset + px as usize) * 4;
+            blend_premul_over(&mut out[dst_idx..dst_idx + 4], src, bgr_order);
+        }
+        v += dv_dy;
     }
 }
 
@@ -850,5 +1118,60 @@ mod tests {
         assert!((mid[0] as i32 - 100).abs() <= 1);
         assert!((mid[1] as i32 - 50).abs() <= 1);
         assert!((mid[2] as i32 - 25).abs() <= 1);
+    }
+
+    #[test]
+    fn aa_quad_fast_path_matches_triangle_rasterization() {
+        let mut canvas = SoftCanvas::new();
+        let tex_id = TextureId::Managed(42);
+        let grad = ColorImage {
+            size: [1, 2],
+            source_size: egui::Vec2::new(1.0, 2.0),
+            pixels: vec![
+                Color32::from_rgba_premultiplied(20, 40, 60, 255),
+                Color32::from_rgba_premultiplied(120, 140, 160, 255),
+            ],
+        };
+        let mut delta = TexturesDelta::default();
+        delta
+            .set
+            .insert(tex_id, vec![ImageDelta::full(grad, TextureOptions::LINEAR)].into());
+        canvas.update_textures_before_paint(&mut delta);
+        canvas.free_textures_after_paint(delta);
+
+        let mut mesh = Mesh::with_texture(tex_id);
+        let white = Color32::WHITE;
+        mesh.vertices.extend_from_slice(&[
+            Vertex {
+                pos: Pos2::new(1.0, 1.0),
+                uv: Pos2::new(0.5, 0.0),
+                color: white,
+            },
+            Vertex {
+                pos: Pos2::new(5.0, 1.0),
+                uv: Pos2::new(0.5, 0.0),
+                color: white,
+            },
+            Vertex {
+                pos: Pos2::new(5.0, 5.0),
+                uv: Pos2::new(0.5, 1.0),
+                color: white,
+            },
+            Vertex {
+                pos: Pos2::new(1.0, 5.0),
+                uv: Pos2::new(0.5, 1.0),
+                color: white,
+            },
+        ]);
+        mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
+        let prim = ClippedPrimitive {
+            clip_rect: Rect::EVERYTHING,
+            primitive: Primitive::Mesh(mesh),
+        };
+        let mut out = vec![0u8; 6 * 6 * 4];
+        canvas.rasterize(6, 6, 1.0, &[prim], &mut out, false);
+        assert_eq!(&out[0..4], &[0, 0, 0, 0]);
+        assert_eq!(&out[(6 + 1) * 4..(6 + 1) * 4 + 4], &[20, 40, 60, 255]);
+        assert_eq!(&out[(4 * 6 + 4) * 4..(4 * 6 + 4) * 4 + 4], &[120, 140, 160, 255]);
     }
 }
