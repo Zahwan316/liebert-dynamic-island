@@ -21,8 +21,17 @@ impl SoftTexture {
             return [255, 255, 255, 255];
         }
 
-        let u = apply_wrap(u, self.options.wrap_mode);
-        let v = apply_wrap(v, self.options.wrap_mode);
+        let clamp_edge = self.options.wrap_mode == TextureWrapMode::ClampToEdge;
+        let u = if clamp_edge {
+            u.clamp(0.0, 1.0)
+        } else {
+            apply_wrap(u, self.options.wrap_mode)
+        };
+        let v = if clamp_edge {
+            v.clamp(0.0, 1.0)
+        } else {
+            apply_wrap(v, self.options.wrap_mode)
+        };
 
         // `epaint::WHITE_UV` sits inside the white pixel at texel (0, 0).
         if self.options.magnification == TextureFilter::Nearest
@@ -35,6 +44,38 @@ impl SoftTexture {
             return self.pixels[iy * self.width + ix].to_array();
         }
 
+        // Fast path for 1D vertical textures (e.g. `music_bg_grad` 1xN gradient).
+        if self.width == 1 {
+            let fy = v * self.height as f32 - 0.5;
+            let y0 = fy.floor() as isize;
+            let ty = fy - y0 as f32;
+            let iy0 = if clamp_edge {
+                y0.clamp(0, self.height as isize - 1) as usize
+            } else {
+                wrap_index(y0, self.height, self.options.wrap_mode)
+            };
+            let iy1 = if clamp_edge {
+                (y0 + 1).clamp(0, self.height as isize - 1) as usize
+            } else {
+                wrap_index(y0 + 1, self.height, self.options.wrap_mode)
+            };
+            let p0 = self.pixels[iy0].to_array();
+            if ty == 0.0 || iy0 == iy1 {
+                return p0;
+            }
+            let p1 = self.pixels[iy1].to_array();
+            if p0 == p1 {
+                return p0;
+            }
+            let w0 = 1.0 - ty;
+            return [
+                (p0[0] as f32 * w0 + p1[0] as f32 * ty + 0.5) as u8,
+                (p0[1] as f32 * w0 + p1[1] as f32 * ty + 0.5) as u8,
+                (p0[2] as f32 * w0 + p1[2] as f32 * ty + 0.5) as u8,
+                (p0[3] as f32 * w0 + p1[3] as f32 * ty + 0.5) as u8,
+            ];
+        }
+
         let fx = u * self.width as f32 - 0.5;
         let fy = v * self.height as f32 - 0.5;
         let x0 = fx.floor() as isize;
@@ -42,12 +83,28 @@ impl SoftTexture {
         let tx = fx - x0 as f32;
         let ty = fy - y0 as f32;
 
-        let ix0 = wrap_index(x0, self.width, self.options.wrap_mode);
-        let ix1 = wrap_index(x0 + 1, self.width, self.options.wrap_mode);
-        let iy0 = wrap_index(y0, self.height, self.options.wrap_mode);
-        let iy1 = wrap_index(y0 + 1, self.height, self.options.wrap_mode);
+        let (ix0, ix1, iy0, iy1) = if clamp_edge {
+            let max_x = self.width as isize - 1;
+            let max_y = self.height as isize - 1;
+            (
+                x0.clamp(0, max_x) as usize,
+                (x0 + 1).clamp(0, max_x) as usize,
+                y0.clamp(0, max_y) as usize,
+                (y0 + 1).clamp(0, max_y) as usize,
+            )
+        } else {
+            (
+                wrap_index(x0, self.width, self.options.wrap_mode),
+                wrap_index(x0 + 1, self.width, self.options.wrap_mode),
+                wrap_index(y0, self.height, self.options.wrap_mode),
+                wrap_index(y0 + 1, self.height, self.options.wrap_mode),
+            )
+        };
 
         let p00 = self.pixels[iy0 * self.width + ix0].to_array();
+        if tx == 0.0 && ty == 0.0 {
+            return p00;
+        }
         let p10 = self.pixels[iy0 * self.width + ix1].to_array();
         let p01 = self.pixels[iy1 * self.width + ix0].to_array();
         let p11 = self.pixels[iy1 * self.width + ix1].to_array();
@@ -211,14 +268,50 @@ impl SoftCanvas {
         out: &mut [u8],
         bgr_order: bool,
     ) {
+        self.rasterize_with_stride(
+            width_px,
+            height_px,
+            width_px as usize,
+            pixels_per_point,
+            primitives,
+            out,
+            bgr_order,
+        );
+    }
+
+    /// Rasterize into a caller-supplied buffer whose row stride is `stride_px` pixels.
+    ///
+    /// Only the active `width_px × height_px` region is cleared and written.
+    #[allow(clippy::too_many_arguments)]
+    pub fn rasterize_with_stride(
+        &self,
+        width_px: u32,
+        height_px: u32,
+        stride_px: usize,
+        pixels_per_point: f32,
+        primitives: &[ClippedPrimitive],
+        out: &mut [u8],
+        bgr_order: bool,
+    ) {
         let w = width_px as usize;
         let h = height_px as usize;
-        let expected = w.saturating_mul(h).saturating_mul(4);
-        if w == 0 || h == 0 || out.len() < expected {
+        if w == 0 || h == 0 || stride_px < w {
             return;
         }
-        let target = &mut out[..expected];
-        target.fill(0);
+        let expected = stride_px.saturating_mul(h).saturating_mul(4);
+        if out.len() < expected {
+            return;
+        }
+        if stride_px == w {
+            out[..w * h * 4].fill(0);
+        } else {
+            let row_bytes = w * 4;
+            let stride_bytes = stride_px * 4;
+            for row in 0..h {
+                let start = row * stride_bytes;
+                out[start..start + row_bytes].fill(0);
+            }
+        }
 
         let ppp = pixels_per_point.max(0.1);
         for clipped in primitives {
@@ -249,9 +342,9 @@ impl SoftCanvas {
                 mesh,
                 tex,
                 ppp,
-                w,
+                stride_px,
                 [clip_x0, clip_y0, clip_x1, clip_y1],
-                target,
+                out,
                 bgr_order,
             );
         }
@@ -434,68 +527,98 @@ fn rasterize_triangle(
     let c1 = v1.color.to_array();
     let c2 = v2.color.to_array();
 
+    let opaque_const_bytes = const_src.and_then(|src| {
+        (src[3] == 255).then_some(if bgr_order {
+            [src[2], src[1], src[0], 255]
+        } else {
+            [src[0], src[1], src[2], 255]
+        })
+    });
+
+    // Incremental edge stepping: edge_fn(a, b, p) = (b.x - a.x)*(p.y - a.y) - (b.y - a.y)*(p.x - a.x)
+    // so stepping +1 in x changes w by -(b.y - a.y) = a.y - b.y, and +1 in y changes w by (b.x - a.x).
+    let dw0_dx = p1.y - p2.y;
+    let dw0_dy = p2.x - p1.x;
+    let dw1_dx = p2.y - p0.y;
+    let dw1_dy = p0.x - p2.x;
+    let dw2_dx = p0.y - p1.y;
+    let dw2_dy = p1.x - p0.x;
+
+    let start_pt = ScreenPt {
+        x: min_x as f32 + 0.5,
+        y: min_y as f32 + 0.5,
+    };
+    let mut row_w0 = edge_fn(p1, p2, start_pt);
+    let mut row_w1 = edge_fn(p2, p0, start_pt);
+    let mut row_w2 = edge_fn(p0, p1, start_pt);
+
     for py in min_y..max_y {
-        let fy = py as f32 + 0.5;
         let row_offset = (py as usize) * stride_px;
+        let mut w0 = row_w0;
+        let mut w1 = row_w1;
+        let mut w2 = row_w2;
+        let mut entered = false;
+
         for px in min_x..max_x {
-            let p = ScreenPt {
-                x: px as f32 + 0.5,
-                y: fy,
-            };
-            let w0 = edge_fn(p1, p2, p);
-            if if top_left_0 { w0 < 0.0 } else { w0 <= 0.0 } {
-                continue;
+            let inside = (if top_left_0 { w0 >= 0.0 } else { w0 > 0.0 })
+                && (if top_left_1 { w1 >= 0.0 } else { w1 > 0.0 })
+                && (if top_left_2 { w2 >= 0.0 } else { w2 > 0.0 });
+            if inside {
+                entered = true;
+                let dst_idx = (row_offset + px as usize) * 4;
+                if let Some(opaque) = opaque_const_bytes {
+                    out[dst_idx..dst_idx + 4].copy_from_slice(&opaque);
+                } else if let Some(src) = const_src {
+                    blend_premul_over(&mut out[dst_idx..dst_idx + 4], src, bgr_order);
+                } else {
+                    let b0 = w0 * inv_area;
+                    let b1 = w1 * inv_area;
+                    let b2 = 1.0 - b0 - b1;
+
+                    let vc = if let Some(c) = const_color {
+                        c
+                    } else {
+                        [
+                            (c0[0] as f32 * b0 + c1[0] as f32 * b1 + c2[0] as f32 * b2 + 0.5)
+                                .clamp(0.0, 255.0) as u8,
+                            (c0[1] as f32 * b0 + c1[1] as f32 * b1 + c2[1] as f32 * b2 + 0.5)
+                                .clamp(0.0, 255.0) as u8,
+                            (c0[2] as f32 * b0 + c1[2] as f32 * b1 + c2[2] as f32 * b2 + 0.5)
+                                .clamp(0.0, 255.0) as u8,
+                            (c0[3] as f32 * b0 + c1[3] as f32 * b1 + c2[3] as f32 * b2 + 0.5)
+                                .clamp(0.0, 255.0) as u8,
+                        ]
+                    };
+
+                    let tc = if let Some(t) = const_texel {
+                        t
+                    } else {
+                        let u = v0.uv.x * b0 + v1.uv.x * b1 + v2.uv.x * b2;
+                        let v = v0.uv.y * b0 + v1.uv.y * b1 + v2.uv.y * b2;
+                        tex.map_or([255, 255, 255, 255], |t| t.sample(u, v))
+                    };
+
+                    let src = [
+                        mul_div_255(vc[0], tc[0]),
+                        mul_div_255(vc[1], tc[1]),
+                        mul_div_255(vc[2], tc[2]),
+                        mul_div_255(vc[3], tc[3]),
+                    ];
+                    blend_premul_over(&mut out[dst_idx..dst_idx + 4], src, bgr_order);
+                }
+            } else if entered {
+                // Triangles are convex, so once a scanline exits it never re-enters.
+                break;
             }
-            let w1 = edge_fn(p2, p0, p);
-            if if top_left_1 { w1 < 0.0 } else { w1 <= 0.0 } {
-                continue;
-            }
-            let w2 = edge_fn(p0, p1, p);
-            if if top_left_2 { w2 < 0.0 } else { w2 <= 0.0 } {
-                continue;
-            }
 
-            let dst_idx = (row_offset + px as usize) * 4;
-            if let Some(src) = const_src {
-                blend_premul_over(&mut out[dst_idx..dst_idx + 4], src, bgr_order);
-                continue;
-            }
-
-            let b0 = w0 * inv_area;
-            let b1 = w1 * inv_area;
-            let b2 = 1.0 - b0 - b1;
-
-            let vc = if let Some(c) = const_color {
-                c
-            } else {
-                [
-                    (c0[0] as f32 * b0 + c1[0] as f32 * b1 + c2[0] as f32 * b2 + 0.5)
-                        .clamp(0.0, 255.0) as u8,
-                    (c0[1] as f32 * b0 + c1[1] as f32 * b1 + c2[1] as f32 * b2 + 0.5)
-                        .clamp(0.0, 255.0) as u8,
-                    (c0[2] as f32 * b0 + c1[2] as f32 * b1 + c2[2] as f32 * b2 + 0.5)
-                        .clamp(0.0, 255.0) as u8,
-                    (c0[3] as f32 * b0 + c1[3] as f32 * b1 + c2[3] as f32 * b2 + 0.5)
-                        .clamp(0.0, 255.0) as u8,
-                ]
-            };
-
-            let tc = if let Some(t) = const_texel {
-                t
-            } else {
-                let u = v0.uv.x * b0 + v1.uv.x * b1 + v2.uv.x * b2;
-                let v = v0.uv.y * b0 + v1.uv.y * b1 + v2.uv.y * b2;
-                tex.map_or([255, 255, 255, 255], |t| t.sample(u, v))
-            };
-
-            let src = [
-                mul_div_255(vc[0], tc[0]),
-                mul_div_255(vc[1], tc[1]),
-                mul_div_255(vc[2], tc[2]),
-                mul_div_255(vc[3], tc[3]),
-            ];
-            blend_premul_over(&mut out[dst_idx..dst_idx + 4], src, bgr_order);
+            w0 += dw0_dx;
+            w1 += dw1_dx;
+            w2 += dw2_dx;
         }
+
+        row_w0 += dw0_dy;
+        row_w1 += dw1_dy;
+        row_w2 += dw2_dy;
     }
 }
 
@@ -681,5 +804,51 @@ mod tests {
 
         // Silence unused import warning when only ColorImage is referenced directly.
         let _ = Arc::<ColorImage>::new;
+    }
+
+    #[test]
+    fn rasterize_with_stride_leaves_padding_untouched() {
+        let canvas = SoftCanvas::new();
+        let prim = solid_quad_primitive(
+            Rect::from_min_max(Pos2::new(1.0, 1.0), Pos2::new(3.0, 3.0)),
+            Color32::from_rgb(10, 20, 30),
+        );
+        let stride = 6usize;
+        let sentinel = [99u8, 88, 77, 66];
+        let mut out = vec![0u8; stride * 4 * 4];
+        for row in 0..4 {
+            for col in 4..stride {
+                let idx = (row * stride + col) * 4;
+                out[idx..idx + 4].copy_from_slice(&sentinel);
+            }
+        }
+        canvas.rasterize_with_stride(4, 4, stride, 1.0, &[prim], &mut out, false);
+        assert_eq!(&out[(stride + 1) * 4..(stride + 1) * 4 + 4], &[10, 20, 30, 255]);
+        assert_eq!(&out[0..4], &[0, 0, 0, 0]);
+        for row in 0..4 {
+            for col in 4..stride {
+                let idx = (row * stride + col) * 4;
+                assert_eq!(&out[idx..idx + 4], &sentinel);
+            }
+        }
+    }
+
+    #[test]
+    fn vertical_1d_texture_fast_path_interpolates_smoothly() {
+        let tex = SoftTexture {
+            width: 1,
+            height: 2,
+            options: TextureOptions::LINEAR,
+            pixels: vec![
+                Color32::from_rgba_premultiplied(0, 0, 0, 255),
+                Color32::from_rgba_premultiplied(200, 100, 50, 255),
+            ],
+        };
+        assert_eq!(tex.sample(0.5, 0.0), [0, 0, 0, 255]);
+        assert_eq!(tex.sample(0.5, 1.0), [200, 100, 50, 255]);
+        let mid = tex.sample(0.5, 0.5);
+        assert!((mid[0] as i32 - 100).abs() <= 1);
+        assert!((mid[1] as i32 - 50).abs() <= 1);
+        assert!((mid[2] as i32 - 25).abs() <= 1);
     }
 }
