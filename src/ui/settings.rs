@@ -16,7 +16,6 @@ use crate::config::{
     BackgroundMaterial, COMMON_TIMEZONES, Config, IdleDisplayMode, KaraokeLyricMode,
     TRANSLATE_LANGUAGES, TaskbarFormat, TaskbarPosition, TextAlign,
 };
-use crate::git_info::{LiveGitHistory, embedded_history, fetch_github_all_branches_history};
 use crate::platform::light::{self as platform_light, InstalledFont};
 use crate::todo::TodoStore;
 pub use crate::ui::icons::SETTINGS_WINDOW_TITLE;
@@ -25,6 +24,8 @@ use crate::updater::{
     UpdateCheckOutcome, UpdateInstallAction, UpdateReleaseInfo, UpdateWorkerMsg, open_release_url,
     spawn_update_check, spawn_update_install,
 };
+
+const EMBEDDED_CHANGELOG_MD: &str = include_str!("../../CHANGELOG.md");
 
 fn setting_overview(ui: &mut egui::Ui, text: &str) {
     ui.add(
@@ -37,76 +38,155 @@ fn setting_overview(ui: &mut egui::Ui, text: &str) {
     );
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ChangelogItem {
+    section: String,
+    text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ChangelogRelease {
+    version: String,
+    date: String,
+    items: Vec<ChangelogItem>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum CommitAuthorFilter {
+enum ChangelogFilter {
+    Latest,
     All,
-    Contributor(usize),
+    Release(usize),
 }
 
-pub(crate) struct AboutHistoryState {
-    history: Option<LiveGitHistory>,
-    filter: CommitAuthorFilter,
-    syncing: bool,
-    sync_status: Option<String>,
-    tx: mpsc::Sender<Result<LiveGitHistory, String>>,
-    rx: mpsc::Receiver<Result<LiveGitHistory, String>>,
+pub(crate) struct AboutChangelogState {
+    releases: Option<Vec<ChangelogRelease>>,
+    filter: ChangelogFilter,
 }
 
-impl Default for AboutHistoryState {
+impl Default for AboutChangelogState {
     fn default() -> Self {
-        let (tx, rx) = mpsc::channel();
         Self {
-            history: None,
-            filter: CommitAuthorFilter::All,
-            syncing: false,
-            sync_status: None,
-            tx,
-            rx,
+            releases: None,
+            filter: ChangelogFilter::Latest,
         }
     }
 }
 
-impl AboutHistoryState {
-    fn ensure_loaded(&mut self) -> &LiveGitHistory {
-        self.poll();
-        self.history.get_or_insert_with(embedded_history)
+impl AboutChangelogState {
+    fn ensure_loaded(&mut self) -> &[ChangelogRelease] {
+        self.releases
+            .get_or_insert_with(|| parse_changelog_markdown(EMBEDDED_CHANGELOG_MD))
     }
+}
 
-    fn poll(&mut self) {
-        while let Ok(res) = self.rx.try_recv() {
-            self.syncing = false;
-            match res {
-                Ok(hist) => {
-                    self.sync_status = Some(format!(
-                        "Synced {} commits across {} GitHub branches",
-                        hist.total_commits, hist.branch_count
-                    ));
-                    self.history = Some(hist);
+fn clean_changelog_inline(raw: &str) -> String {
+    let mut no_links = String::with_capacity(raw.len());
+    let mut rest = raw.trim();
+    while let Some(open) = rest.find('[') {
+        no_links.push_str(&rest[..open]);
+        let after_open = &rest[open + 1..];
+        if let Some(close_bracket) = after_open.find("](") {
+            let label = &after_open[..close_bracket];
+            let after_paren = &after_open[close_bracket + 2..];
+            if let Some(close_paren) = after_paren.find(')') {
+                no_links.push_str(label);
+                rest = &after_paren[close_paren + 1..];
+                continue;
+            }
+        }
+        no_links.push('[');
+        rest = after_open;
+    }
+    no_links.push_str(rest);
+
+    let mut out = String::with_capacity(no_links.len());
+    let chars: Vec<char> = no_links.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if i + 1 < chars.len() && chars[i] == '*' && chars[i + 1] == '*' {
+            i += 2;
+            continue;
+        }
+        if chars[i] == '`' {
+            i += 1;
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out.trim().to_owned()
+}
+
+fn parse_changelog_markdown(md: &str) -> Vec<ChangelogRelease> {
+    let mut releases: Vec<ChangelogRelease> = Vec::new();
+    let mut current: Option<ChangelogRelease> = None;
+    let mut current_section = String::from("Changes");
+
+    for raw_line in md.lines() {
+        let trimmed = raw_line.trim();
+        if let Some(heading) = trimmed.strip_prefix("## ") {
+            if let Some(prev) = current.take() {
+                releases.push(prev);
+            }
+            let (raw_ver, date) = match heading.rsplit_once(" - ") {
+                Some((v, d)) => (v.trim(), d.trim()),
+                None => (heading.trim(), ""),
+            };
+            let version = raw_ver
+                .replace(['[', ']'], "")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            current_section = String::from("Changes");
+            current = Some(ChangelogRelease {
+                version,
+                date: date.to_owned(),
+                items: Vec::new(),
+            });
+            continue;
+        }
+
+        let Some(rel) = current.as_mut() else {
+            continue;
+        };
+
+        if let Some(sec) = trimmed.strip_prefix("### ") {
+            let clean_sec = clean_changelog_inline(sec);
+            if !clean_sec.is_empty() {
+                current_section = clean_sec;
+            }
+        } else if let Some(sub) = raw_line
+            .strip_prefix("  - ")
+            .or_else(|| raw_line.strip_prefix("    - "))
+            .or_else(|| raw_line.strip_prefix("\t- "))
+        {
+            let text = clean_changelog_inline(sub);
+            if !text.is_empty() {
+                if let Some(last) = rel.items.last_mut() {
+                    last.text.push_str("\n• ");
+                    last.text.push_str(&text);
+                } else {
+                    rel.items.push(ChangelogItem {
+                        section: current_section.clone(),
+                        text,
+                    });
                 }
-                Err(err) => {
-                    self.sync_status = Some(format!("Using local git history ({err})"));
-                }
+            }
+        } else if let Some(bullet) = trimmed.strip_prefix("- ") {
+            let text = clean_changelog_inline(bullet);
+            if !text.is_empty() {
+                rel.items.push(ChangelogItem {
+                    section: current_section.clone(),
+                    text,
+                });
             }
         }
     }
 
-    fn sync_github(&mut self, ctx: &egui::Context) {
-        if self.syncing {
-            return;
-        }
-        self.syncing = true;
-        self.sync_status = Some("Syncing all branches from GitHub...".to_owned());
-        let tx = self.tx.clone();
-        let wake = ctx.clone();
-        let _ = std::thread::Builder::new()
-            .name("about-git-sync".to_owned())
-            .stack_size(256 * 1024)
-            .spawn(move || {
-                let res = fetch_github_all_branches_history();
-                let _ = tx.send(res);
-                wake.request_repaint();
-            });
+    if let Some(last) = current.take() {
+        releases.push(last);
     }
+    releases
 }
 
 pub(crate) struct UpdateUiState {
@@ -233,7 +313,7 @@ struct DeferredSettingsState {
     installed_fonts: Option<Vec<InstalledFont>>,
     font_search: String,
     update_ui: UpdateUiState,
-    about_history: AboutHistoryState,
+    about_changelogs: AboutChangelogState,
     dirty_from_ui: bool,
     config_dirty_out: bool,
     test_notif_out: bool,
@@ -553,7 +633,7 @@ pub(crate) struct SettingsBodyState<'a> {
     pub check_update_requested: &'a mut bool,
     pub install_update_requested: &'a mut bool,
     pub update_ui: &'a UpdateUiState,
-    pub about_history: &'a mut AboutHistoryState,
+    pub about_changelogs: &'a mut AboutChangelogState,
     pub installed_fonts: &'a mut Option<Vec<InstalledFont>>,
     pub font_search: &'a mut String,
 }
@@ -651,7 +731,7 @@ fn render_active_settings_tab_scroll(ui: &mut egui::Ui, st: &mut SettingsBodySta
                     render_todo_tab(ui, st.config.accent_color, st.todos, st.new_todo_input);
             }
             SettingsTab::Calendar => render_calendar_tab(ui, st),
-            SettingsTab::About => render_about_tab(ui, st.config, st.about_history),
+            SettingsTab::About => render_about_tab(ui, st.config, st.about_changelogs),
         });
 }
 
@@ -962,7 +1042,7 @@ pub fn render_settings_viewport(ctx: &egui::Context, st: SettingsWindowState<'_>
                 installed_fonts: st.installed_fonts.clone(),
                 font_search: st.font_search.clone(),
                 update_ui: UpdateUiState::default(),
-                about_history: AboutHistoryState::default(),
+                about_changelogs: AboutChangelogState::default(),
                 dirty_from_ui: false,
                 config_dirty_out: false,
                 test_notif_out: false,
@@ -1048,7 +1128,7 @@ pub fn render_settings_viewport(ctx: &egui::Context, st: SettingsWindowState<'_>
                             check_update_requested: &mut check_update_requested,
                             install_update_requested: &mut install_update_requested,
                             update_ui: &ds.update_ui,
-                            about_history: &mut ds.about_history,
+                            about_changelogs: &mut ds.about_changelogs,
                             installed_fonts: &mut ds.installed_fonts,
                             font_search: &mut ds.font_search,
                         },
@@ -1097,7 +1177,7 @@ pub struct StandaloneSettingsApp {
     applied_font_name: String,
     ipc_target: Option<SettingsIpcTarget>,
     update_ui: UpdateUiState,
-    about_history: AboutHistoryState,
+    about_changelogs: AboutChangelogState,
 }
 
 impl StandaloneSettingsApp {
@@ -1117,7 +1197,7 @@ impl StandaloneSettingsApp {
             applied_font_name,
             ipc_target,
             update_ui: UpdateUiState::default(),
-            about_history: AboutHistoryState::default(),
+            about_changelogs: AboutChangelogState::default(),
         }
     }
 
@@ -1191,7 +1271,7 @@ impl StandaloneSettingsApp {
                         check_update_requested: &mut check_update_requested,
                         install_update_requested: &mut install_update_requested,
                         update_ui: &self.update_ui,
-                        about_history: &mut self.about_history,
+                        about_changelogs: &mut self.about_changelogs,
                         installed_fonts: &mut self.installed_fonts,
                         font_search: &mut self.font_search,
                     },
@@ -2821,7 +2901,11 @@ fn render_battery_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
     );
 }
 
-fn render_about_tab(ui: &mut egui::Ui, config: &Config, about_history: &mut AboutHistoryState) {
+fn render_about_tab(
+    ui: &mut egui::Ui,
+    config: &Config,
+    about_changelogs: &mut AboutChangelogState,
+) {
     let accent = config.accent_color;
     let accent_col = Color32::from_rgb(accent[0], accent[1], accent[2]);
     let version = concat!("v", env!("CARGO_PKG_VERSION"));
@@ -2897,206 +2981,179 @@ fn render_about_tab(ui: &mut egui::Ui, config: &Config, about_history: &mut Abou
 
     ui.add_space(gap);
 
-    let syncing = about_history.syncing;
-    let sync_status = about_history.sync_status.clone();
-    let mut filter = about_history.filter;
-    let mut trigger_sync = false;
-    {
-        let history = about_history.ensure_loaded();
-        let hist_badge = format!(
-            "{} commits · {} branches",
-            history.total_commits, history.branch_count
-        );
+    let mut filter = about_changelogs.filter;
+    let releases = about_changelogs.ensure_loaded();
+    let latest_ver = releases
+        .first()
+        .map(|r| r.version.as_str())
+        .unwrap_or("0.0.0");
+    let changelog_badge = format!("{} releases · v{latest_ver}", releases.len());
 
-        bento_card(
-            ui,
-            ui.available_width(),
-            210.0,
-            accent,
-            "Owner & Contributors (All Branches)",
-            Some((&hist_badge, Color32::from_rgb(96, 186, 150))),
-            |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    for contributor in &history.contributors {
-                        let role = if contributor.is_owner {
-                            "Owner"
+    bento_card(
+        ui,
+        ui.available_width(),
+        220.0,
+        accent,
+        "Changelogs",
+        Some((&changelog_badge, Color32::from_rgb(96, 186, 150))),
+        |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 5.0;
+                if pill_toggle_chip(
+                    ui,
+                    &format!("Latest (v{latest_ver})"),
+                    filter == ChangelogFilter::Latest,
+                    accent,
+                    Vec2::new(92.0, 24.0),
+                )
+                .clicked()
+                {
+                    filter = ChangelogFilter::Latest;
+                }
+                if pill_toggle_chip(
+                    ui,
+                    &format!("All ({})", releases.len()),
+                    filter == ChangelogFilter::All,
+                    accent,
+                    Vec2::new(66.0, 24.0),
+                )
+                .clicked()
+                {
+                    filter = ChangelogFilter::All;
+                }
+                let selected_label = match filter {
+                    ChangelogFilter::Latest => format!("v{latest_ver}"),
+                    ChangelogFilter::All => "All Versions".to_owned(),
+                    ChangelogFilter::Release(idx) => releases
+                        .get(idx)
+                        .map(|r| format!("v{}", r.version))
+                        .unwrap_or_else(|| "Version".to_owned()),
+                };
+                egui::ComboBox::from_id_salt("about_changelog_version_select")
+                    .width((ui.available_width() * 0.44).clamp(110.0, 175.0))
+                    .selected_text(selected_label)
+                    .show_ui(ui, |ui| {
+                        for (idx, rel) in releases.iter().enumerate() {
+                            let label = if rel.date.is_empty() {
+                                format!("v{}", rel.version)
+                            } else {
+                                format!("v{} ({})", rel.version, rel.date)
+                            };
+                            if ui
+                                .selectable_label(filter == ChangelogFilter::Release(idx), label)
+                                .clicked()
+                            {
+                                filter = ChangelogFilter::Release(idx);
+                            }
+                        }
+                    });
+            });
+
+            ui.add_space(6.0);
+            let shown_range: std::ops::Range<usize> = match filter {
+                ChangelogFilter::Latest => 0..releases.len().min(1),
+                ChangelogFilter::All => 0..releases.len(),
+                ChangelogFilter::Release(idx) if idx < releases.len() => idx..idx + 1,
+                ChangelogFilter::Release(_) => 0..releases.len().min(1),
+            };
+
+            egui::ScrollArea::vertical()
+                .id_salt("about_changelogs_scroll")
+                .max_height(240.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for idx in shown_range {
+                        let rel = &releases[idx];
+                        let is_latest = idx == 0;
+                        let frame_stroke = if is_latest {
+                            Color32::from_rgba_unmultiplied(accent[0], accent[1], accent[2], 70)
                         } else {
-                            "Contributor"
-                        };
-                        let role_col = if contributor.is_owner {
-                            Color32::from_rgb(245, 200, 108)
-                        } else {
-                            accent_col
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 16)
                         };
                         egui::Frame::new()
-                            .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 12))
-                            .corner_radius(CornerRadius::same(8))
-                            .inner_margin(egui::Margin::symmetric(8, 4))
+                            .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 10))
+                            .stroke(Stroke::new(1.0, frame_stroke))
+                            .corner_radius(CornerRadius::same(10))
+                            .inner_margin(egui::Margin::symmetric(10, 8))
                             .show(ui, |ui| {
-                                ui.horizontal(|ui| {
+                                ui.set_min_width((ui.available_width() - 22.0).max(120.0));
+                                ui.horizontal_wrapped(|ui| {
                                     ui.label(
-                                        RichText::new(role).size(10.0).strong().color(role_col),
+                                        RichText::new(format!("v{}", rel.version))
+                                            .strong()
+                                            .size(12.5)
+                                            .color(if is_latest {
+                                                accent_col
+                                            } else {
+                                                Color32::WHITE
+                                            }),
                                     );
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "{} ({} commits)",
-                                            contributor.name,
-                                            contributor.commits.len()
-                                        ))
-                                        .size(11.0)
-                                        .strong()
-                                        .color(Color32::WHITE),
-                                    );
+                                    if is_latest {
+                                        egui::Frame::new()
+                                            .fill(Color32::from_rgba_unmultiplied(96, 186, 150, 38))
+                                            .corner_radius(CornerRadius::same(6))
+                                            .inner_margin(egui::Margin::symmetric(6, 1))
+                                            .show(ui, |ui| {
+                                                ui.label(
+                                                    RichText::new("Latest")
+                                                        .size(9.5)
+                                                        .strong()
+                                                        .color(Color32::from_rgb(120, 224, 176)),
+                                                );
+                                            });
+                                    }
+                                    if !rel.date.is_empty() {
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                ui.label(
+                                                    RichText::new(&rel.date)
+                                                        .size(10.0)
+                                                        .color(Color32::from_gray(155)),
+                                                );
+                                            },
+                                        );
+                                    }
                                 });
-                            });
-                    }
-                });
 
-                ui.add_space(6.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing.x = 5.0;
-                    if pill_toggle_chip(
-                        ui,
-                        &format!("All ({})", history.total_commits),
-                        filter == CommitAuthorFilter::All,
-                        accent,
-                        Vec2::new(64.0, 24.0),
-                    )
-                    .clicked()
-                    {
-                        filter = CommitAuthorFilter::All;
-                    }
-                    for (idx, contributor) in history.contributors.iter().enumerate() {
-                        let sel = filter == CommitAuthorFilter::Contributor(idx);
-                        if pill_toggle_chip(
-                            ui,
-                            &format!("{} ({})", contributor.name, contributor.commits.len()),
-                            sel,
-                            accent,
-                            Vec2::new(82.0, 24.0),
-                        )
-                        .clicked()
-                        {
-                            filter = CommitAuthorFilter::Contributor(idx);
-                        }
-                    }
-                    if ui
-                        .add_enabled(
-                            !syncing,
-                            egui::Button::new(
-                                RichText::new(if syncing { "Syncing..." } else { "Sync GitHub" })
-                                    .size(11.0)
-                                    .color(Color32::WHITE),
-                            )
-                            .fill(Color32::from_rgba_unmultiplied(
-                                accent[0], accent[1], accent[2], 42,
-                            ))
-                            .corner_radius(CornerRadius::same(8)),
-                        )
-                        .clicked()
-                    {
-                        trigger_sync = true;
-                    }
-                });
-
-                if let Some(status_msg) = &sync_status {
-                    ui.add_space(3.0);
-                    setting_overview(ui, status_msg);
-                }
-
-                ui.add_space(6.0);
-                let mut shown: Vec<(&str, bool, &crate::git_info::LiveCommit)> = Vec::new();
-                match filter {
-                    CommitAuthorFilter::All => {
-                        for contributor in &history.contributors {
-                            for commit in &contributor.commits {
-                                shown.push((
-                                    contributor.name.as_str(),
-                                    contributor.is_owner,
-                                    commit,
-                                ));
-                            }
-                        }
-                        shown.sort_by(|a, b| b.2.date.cmp(&a.2.date));
-                    }
-                    CommitAuthorFilter::Contributor(idx) => {
-                        if let Some(contributor) = history.contributors.get(idx) {
-                            for commit in &contributor.commits {
-                                shown.push((
-                                    contributor.name.as_str(),
-                                    contributor.is_owner,
-                                    commit,
-                                ));
-                            }
-                        }
-                    }
-                }
-
-                egui::ScrollArea::vertical()
-                    .id_salt("about_commits_scroll")
-                    .max_height(210.0)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        for (author_name, is_owner, commit) in shown {
-                            egui::Frame::new()
-                                .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 9))
-                                .stroke(Stroke::new(
-                                    1.0,
-                                    Color32::from_rgba_unmultiplied(255, 255, 255, 14),
-                                ))
-                                .corner_radius(CornerRadius::same(8))
-                                .inner_margin(egui::Margin::symmetric(8, 5))
-                                .show(ui, |ui| {
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 6.0;
-                                        ui.label(
-                                            RichText::new(&commit.hash)
-                                                .monospace()
-                                                .strong()
-                                                .size(10.5)
-                                                .color(accent_col),
-                                        );
-                                        ui.label(
-                                            RichText::new(&commit.date)
-                                                .size(10.0)
-                                                .color(Color32::from_gray(155)),
-                                        );
-                                        ui.label(
-                                            RichText::new(author_name).size(10.0).strong().color(
-                                                if is_owner {
-                                                    Color32::from_rgb(245, 200, 108)
-                                                } else {
-                                                    Color32::from_rgb(138, 204, 255)
-                                                },
-                                            ),
-                                        );
-                                        if !commit.branches.is_empty() {
-                                            ui.label(
-                                                RichText::new(format!("[{}]", commit.branches))
-                                                    .size(9.8)
-                                                    .color(Color32::from_rgb(126, 202, 162)),
-                                            );
+                                ui.add_space(4.0);
+                                let mut last_sec = "";
+                                for item in &rel.items {
+                                    if item.section.as_str() != last_sec {
+                                        if !last_sec.is_empty() {
+                                            ui.add_space(3.0);
                                         }
-                                    });
+                                        last_sec = item.section.as_str();
+                                        let sec_col = match item.section.as_str() {
+                                            "Added" => Color32::from_rgb(112, 212, 162),
+                                            "Fixed" => Color32::from_rgb(245, 188, 114),
+                                            "Changed" => Color32::from_rgb(138, 204, 255),
+                                            "Measured" => Color32::from_rgb(186, 164, 245),
+                                            _ => accent_col,
+                                        };
+                                        ui.label(
+                                            RichText::new(&item.section)
+                                                .size(10.5)
+                                                .strong()
+                                                .color(sec_col),
+                                        );
+                                    }
                                     ui.add(
                                         egui::Label::new(
-                                            RichText::new(&commit.subject)
-                                                .size(11.0)
-                                                .color(Color32::from_rgb(235, 238, 245)),
+                                            RichText::new(format!("• {}", item.text))
+                                                .size(10.8)
+                                                .color(Color32::from_rgb(225, 229, 238)),
                                         )
                                         .wrap(),
                                     );
-                                });
-                            ui.add_space(4.0);
-                        }
-                    });
-            },
-        );
-    }
-    about_history.filter = filter;
-    if trigger_sync {
-        about_history.sync_github(ui.ctx());
-    }
+                                }
+                            });
+                        ui.add_space(6.0);
+                    }
+                });
+        },
+    );
+    about_changelogs.filter = filter;
 
     ui.add_space(gap);
 
@@ -3174,4 +3231,28 @@ fn render_about_tab(ui: &mut egui::Ui, config: &Config, about_history: &mut Abou
             );
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changelog_parser_extracts_versions_and_strips_markdown() {
+        let releases = parse_changelog_markdown(EMBEDDED_CHANGELOG_MD);
+        assert!(releases.len() >= 5);
+        assert_eq!(releases[0].version, env!("CARGO_PKG_VERSION"));
+        assert!(!releases[0].items.is_empty());
+        assert!(
+            releases
+                .iter()
+                .all(|r| r.items.iter().all(|i| !i.text.contains("**")))
+        );
+        assert_eq!(
+            clean_changelog_inline(
+                "**Feature** (`src/ui/mod.rs`) see [guide](https://example.com)"
+            ),
+            "Feature (src/ui/mod.rs) see guide"
+        );
+    }
 }

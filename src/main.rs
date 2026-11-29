@@ -7,7 +7,6 @@ mod clock;
 mod clock_light;
 mod config;
 mod daemon;
-mod git_info;
 mod ipc;
 mod lyrics;
 mod platform;
