@@ -2295,7 +2295,7 @@ fn parse_wpctl_status_sinks(status: &str) -> Vec<AudioOutputDevice> {
     sinks
 }
 
-#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn parse_percent_token(output: &str) -> Option<u8> {
     for tok in output.split(|c: char| c.is_whitespace() || c == ',') {
         if let Some(num) = tok.strip_suffix('%')

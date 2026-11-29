@@ -298,6 +298,7 @@ Log *Architecture Decision Records (ADR)* untuk proyek [[00 - Dashboard Proyek]]
   1. **Rule Persisten (`AGENTS.md` §8):** Menambahkan `GitHub Release CI Error Gate` agar setiap request baru selalu diawali pemeriksaan workflow `.github/workflows/release.yml` dan perbaikan error CI bila ada.
   2. **Fix Windows CI (`src/updater.rs`, `src/platform/light.rs`, `src/platform/windows_settings.rs`):** Membatasi `use std::path::PathBuf;` ke `#[cfg(target_os = "linux")]`, melewatkan `HEAP_FLAGS(0)` pada `HeapCompact`, mengganti `egui::Id::new` deprecated menjadi `egui::Id::unique`, dan mengganti `(&corner as *const _)` dengan `std::ptr::from_ref(&corner).cast::<c_void>()`.
 - **Konsekuensi:** Kode Windows & Linux bersih secara statis, versi dinaikkan ke `0.2.6`, dan rilis ulang memicu GitHub Actions untuk verifikasi green Windows + Linux secara penuh. Lihat [[04 - Changelog & Dev Log]].
+- **Tindak lanjut (`v0.2.8`):** Gate ini menangkap satu regresi lagi: helper Linux `parse_percent_token` di `src/controls.rs` memicu `dead_code` pada Windows `cargo test --all-targets` di tag `v0.2.7` (run `46279373034`, job `141397822971`). Atributnya diubah menjadi `#[cfg_attr(not(target_os = "linux"), allow(dead_code))]`, versi dinaikkan ke `0.2.8`, dan rilis ulang dipicu untuk memastikan CI hijau.
 
 ---
 
