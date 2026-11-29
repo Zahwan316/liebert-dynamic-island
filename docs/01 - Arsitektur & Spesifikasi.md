@@ -32,8 +32,8 @@ liebert-dynamic-island/
 ├── installer/windows/
 │   └── installer.nsi            # Installer NSIS Windows (per-user, Start Menu & uninstaller)
 ├── packaging/aur/
-│   ├── PKGBUILD                 # Paket AUR: build dari tag v0.2.7 via cargo --locked
-│   └── .SRCINFO                 # Metadata AUR dengan tag v0.2.7
+│   ├── PKGBUILD                 # Paket AUR: build dari tag v0.2.8 via cargo --locked
+│   └── .SRCINFO                 # Metadata AUR dengan tag v0.2.8
 ├── scripts/
 │   ├── build-appimage.sh        # Packaging AppImage Linux (x86_64)
 │   └── build-linux-release.sh   # Build binary + AppImage + tar.gz Linux
@@ -112,6 +112,6 @@ pub struct NotificationItem {
 ## Target Non-Fungsional
 - **Startup Time:** `< 500 ms` hingga pill tampil.
 - **Notification Latency:** `< 150 ms` dari event OS hingga frame animasi masuk.
-- **Resource Footprint:** Permintaan pengguna adalah **`< 10 MB` RAM** untuk overlay dan Settings (`< 0.5%` CPU idle). Pada **v0.2.7**, pengukuran langsung pada Wayland (`wayland-1`, `--release`, `/proc/<pid>/smaps_rollup`) mencatat: overlay `--demo` `25,404 kB` RSS / `21,045 kB` PSS (`4,988 kB` Private_Dirty, `15,052 kB` Private_Clean) dan Settings `--settings` `17,708 kB` RSS / `13,861 kB` PSS (`3,940 kB` Private_Dirty, `8,848 kB` Private_Clean). Worker controls memakai stack `256 KiB` dan polling hanya saat tab Controls/Screenshot aktif, tetapi target total `< 10 MB` **belum tercapai** karena halaman `Private_Clean` executable/font mmap binary monolitik; pengukuran Windows belum tersedia di host Linux. Lihat utang teknis ADR-033, ADR-034, ADR-035, dan ADR-037.
+- **Resource Footprint:** Permintaan pengguna adalah **`< 10 MB` RAM** untuk overlay dan Settings (`< 0.5%` CPU idle). Pada **v0.2.8**, pengukuran langsung pada Wayland (`wayland-1`, `--release`, `/proc/<pid>/smaps_rollup`) mencatat: overlay `--demo` `25,608 kB` RSS / `21,601 kB` PSS (`4,900 kB` Private_Dirty, `15,720 kB` Private_Clean) dan Settings `--settings` `17,956 kB` RSS / `14,179 kB` PSS (`3,936 kB` Private_Dirty, `8,952 kB` Private_Clean). Worker controls memakai stack `256 KiB` dan polling hanya saat tab Controls/Screenshot aktif, tetapi target total `< 10 MB` **belum tercapai** karena halaman `Private_Clean` executable/font mmap binary monolitik; pengukuran Windows belum tersedia di host Linux. Lihat utang teknis ADR-033, ADR-034, ADR-035, dan ADR-037.
 - **Rendering & DPI:** `>= 60 FPS` saat animasi transisi; Per-Monitor DPI Aware v2 (Windows) & fractional scaling (Linux).
 - **Privasi & Jaringan:** Data notifikasi OS diproses 100% lokal tanpa telemetri maupun log persisten. Permintaan jaringan keluar bersifat opsional dan terbatas pada metadata lagu (`artist`/`title`) ke `lrclib.net` (saat `show_lyrics` aktif) serta fetch URL `.ics` Google Calendar yang dikonfigurasi pengguna.

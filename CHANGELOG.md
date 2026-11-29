@@ -5,6 +5,15 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.2.8] - 2026-11-29
+
+### Fixed
+- **Windows Release Clippy Gate:** `src/controls.rs` now marks the Linux-only `parse_percent_token` helper as dead-code-allowed on every non-Linux build, including Windows `cargo test --all-targets`. The `v0.2.7` Windows job failed only on this `-D warnings` error; Linux tests and clippy were already clean.
+- **Release Metadata & Packaging:** Version bumped **`0.2.7 -> 0.2.8`** across `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, and `README.md`.
+
+### Measured
+- `cargo test --offline` **96 passed**, `cargo fmt --all -- --check` and `cargo clippy --offline --all-targets -- -D warnings` clean. Wayland release measurements (`/proc/<pid>/smaps_rollup`): overlay `--demo` `25,608 kB` RSS / `21,601 kB` PSS (`4,900 kB` Private_Dirty), Settings `--settings` `17,956 kB` RSS / `14,179 kB` PSS (`3,936 kB` Private_Dirty). The `< 10 MB` total-RSS target remains blocked by executable/font `Private_Clean` pages; Windows RSS/Pss cannot be measured from this Linux host.
+
 ## [0.2.7] - 2026-11-29
 
 ### Added

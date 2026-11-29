@@ -10,6 +10,15 @@ tags:
 
 ## 2026-11-29
 
+### Fixed (v0.2.8)
+
+- `src/controls.rs`: Helper `parse_percent_token` kini memakai `#[cfg_attr(not(target_os = "linux"), allow(dead_code))]` sehingga Windows `cargo test --all-targets -- -D warnings` tidak gagal lagi. Job Windows pada run CI `v0.2.7` (`https://github.com/Zahwan316/liebert-dynamic-island/actions/runs/46279373034`) gagal hanya karena `dead_code` ini; Linux sudah bersih. Lihat [[03 - Catatan Rapat & Keputusan]] (ADR-037).
+- `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`, `CHANGELOG.md`: Versi dinaikkan **`0.2.7 → 0.2.8`**; AppImage (`7,8M`), tar.gz (`7,7M`), dan bundel AUR `0.2.8` dibangun ulang.
+
+### Measured (v0.2.8)
+
+- `cargo test --offline` **96 passed**; `cargo fmt --all -- --check` dan `cargo clippy --offline --all-targets -- -D warnings` bersih. Wayland `--release`: overlay `--demo` **`25,61 MB` RSS / `21,60 MB` PSS** (`4,90 MB` Private_Dirty, `15,72 MB` Private_Clean), Settings `--settings` **`17,96 MB` RSS / `14,18 MB` PSS** (`3,94 MB` Private_Dirty, `8,95 MB` Private_Clean). Target `< 10 MB` total masih tertahan `Private_Clean`; Windows RSS tidak dapat diukur dari host Linux. Lihat [[01 - Arsitektur & Spesifikasi]].
+
 ### Added (v0.2.7)
 
 - `src/controls.rs`, `src/ui/mod.rs`, `src/ui/icons.rs`: **Quick Controls & Screenshot Tabs (Windows & Linux)** — worker OS-controls asinkron (`256 KiB` stack, polling hanya saat tab aktif) dengan volume/mute, brightness slider pill besar bergaya Android control panel, night light, daftar Wi‑Fi/Bluetooth/audio output yang terbuka saat diklik, capture area/fullscreen, serta rekam area/fullscreen dengan toggle mic/audio-output. Lihat [[01 - Arsitektur & Spesifikasi]] dan [[03 - Catatan Rapat & Keputusan]] (ADR-037).
