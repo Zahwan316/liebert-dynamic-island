@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::{OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
-const NOTIFICATION_MP3: &[u8] = include_bytes!("../assets/notification.mp3");
+const NOTIFICATION_MP3: &[u8] = include_bytes!("../assets/new-notification.mp3");
 const MIN_REPLAY_GAP: Duration = Duration::from_millis(160);
 
 fn sound_sender() -> &'static mpsc::Sender<()> {
@@ -28,12 +28,12 @@ fn resolve_sound_path() -> Option<PathBuf> {
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
-        let beside = dir.join("assets").join("notification.mp3");
+        let beside = dir.join("assets").join("new-notification.mp3");
         if beside.is_file() {
             return Some(beside);
         }
     }
-    let local = PathBuf::from("assets/notification.mp3");
+    let local = PathBuf::from("assets/new-notification.mp3");
     if local.is_file() {
         return Some(local);
     }

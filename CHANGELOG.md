@@ -5,6 +5,15 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.3.2] - 2026-11-30
+
+### Changed
+- **Notification Sound:** The bundled alert tone is now `assets/new-notification.mp3` on Windows and Linux; Settings text points to the new file and the runtime cache refreshes automatically by asset size.
+- **Lyrics Volume Control:** The volume slider in the expanded Music card is now a pill button; clicking it opens a floating volume slider anchored above the button. Clicking the button again or outside the popup closes it.
+
+### Measured
+- `cargo test --offline` **101 passed**, `cargo fmt --all -- --check` and `cargo clippy --offline --all-targets -- -D warnings` clean. Wayland release measurements (`/proc/<pid>/smaps_rollup`, 6s settle, `--release`, 4 samples): overlay `--demo` `19,328–20,816 kB` RSS / `15,460–17,230 kB` PSS, Settings `--settings` `22,944–23,248 kB` RSS / `16,206–16,518 kB` PSS. The `< 10 MB` total-RSS target remains unmet; Settings RSS is higher than v0.3.1 in this host sample despite a smaller embedded sound asset. Windows RSS/Pss and NSIS output cannot be validated from this Linux host.
+
 ## [0.3.1] - 2026-11-30
 
 ### Added
