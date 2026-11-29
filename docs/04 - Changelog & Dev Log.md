@@ -10,6 +10,16 @@ tags:
 
 ## 2026-11-30
 
+### Changed (v0.3.2)
+
+- `src/sound.rs`, `assets/new-notification.mp3`, `src/ui/settings.rs`: **Suara notifikasi baru** — bunyi bawaan kini memakai `assets/new-notification.mp3` di Windows (`mciSendStringW`) dan Linux (`pw-play`/`paplay`/fallback). Cache runtime otomatis diganti karena ukuran aset berbeda; teks Settings mengikuti path baru.
+- `src/ui/mod.rs`: **Volume slider mengambang di kartu Music** — slider panjang diganti tombol pill; klik membuka slider mengambang di atas tombol, klik tombol lagi atau area luar menutup, dan pindah tab mereset popup. Lihat [[03 - Catatan Rapat & Keputusan]] (ADR-041).
+- `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`, `CHANGELOG.md`: Versi dinaikkan **`0.3.1 → 0.3.2`**.
+
+### Measured (v0.3.2)
+
+- `cargo test --offline` **101 passed**; `fmt`/`clippy` bersih. Wayland `--release` (6s settle, 4 sampel): overlay **`19,33–20,82 MB` RSS / `15,46–17,23 MB` PSS**, Settings **`22,94–23,25 MB` RSS / `16,21–16,52 MB` PSS**. Target total `< 10 MB` masih belum tercapai; RSS Settings lebih tinggi dari sampel v0.3.1 di host ini meski aset suara lebih kecil. Windows RSS/NSIS tetap tidak terukur dari host Linux. Lihat [[01 - Arsitektur & Spesifikasi]] dan [[02 - Daftar Tugas & Backlog]].
+
 ### Added (v0.3.1)
 
 - `src/config.rs`, `src/ui/settings.rs`, `src/ui/mod.rs`: **Toggle warna & gambar cover dipisah** — field baru `pill_album_cover_color` mengatur gradient warna pill lirik, sementara `expanded_lyrics_album_background` kini hanya gambar cover di kartu Music expanded. Config lama yang menyalakan toggle gabungan otomatis menyalakan keduanya. Lihat [[03 - Catatan Rapat & Keputusan]] (ADR-040).

@@ -2203,7 +2203,7 @@ fn render_features_tab(
                         .changed();
                     setting_overview(
                         ui,
-                        "Play the built-in assets/notification.mp3 alert tone when a notification arrives.",
+                        "Play the built-in assets/new-notification.mp3 alert tone when a notification arrives.",
                     );
                     changed |= ui
                         .checkbox(&mut config.show_todo, "Todo List tab")

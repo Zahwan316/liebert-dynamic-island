@@ -310,6 +310,7 @@ pub struct IslandApp {
     pending_tab_switch: Option<PendingTabSwitch>,
     slider_dock_hover: f32,
     volume_popup_open: bool,
+    lyrics_volume_popup_open: bool,
     show_settings: bool,
     settings_focus_requested: bool,
     settings_os_focus_pending: bool,
@@ -523,6 +524,7 @@ impl IslandApp {
             controls: SystemControlsSnapshot::default(),
             controls_polling_active: false,
             volume_popup_open: false,
+            lyrics_volume_popup_open: false,
             last_visual_state: IslandVisualState::Idle,
         }
     }
@@ -3545,6 +3547,7 @@ impl IslandApp {
             return;
         }
         self.volume_popup_open = false;
+        self.lyrics_volume_popup_open = false;
         let dir = if direction < 0.0 { -1.0 } else { 1.0 };
         if self.config.tab_switch_delay_ms == 0 {
             if self.active_tab == IslandTab::Music || next == IslandTab::Music {
@@ -5447,6 +5450,50 @@ impl IslandApp {
         false
     }
 
+    fn volume_pill_button(
+        ui: &mut egui::Ui,
+        value: u8,
+        icon: IconKind,
+        accent: Color32,
+        s: f32,
+    ) -> (bool, Rect) {
+        let height = 42.0 * s;
+        let (rect, resp) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
+        let track = rect.shrink2(Vec2::new(0.0, 2.0 * s));
+        let radius = CornerRadius::same((height * 0.5) as u8);
+        ui.painter().rect_filled(
+            track,
+            radius,
+            Color32::from_rgba_unmultiplied(255, 255, 255, 22),
+        );
+        let frac = (value as f32 / 100.0).clamp(0.0, 1.0);
+        let usable = (track.width() - height).max(1.0);
+        let fill_w = height + usable * frac;
+        ui.painter().rect_filled(
+            Rect::from_min_size(track.min, Vec2::new(fill_w, track.height())),
+            radius,
+            Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 150),
+        );
+        paint_icon(
+            ui.painter(),
+            Rect::from_center_size(
+                Pos2::new(track.left() + height * 0.5, track.center().y),
+                Vec2::splat(height * 0.44),
+            ),
+            icon,
+            Color32::from_gray(30),
+        );
+        ui.painter().text(
+            track.center(),
+            Align2::CENTER_CENTER,
+            format!("Volume {value}%"),
+            FontId::proportional(11.0 * s),
+            Color32::from_gray(30),
+        );
+        (resp.clicked(), rect)
+    }
+
     fn vertical_slider(
         ui: &mut egui::Ui,
         rect: Rect,
@@ -6684,12 +6731,59 @@ impl IslandApp {
                     );
 
                     ui.add_space(4.0 * s);
-                    let mut volume = self.controls.volume_pct;
-                    if Self::pill_slider(ui, &mut volume, "Volume", IconKind::MusicNote, accent, s)
-                    {
-                        self.controls.volume_pct = volume;
-                        if let Some(tx) = self.channels.controls_cmd_tx.as_ref() {
-                            let _ = tx.send(ControlsCommand::SetVolume(volume));
+                    let volume = self.controls.volume_pct;
+                    let (open_clicked, btn_rect) =
+                        Self::volume_pill_button(ui, volume, IconKind::MusicNote, accent, s);
+                    if open_clicked {
+                        self.lyrics_volume_popup_open = !self.lyrics_volume_popup_open;
+                    }
+
+                    if self.lyrics_volume_popup_open {
+                        let pop_h = 68.0 * s;
+                        let pop = Rect::from_min_size(
+                            Pos2::new(
+                                btn_rect.left(),
+                                (btn_rect.top() - pop_h - 6.0 * s).max(ui.max_rect().top()),
+                            ),
+                            Vec2::new(btn_rect.width(), pop_h),
+                        );
+                        let radius = CornerRadius::same((12.0 * s).round() as u8);
+                        ui.painter().rect_filled(
+                            pop,
+                            radius,
+                            Color32::from_rgba_unmultiplied(24, 26, 32, 244),
+                        );
+                        ui.painter().rect_stroke(
+                            pop,
+                            radius,
+                            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 48)),
+                            StrokeKind::Inside,
+                        );
+                        let mut pop_ui = ui.new_child(
+                            egui::UiBuilder::new()
+                                .id_salt("lyrics_volume_popup")
+                                .max_rect(pop.shrink(8.0 * s))
+                                .layout(egui::Layout::top_down(egui::Align::Center)),
+                        );
+                        let mut popup_volume = self.controls.volume_pct;
+                        if Self::pill_slider(
+                            &mut pop_ui,
+                            &mut popup_volume,
+                            "Volume",
+                            IconKind::Volume,
+                            accent,
+                            s,
+                        ) {
+                            self.controls.volume_pct = popup_volume;
+                            if let Some(tx) = self.channels.controls_cmd_tx.as_ref() {
+                                let _ = tx.send(ControlsCommand::SetVolume(popup_volume));
+                            }
+                        }
+                        if let Some(pos) = ui.input(|i| i.pointer.press_origin())
+                            && !btn_rect.contains(pos)
+                            && !pop.contains(pos)
+                        {
+                            self.lyrics_volume_popup_open = false;
                         }
                     }
                 },
@@ -9936,6 +10030,28 @@ mod tests {
         assert_eq!(progress_cell_count(111.0, 1.0), 11);
         assert_eq!(progress_cell_count(220.0, 2.0), 10);
         assert_eq!(progress_cell_count(0.0, 1.0), 1);
+    }
+
+    #[test]
+    fn volume_button_is_read_only_and_keeps_pill_height() {
+        let ctx = egui::Context::default();
+        apply_configured_fonts_light(&ctx, "");
+        let value = 42u8;
+        let mut captured = None;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            captured = Some(IslandApp::volume_pill_button(
+                ui,
+                value,
+                IconKind::Volume,
+                Color32::WHITE,
+                1.0,
+            ));
+        });
+        out.textures_delta.clear();
+        let (clicked, rect) = captured.expect("volume button computed inside run_ui");
+        assert!(!clicked);
+        assert_eq!(value, 42);
+        assert!((rect.height() - 42.0).abs() < 0.01);
     }
 
     #[test]

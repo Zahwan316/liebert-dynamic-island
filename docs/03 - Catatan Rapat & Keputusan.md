@@ -277,6 +277,15 @@ Log *Architecture Decision Records (ADR)* untuk proyek [[00 - Dashboard Proyek]]
   4. **Glassmorphism, Keterbacaan Kaca, About & Alur Rilis (`src/config.rs`, `src/ui/{mod,settings}.rs`, `AGENTS.md`, `CHANGELOG.md`):** Menambah `BackgroundMaterial::Glassmorphism`, menaikkan opacity scrim kaca + kecerahan teks/muted saat mode kaca aktif, memasukkan `Zahwan316` & `Gjenius20` (sesuai GitHub contributors API) di About, memperbarui `AGENTS.md` §6 dengan semver carry-over `>= 10` menuju **`v0.2.0`** serta kewajiban setelah aman di `dev-main`: pindah ke `main`, merge, generate `CHANGELOG.md`, dan unggah seluruh artefak rilis (`AppImage`, `tar.gz`, Windows `.zip`, NSIS `setup.exe`, dan bundel AUR `.tar.gz`) ke GitHub Releases.
 - **Konsekuensi:** `cargo fmt --all -- --check`, `cargo test --offline` **80 passed**, `cargo clippy --offline --all-targets -- -D warnings`, dan `cargo clippy --target x86_64-pc-windows-gnu` (Docker) bersih; AppImage/tar.gz Linux, `.zip`/installer NSIS Windows, serta `liebert-dynamic-island-aur-0.2.0.tar.gz` terbangun dan dirilis ke branch `main` + GitHub Releases `v0.2.0`. Pengukuran Wayland `--settings` **`18,21 MB` RSS (`13,47 MB` PSS; `3,33 MB` anon)** dan `--demo` **`20,01 MB` RSS (`16,25 MB` PSS; `5,08 MB` anon)** — target `< 10 MB` total masih tertahan `RssFile` halaman kode binary monolitik. Lihat [[01 - Arsitektur & Spesifikasi]], [[02 - Daftar Tugas & Backlog]], dan [[04 - Changelog & Dev Log]].
 
+## ADR-041: Suara Notifikasi Baru & Volume Popup di Lirik (`v0.3.2`)
+- **Tanggal:** 2026-11-30
+- **Status:** Accepted (dengan utang teknis RAM total RSS `< 10 MB`)
+- **Konteks:** Pengguna meminta penggantian suara notifikasi ke `assets/new-notification.mp3` dan slider volume di tab lirik diubah jadi tombol yang memunculkan slider mengambang, untuk Windows dan Linux.
+- **Keputusan:**
+  1. **Suara (`src/sound.rs`, `src/ui/settings.rs`):** `include_bytes!`, path beside-exe, dan path relatif kini memakai `new-notification.mp3`. Nama file cache `liebert-notification.mp3` tetap, tetapi pemeriksaan panjang otomatis menimpa cache lama. Tidak ada dependency audio baru: Win32 `mciSendStringW` dan player CLI Linux tetap dipakai.
+  2. **Volume (`src/ui/mod.rs`):** `pill_slider` di kolom kiri kartu Music diganti `volume_pill_button` (read-only, menampilkan persentase). State baru `lyrics_volume_popup_open` mengontrol kartu popup berisi `pill_slider` horizontal; popup berada tepat di atas tombol, ditutup oleh klik tombol kedua, klik di luar tombol/popup, atau `switch_tab`. State Controls tab (`volume_popup_open`) sengaja dipisah agar tidak saling mengganggu.
+- **Konsekuensi:** `cargo test --offline` **101 passed**, fmt/clippy bersih. Paket suara lama `assets/notification.mp3` sengaja dibiarkan (tidak direferensikan) agar tidak mengubah artifact lama. Lihat [[01 - Arsitektur & Spesifikasi]], [[02 - Daftar Tugas & Backlog]], dan [[04 - Changelog & Dev Log]].
+
 ## ADR-040: Auto Width Pill-Only, Progress Berbentuk Penuh, Toggle Cover Terpisah & Badge Inline (`v0.3.1`)
 - **Tanggal:** 2026-11-30
 - **Status:** Accepted (dengan utang teknis RAM total RSS `< 10 MB`)
