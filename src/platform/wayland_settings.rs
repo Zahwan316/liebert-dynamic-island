@@ -45,8 +45,8 @@ use std::time::{Duration, Instant};
 
 const INITIAL_WIDTH_PT: u32 = 760;
 const INITIAL_HEIGHT_PT: u32 = 520;
-const MIN_WIDTH_PT: u32 = 520;
-const MIN_HEIGHT_PT: u32 = 400;
+const MIN_WIDTH_PT: u32 = 380;
+const MIN_HEIGHT_PT: u32 = 340;
 const CSD_BAR_HEIGHT_PT: f32 = 30.0;
 const MAX_SHM_TEXTURE_SIDE: usize = 1024;
 
@@ -275,6 +275,7 @@ impl WaylandSettingsState {
                     && let Ok(shrunk) = SlotPool::new(target_pool_bytes, &self.shm)
                 {
                     *pool = shrunk;
+                    crate::platform::light::trim_heap();
                 }
                 pool
             }

@@ -672,8 +672,7 @@ fn rasterize_aa_quad(
                             + 0.5) as u8,
                     ]
                 };
-                if (u32::from(tc[0]) | u32::from(tc[1]) | u32::from(tc[2]) | u32::from(tc[3]))
-                    == 0
+                if (u32::from(tc[0]) | u32::from(tc[1]) | u32::from(tc[2]) | u32::from(tc[3])) == 0
                 {
                     continue;
                 }
@@ -1091,7 +1090,10 @@ mod tests {
             }
         }
         canvas.rasterize_with_stride(4, 4, stride, 1.0, &[prim], &mut out, false);
-        assert_eq!(&out[(stride + 1) * 4..(stride + 1) * 4 + 4], &[10, 20, 30, 255]);
+        assert_eq!(
+            &out[(stride + 1) * 4..(stride + 1) * 4 + 4],
+            &[10, 20, 30, 255]
+        );
         assert_eq!(&out[0..4], &[0, 0, 0, 0]);
         for row in 0..4 {
             for col in 4..stride {
@@ -1133,9 +1135,10 @@ mod tests {
             ],
         };
         let mut delta = TexturesDelta::default();
-        delta
-            .set
-            .insert(tex_id, vec![ImageDelta::full(grad, TextureOptions::LINEAR)].into());
+        delta.set.insert(
+            tex_id,
+            vec![ImageDelta::full(grad, TextureOptions::LINEAR)].into(),
+        );
         canvas.update_textures_before_paint(&mut delta);
         canvas.free_textures_after_paint(delta);
 
@@ -1172,6 +1175,9 @@ mod tests {
         canvas.rasterize(6, 6, 1.0, &[prim], &mut out, false);
         assert_eq!(&out[0..4], &[0, 0, 0, 0]);
         assert_eq!(&out[(6 + 1) * 4..(6 + 1) * 4 + 4], &[20, 40, 60, 255]);
-        assert_eq!(&out[(4 * 6 + 4) * 4..(4 * 6 + 4) * 4 + 4], &[120, 140, 160, 255]);
+        assert_eq!(
+            &out[(4 * 6 + 4) * 4..(4 * 6 + 4) * 4 + 4],
+            &[120, 140, 160, 255]
+        );
     }
 }

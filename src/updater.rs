@@ -1,0 +1,646 @@
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::mpsc;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+pub const GITHUB_RELEASES_API: &str =
+    "https://api.github.com/repos/Zahwan316/liebert-dynamic-island/releases/latest";
+pub const GITHUB_RELEASES_PAGE: &str =
+    "https://github.com/Zahwan316/liebert-dynamic-island/releases";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateAsset {
+    pub name: String,
+    pub download_url: String,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateReleaseInfo {
+    pub version: String,
+    pub tag_name: String,
+    pub html_url: String,
+    pub notes: String,
+    pub asset: Option<UpdateAsset>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateCheckOutcome {
+    UpToDate { latest_version: String },
+    UpdateAvailable(UpdateReleaseInfo),
+    Error(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateInstallAction {
+    RelaunchedAndShouldExit(String),
+    DownloadedOrOpened(String),
+}
+
+pub enum UpdateWorkerMsg {
+    Checked(UpdateCheckOutcome),
+    InstallFinished(Result<UpdateInstallAction, String>),
+}
+
+/// Parses a semver string like `"v0.2.4"` or `"0.2.4-rc1"` into `(major, minor, patch)`.
+pub fn parse_semver(raw: &str) -> Option<(u64, u64, u64)> {
+    let trimmed = raw.trim().trim_start_matches(['v', 'V']);
+    let core = trimmed.split(['-', '+']).next()?;
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    let patch = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    Some((major, minor, patch))
+}
+
+pub fn is_newer_version(remote: &str, current: &str) -> bool {
+    match (parse_semver(remote), parse_semver(current)) {
+        (Some(r), Some(c)) => r > c,
+        _ => false,
+    }
+}
+
+pub fn select_asset_for_target(
+    assets: &[UpdateAsset],
+    is_windows: bool,
+    win_installed: bool,
+    linux_appimage: bool,
+) -> Option<UpdateAsset> {
+    if is_windows {
+        if win_installed {
+            assets
+                .iter()
+                .find(|a| a.name.to_ascii_lowercase().ends_with("-setup.exe"))
+                .or_else(|| {
+                    assets
+                        .iter()
+                        .find(|a| a.name.to_ascii_lowercase().ends_with(".exe"))
+                })
+                .or_else(|| {
+                    assets
+                        .iter()
+                        .find(|a| a.name.to_ascii_lowercase().ends_with(".zip"))
+                })
+                .cloned()
+        } else {
+            assets
+                .iter()
+                .find(|a| {
+                    let l = a.name.to_ascii_lowercase();
+                    l.contains("windows") && l.ends_with(".zip")
+                })
+                .or_else(|| {
+                    assets
+                        .iter()
+                        .find(|a| a.name.to_ascii_lowercase().ends_with("-setup.exe"))
+                })
+                .or_else(|| {
+                    assets
+                        .iter()
+                        .find(|a| a.name.to_ascii_lowercase().ends_with(".zip"))
+                })
+                .cloned()
+        }
+    } else if linux_appimage {
+        assets
+            .iter()
+            .find(|a| a.name.ends_with(".AppImage"))
+            .or_else(|| {
+                assets.iter().find(|a| {
+                    a.name.to_ascii_lowercase().contains("linux") && a.name.ends_with(".tar.gz")
+                })
+            })
+            .cloned()
+    } else {
+        assets
+            .iter()
+            .find(|a| {
+                let l = a.name.to_ascii_lowercase();
+                l.contains("linux") && l.ends_with(".tar.gz") && !l.contains("aur")
+            })
+            .or_else(|| assets.iter().find(|a| a.name.ends_with(".AppImage")))
+            .cloned()
+    }
+}
+
+pub fn check_latest_release(current_version: &str) -> UpdateCheckOutcome {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(10)))
+        .build()
+        .into();
+
+    let mut resp = match agent
+        .get(GITHUB_RELEASES_API)
+        .header(
+            "User-Agent",
+            &format!("LiebertDynamicIsland/{current_version}"),
+        )
+        .header("Accept", "application/vnd.github+json")
+        .call()
+    {
+        Ok(r) => r,
+        Err(err) => return UpdateCheckOutcome::Error(format!("Update check failed: {err}")),
+    };
+
+    let body = match resp.body_mut().read_to_string() {
+        Ok(s) => s,
+        Err(err) => {
+            return UpdateCheckOutcome::Error(format!("Failed reading release JSON: {err}"));
+        }
+    };
+
+    parse_release_json(&body, current_version)
+}
+
+pub fn parse_release_json(raw_json: &str, current_version: &str) -> UpdateCheckOutcome {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(raw_json) else {
+        return UpdateCheckOutcome::Error("Invalid release JSON from GitHub".to_owned());
+    };
+    if val.get("draft").and_then(|v| v.as_bool()) == Some(true) {
+        return UpdateCheckOutcome::UpToDate {
+            latest_version: current_version.to_owned(),
+        };
+    }
+
+    let tag_name = val
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+    let version = tag_name.trim_start_matches(['v', 'V']).to_owned();
+    if version.is_empty() {
+        return UpdateCheckOutcome::Error("Missing tag_name in GitHub Release".to_owned());
+    }
+
+    if !is_newer_version(&version, current_version) {
+        return UpdateCheckOutcome::UpToDate {
+            latest_version: version,
+        };
+    }
+
+    let html_url = val
+        .get("html_url")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(GITHUB_RELEASES_PAGE)
+        .to_owned();
+    let notes = val
+        .get("body")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .lines()
+        .find(|l| {
+            let t = l.trim();
+            !t.is_empty() && !t.starts_with('#')
+        })
+        .unwrap_or("New release available on GitHub Releases.")
+        .trim()
+        .chars()
+        .take(160)
+        .collect();
+
+    let assets: Vec<UpdateAsset> = val
+        .get("assets")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let name = item.get("name")?.as_str()?.to_owned();
+                    let download_url = item.get("browser_download_url")?.as_str()?.to_owned();
+                    let size = item.get("size").and_then(|s| s.as_u64()).unwrap_or(0);
+                    Some(UpdateAsset {
+                        name,
+                        download_url,
+                        size,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let win_installed = if cfg!(windows) {
+        std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join("uninstall.exe").is_file()))
+            .unwrap_or(false)
+    } else {
+        false
+    };
+    let linux_appimage = cfg!(target_os = "linux") && std::env::var_os("APPIMAGE").is_some();
+    let asset = select_asset_for_target(&assets, cfg!(windows), win_installed, linux_appimage);
+
+    UpdateCheckOutcome::UpdateAvailable(UpdateReleaseInfo {
+        version,
+        tag_name,
+        html_url,
+        notes,
+        asset,
+    })
+}
+
+pub fn spawn_update_check(
+    current_version: &'static str,
+    delay: Duration,
+    tx: mpsc::Sender<UpdateWorkerMsg>,
+    wake: std::sync::Arc<dyn Fn() + Send + Sync>,
+) {
+    let _ = std::thread::Builder::new()
+        .name("liebert-update-check".to_owned())
+        .stack_size(256 * 1024)
+        .spawn(move || {
+            if !delay.is_zero() {
+                std::thread::sleep(delay);
+            }
+            let outcome = check_latest_release(current_version);
+            let _ = tx.send(UpdateWorkerMsg::Checked(outcome));
+            wake();
+        });
+}
+
+pub fn spawn_update_install(
+    info: UpdateReleaseInfo,
+    tx: mpsc::Sender<UpdateWorkerMsg>,
+    wake: std::sync::Arc<dyn Fn() + Send + Sync>,
+) {
+    let _ = std::thread::Builder::new()
+        .name("liebert-update-install".to_owned())
+        .stack_size(256 * 1024)
+        .spawn(move || {
+            let res = download_and_apply_update(&info);
+            let _ = tx.send(UpdateWorkerMsg::InstallFinished(res));
+            wake();
+        });
+}
+
+fn stream_download(url: &str, dest: &Path) -> Result<u64, String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(120)))
+        .build()
+        .into();
+
+    let mut resp = agent
+        .get(url)
+        .header(
+            "User-Agent",
+            concat!("LiebertDynamicIsland/", env!("CARGO_PKG_VERSION")),
+        )
+        .call()
+        .map_err(|e| format!("Download failed: {e}"))?;
+
+    let mut reader = resp.body_mut().as_reader();
+    let tmp = dest.with_extension("download.tmp");
+    let mut file = fs::File::create(&tmp).map_err(|e| format!("Create temp file failed: {e}"))?;
+    let bytes =
+        std::io::copy(&mut reader, &mut file).map_err(|e| format!("Write download failed: {e}"))?;
+    let _ = file.flush();
+    drop(file);
+    if bytes < 1024 {
+        let _ = fs::remove_file(&tmp);
+        return Err("Downloaded asset unexpectedly small".to_owned());
+    }
+    fs::rename(&tmp, dest).map_err(|e| format!("Finalize downloaded file failed: {e}"))?;
+    Ok(bytes)
+}
+
+pub fn open_release_url(url: &str) {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = Command::new("xdg-open").arg(url).spawn();
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let _ = Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let _ = url;
+}
+
+pub fn download_and_apply_update(info: &UpdateReleaseInfo) -> Result<UpdateInstallAction, String> {
+    let Some(asset) = &info.asset else {
+        open_release_url(&info.html_url);
+        return Ok(UpdateInstallAction::DownloadedOrOpened(format!(
+            "Opened GitHub Release v{} in browser",
+            info.version
+        )));
+    };
+
+    let work_dir = std::env::temp_dir().join(format!("liebert-update-{}", info.version));
+    let _ = fs::create_dir_all(&work_dir);
+    let safe_name: String = asset
+        .name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        .collect();
+    let dest = work_dir.join(if safe_name.is_empty() {
+        "release-asset.bin".to_owned()
+    } else {
+        safe_name
+    });
+
+    stream_download(&asset.download_url, &dest)?;
+
+    #[cfg(target_os = "linux")]
+    {
+        apply_linux_update(info, &dest, &work_dir)
+    }
+    #[cfg(windows)]
+    {
+        apply_windows_update(info, &dest, &work_dir)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = work_dir;
+        Ok(UpdateInstallAction::DownloadedOrOpened(format!(
+            "Downloaded {} to {}",
+            info.version,
+            dest.display()
+        )))
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn apply_linux_update(
+    info: &UpdateReleaseInfo,
+    downloaded: &Path,
+    work_dir: &Path,
+) -> Result<UpdateInstallAction, String> {
+    use std::os::unix::fs::PermissionsExt;
+
+    if let Some(appimage_os) = std::env::var_os("APPIMAGE")
+        && downloaded
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.ends_with(".AppImage"))
+    {
+        let target = PathBuf::from(appimage_os);
+        let parent = target.parent().unwrap_or(work_dir);
+        let staged = parent.join(".liebert-dynamic-island.AppImage.new");
+        fs::copy(downloaded, &staged).map_err(|e| format!("Stage AppImage failed: {e}"))?;
+        let mut perms = fs::metadata(&staged)
+            .map_err(|e| format!("Stat staged AppImage failed: {e}"))?
+            .permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&staged, perms)
+            .map_err(|e| format!("Chmod staged AppImage failed: {e}"))?;
+        fs::rename(&staged, &target).map_err(|e| format!("Replace AppImage failed: {e}"))?;
+        let _ = fs::remove_file(downloaded);
+        Command::new(&target)
+            .spawn()
+            .map_err(|e| format!("Relaunch AppImage failed: {e}"))?;
+        return Ok(UpdateInstallAction::RelaunchedAndShouldExit(format!(
+            "Updated AppImage to v{}",
+            info.version
+        )));
+    }
+
+    if downloaded
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.ends_with(".tar.gz"))
+    {
+        let extract_dir = work_dir.join("extracted");
+        let _ = fs::create_dir_all(&extract_dir);
+        let status = Command::new("tar")
+            .arg("-xzf")
+            .arg(downloaded)
+            .arg("-C")
+            .arg(&extract_dir)
+            .status()
+            .map_err(|e| format!("Failed to extract archive: {e}"))?;
+        if !status.success() {
+            return Err("Archive extraction failed".to_owned());
+        }
+        let bin_path = find_file_named(&extract_dir, "liebert-dynamic-island")
+            .ok_or_else(|| "Updated binary not found in archive".to_owned())?;
+        if let Ok(cur_exe) = std::env::current_exe()
+            && let Some(exe_dir) = cur_exe.parent()
+        {
+            let probe = exe_dir.join(".liebert-write-check.tmp");
+            if fs::File::create(&probe).is_ok() {
+                let _ = fs::remove_file(&probe);
+                let staged = exe_dir.join(".liebert-dynamic-island.new");
+                fs::copy(&bin_path, &staged)
+                    .map_err(|e| format!("Stage updated binary failed: {e}"))?;
+                let mut perms = fs::metadata(&staged)
+                    .map_err(|e| format!("Stat binary failed: {e}"))?
+                    .permissions();
+                perms.set_mode(0o755);
+                let _ = fs::set_permissions(&staged, perms);
+                Command::new("sh")
+                    .arg("-c")
+                    .arg("sleep 0.5; mv -f \"$1\" \"$2\" && exec \"$2\"")
+                    .arg("liebert-updater")
+                    .arg(&staged)
+                    .arg(&cur_exe)
+                    .spawn()
+                    .map_err(|e| format!("Failed to spawn updater helper: {e}"))?;
+                return Ok(UpdateInstallAction::RelaunchedAndShouldExit(format!(
+                    "Updated binary to v{}",
+                    info.version
+                )));
+            }
+        }
+        open_release_url(&info.html_url);
+        return Ok(UpdateInstallAction::DownloadedOrOpened(format!(
+            "Downloaded v{} to {} (system package path is read-only without package manager)",
+            info.version,
+            bin_path.display()
+        )));
+    }
+
+    open_release_url(&info.html_url);
+    Ok(UpdateInstallAction::DownloadedOrOpened(format!(
+        "Downloaded v{} to {}",
+        info.version,
+        downloaded.display()
+    )))
+}
+
+#[cfg(target_os = "linux")]
+fn find_file_named(dir: &Path, name: &str) -> Option<PathBuf> {
+    let entries = fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_file() && p.file_name().and_then(|n| n.to_str()) == Some(name) {
+            return Some(p);
+        }
+        if p.is_dir()
+            && let Some(found) = find_file_named(&p, name)
+        {
+            return Some(found);
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+fn apply_windows_update(
+    info: &UpdateReleaseInfo,
+    downloaded: &Path,
+    work_dir: &Path,
+) -> Result<UpdateInstallAction, String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let cur_exe =
+        std::env::current_exe().map_err(|e| format!("Resolve current exe failed: {e}"))?;
+    let name_lower = downloaded
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    if name_lower.ends_with(".exe") {
+        let script = format!(
+            "ping 127.0.0.1 -n 2 >nul & \"{}\" /S & start \"\" \"{}\"",
+            downloaded.display(),
+            cur_exe.display()
+        );
+        Command::new("cmd")
+            .args(["/C", &script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("Failed to launch Windows installer: {e}"))?;
+        return Ok(UpdateInstallAction::RelaunchedAndShouldExit(format!(
+            "Installing v{} via setup...",
+            info.version
+        )));
+    }
+
+    if name_lower.ends_with(".zip") {
+        let extract_dir = work_dir.join("extracted");
+        let _ = fs::create_dir_all(&extract_dir);
+        let ps_cmd = format!(
+            "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
+            downloaded.display().to_string().replace('\'', "''"),
+            extract_dir.display().to_string().replace('\'', "''")
+        );
+        let status = Command::new("powershell")
+            .args(["-NoProfile", "-Command", &ps_cmd])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .map_err(|e| format!("Failed to expand update zip: {e}"))?;
+        if !status.success() {
+            return Err("Update zip extraction failed".to_owned());
+        }
+        let new_exe = extract_dir.join("liebert-dynamic-island.exe");
+        if !new_exe.is_file() {
+            return Err("liebert-dynamic-island.exe missing in update archive".to_owned());
+        }
+        let script = format!(
+            "ping 127.0.0.1 -n 2 >nul & move /Y \"{}\" \"{}\" & start \"\" \"{}\"",
+            new_exe.display(),
+            cur_exe.display(),
+            cur_exe.display()
+        );
+        Command::new("cmd")
+            .args(["/C", &script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("Failed to launch binary swapper: {e}"))?;
+        return Ok(UpdateInstallAction::RelaunchedAndShouldExit(format!(
+            "Updating portable binary to v{}...",
+            info.version
+        )));
+    }
+
+    open_release_url(&info.html_url);
+    Ok(UpdateInstallAction::DownloadedOrOpened(format!(
+        "Downloaded v{} to {}",
+        info.version,
+        downloaded.display()
+    )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn semver_comparison_handles_v_prefix_and_double_digits() {
+        assert_eq!(parse_semver("v0.2.4"), Some((0, 2, 4)));
+        assert_eq!(parse_semver("0.2.10"), Some((0, 2, 10)));
+        assert!(is_newer_version("v0.2.4", "0.2.3"));
+        assert!(is_newer_version("v0.2.10", "0.2.9"));
+        assert!(!is_newer_version("v0.2.3", "0.2.3"));
+        assert!(!is_newer_version("v0.2.2", "0.2.3"));
+    }
+
+    #[test]
+    fn release_json_parsing_picks_platform_asset() {
+        let json = r###"{
+            "tag_name": "v9.9.9",
+            "html_url": "https://github.com/Zahwan316/liebert-dynamic-island/releases/tag/v9.9.9",
+            "body": "## What's Changed\nAdded auto-update and sound.",
+            "draft": false,
+            "assets": [
+                {"name": "Liebert_Dynamic_Island-9.9.9-x86_64.AppImage", "browser_download_url": "https://example.com/app.AppImage", "size": 6500000},
+                {"name": "liebert-dynamic-island-linux-x86_64.tar.gz", "browser_download_url": "https://example.com/linux.tar.gz", "size": 6100000},
+                {"name": "liebert-dynamic-island-windows-x86_64.zip", "browser_download_url": "https://example.com/win.zip", "size": 4400000},
+                {"name": "liebert-dynamic-island-windows-x86_64-setup.exe", "browser_download_url": "https://example.com/setup.exe", "size": 3400000}
+            ]
+        }"###;
+        let UpdateCheckOutcome::UpdateAvailable(info) = parse_release_json(json, "0.2.3") else {
+            panic!("expected update available");
+        };
+        assert_eq!(info.version, "9.9.9");
+        assert!(info.notes.contains("auto-update"));
+
+        let assets = vec![
+            UpdateAsset {
+                name: "Liebert_Dynamic_Island-9.9.9-x86_64.AppImage".to_owned(),
+                download_url: "a".to_owned(),
+                size: 1,
+            },
+            UpdateAsset {
+                name: "liebert-dynamic-island-linux-x86_64.tar.gz".to_owned(),
+                download_url: "b".to_owned(),
+                size: 1,
+            },
+            UpdateAsset {
+                name: "liebert-dynamic-island-windows-x86_64.zip".to_owned(),
+                download_url: "c".to_owned(),
+                size: 1,
+            },
+            UpdateAsset {
+                name: "liebert-dynamic-island-windows-x86_64-setup.exe".to_owned(),
+                download_url: "d".to_owned(),
+                size: 1,
+            },
+        ];
+        assert_eq!(
+            select_asset_for_target(&assets, true, true, false)
+                .unwrap()
+                .name,
+            "liebert-dynamic-island-windows-x86_64-setup.exe"
+        );
+        assert_eq!(
+            select_asset_for_target(&assets, true, false, false)
+                .unwrap()
+                .name,
+            "liebert-dynamic-island-windows-x86_64.zip"
+        );
+        assert_eq!(
+            select_asset_for_target(&assets, false, false, true)
+                .unwrap()
+                .name,
+            "Liebert_Dynamic_Island-9.9.9-x86_64.AppImage"
+        );
+        assert_eq!(
+            select_asset_for_target(&assets, false, false, false)
+                .unwrap()
+                .name,
+            "liebert-dynamic-island-linux-x86_64.tar.gz"
+        );
+    }
+}

@@ -135,6 +135,8 @@ pub struct Config {
     pub top_offset_px: f32,
     pub notch_dock_mode: bool,
     pub collapse_timeout_secs: u64,
+    pub hover_delay_ms: u64,
+    pub tab_switch_delay_ms: u64,
     pub auto_hide_when_idle: bool,
     pub auto_hide_delay_secs: u64,
     pub hide_in_fullscreen: bool,
@@ -153,6 +155,8 @@ pub struct Config {
     pub font_name: String,
     pub text_align: TextAlign,
     pub show_notifications: bool,
+    pub notification_sound: bool,
+    pub auto_update: bool,
     pub show_lyrics: bool,
     pub dynamic_album_color: bool,
     pub compact_album_gradient: bool,
@@ -195,6 +199,8 @@ impl Default for Config {
             top_offset_px: 10.0,
             notch_dock_mode: true,
             collapse_timeout_secs: 5,
+            hover_delay_ms: 200,
+            tab_switch_delay_ms: 120,
             auto_hide_when_idle: false,
             auto_hide_delay_secs: 5,
             hide_in_fullscreen: true,
@@ -213,6 +219,8 @@ impl Default for Config {
             font_name: String::new(),
             text_align: TextAlign::Left,
             show_notifications: true,
+            notification_sound: true,
+            auto_update: true,
             show_lyrics: true,
             dynamic_album_color: true,
             compact_album_gradient: true,
@@ -406,6 +414,8 @@ impl Config {
         cfg.expanded_width = cfg.expanded_width.clamp(320.0, 520.0);
         cfg.top_offset_px = cfg.top_offset_px.clamp(0.0, 60.0);
         cfg.collapse_timeout_secs = cfg.collapse_timeout_secs.clamp(2, 15);
+        cfg.hover_delay_ms = cfg.hover_delay_ms.min(3000);
+        cfg.tab_switch_delay_ms = cfg.tab_switch_delay_ms.min(600);
         cfg.auto_hide_delay_secs = cfg.auto_hide_delay_secs.clamp(0, 60);
         cfg.corner_radius = cfg.corner_radius.clamp(8, 28);
         cfg.lyric_offset_ms = cfg.lyric_offset_ms.clamp(-5000, 5000);
@@ -470,6 +480,9 @@ mod tests {
         assert_eq!(cfg.background_material, BackgroundMaterial::Solid);
         assert_eq!(cfg.clock_timezone, "Local");
         assert!(cfg.show_notifications && cfg.show_lyrics && cfg.show_todo && cfg.show_calendar);
+        assert!(cfg.notification_sound && cfg.auto_update);
+        assert_eq!(cfg.hover_delay_ms, 200);
+        assert_eq!(cfg.tab_switch_delay_ms, 120);
         assert!(cfg.dynamic_album_color && cfg.compact_album_gradient && cfg.show_pill_translation);
         assert!(cfg.karaoke_lyrics && cfg.romaji_lyrics && cfg.translate_lyrics);
         assert_eq!(cfg.karaoke_lyric_mode, KaraokeLyricMode::Original);
@@ -504,6 +517,10 @@ mod tests {
             top_offset_px: 14.5,
             notch_dock_mode: false,
             collapse_timeout_secs: 8,
+            hover_delay_ms: 450,
+            tab_switch_delay_ms: 180,
+            notification_sound: false,
+            auto_update: false,
             google_calendar_ics_url: "https://calendar.google.com/calendar/ical/test/basic.ics"
                 .to_owned(),
             ..Config::default()

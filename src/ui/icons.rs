@@ -53,7 +53,7 @@ impl SettingsTab {
             Self::Lyrics => IconKind::MusicNote,
             Self::Features => IconKind::Timer,
             Self::System => IconKind::Cpu,
-            Self::Battery => IconKind::Dot,
+            Self::Battery => IconKind::Battery,
             Self::Todo => IconKind::TodoCheck,
             Self::Calendar => IconKind::Calendar,
             Self::About => IconKind::Info,
@@ -77,11 +77,13 @@ impl SettingsTab {
 #[allow(dead_code)] // Shared vector icon variants across views.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IconKind {
+    Home,
     Settings,
     MusicNote,
     TodoCheck,
     Calendar,
     Timer,
+    Battery,
     Bell,
     Cpu,
     Gpu,
@@ -295,16 +297,12 @@ fn paint_mascot_inner(
     let yepii = music.map_or(0.0, |m| m.yepii.clamp(0.0, 1.0));
     let nod_x = music.map_or(0.0, |m| m.nod_x.clamp(-1.0, 1.0));
     let pitch_x = music.map_or(0.0, |m| m.pitch_x.clamp(0.0, 1.0));
-    let scale_boost = 1.0 + 0.14 * yepii;
+    let scale_boost = 1.0 + 0.12 * yepii;
     let h = rect.height().min(rect.width()).max(8.0) * scale_boost;
     let u = h / 24.0;
-    let c = rect.center() + Vec2::new(nod_x * rect.width() * 0.03, -yepii * rect.height() * 0.08);
-    // Anchor rotation at the neck/jaw hinge below the mouth so head tilts read like a crisp neck snap.
-    let pivot = Pos2::new(c.x, c.y + 10.5 * u);
-    let tilt_rad = nod_x * 19.0_f32.to_radians();
-    let (sin_a, cos_a) = tilt_rad.sin_cos();
-    let scale_y = 1.0 - 0.16 * pitch_x;
-    let nod_drop = pitch_x * 1.45 * u;
+    // Keep mouth/bars anchored at center while eyes tilt cleanly around their own pivot.
+    let base_c = rect.center();
+    let eye_c = base_c + Vec2::new(nod_x * rect.width() * 0.02, -yepii * rect.height() * 0.06);
 
     let offset_len = eye_offset_norm.length();
     let norm = if offset_len > 1.0 {
@@ -313,9 +311,9 @@ fn paint_mascot_inner(
         eye_offset_norm
     };
     let eye_dx = norm.x * 2.8 * u;
-    let eye_dy = norm.y * 2.0 * u - yepii * 0.55 * u;
+    let eye_dy = norm.y * 2.0 * u - yepii * 0.45 * u;
     let mouth_dx = norm.x * 2.8 * u * 0.14;
-    let mouth_dy = norm.y * 2.0 * u * 0.14 + yepii * 0.20 * u;
+    let mouth_dy = norm.y * 2.0 * u * 0.14;
 
     let open = eye_open.clamp(0.14, 1.0);
     let base_eye_h = 10.2 * u;
@@ -326,11 +324,18 @@ fn paint_mascot_inner(
     let eye_gap = 4.4 * u;
     let total_eyes_w = l_width + eye_gap + eye_t;
 
-    let eyes_left = c.x - total_eyes_w * 0.5 + eye_dx;
-    let base_eyes_cy = c.y - 9.8 * u + base_eye_h * 0.5 + eye_dy;
+    let eyes_left = eye_c.x - total_eyes_w * 0.5 + eye_dx;
+    let base_eyes_cy = eye_c.y - 9.8 * u + base_eye_h * 0.5 + eye_dy;
     let eye_top = base_eyes_cy - eye_h * 0.5;
 
-    let paint_glow_rect = |r: Rect, cr: CornerRadius| {
+    // Rotate ONLY the eyes around the lower eye bridge so bars below remain upright and undisturbed.
+    let eye_pivot = Pos2::new(eye_c.x + eye_dx * 0.4, base_eyes_cy + 2.8 * u);
+    let tilt_rad = nod_x * 16.0_f32.to_radians();
+    let (sin_a, cos_a) = tilt_rad.sin_cos();
+    let scale_y = 1.0 - 0.14 * pitch_x;
+    let nod_drop = pitch_x * 1.15 * u;
+
+    let paint_eye_glow_rect = |r: Rect, cr: CornerRadius| {
         let Some(gc) = glow_color else {
             return;
         };
@@ -341,7 +346,7 @@ fn paint_mascot_inner(
             r.expand(outer),
             cr,
             Color32::from_rgba_unmultiplied(gc.r(), gc.g(), gc.b(), (gc.a() as f32 * 0.12) as u8),
-            pivot,
+            eye_pivot,
             tilt_rad,
             sin_a,
             cos_a,
@@ -353,12 +358,30 @@ fn paint_mascot_inner(
             r.expand(inner),
             cr,
             Color32::from_rgba_unmultiplied(gc.r(), gc.g(), gc.b(), (gc.a() as f32 * 0.26) as u8),
-            pivot,
+            eye_pivot,
             tilt_rad,
             sin_a,
             cos_a,
             scale_y,
             nod_drop,
+        );
+    };
+
+    let paint_static_glow_rect = |r: Rect, cr: CornerRadius| {
+        let Some(gc) = glow_color else {
+            return;
+        };
+        let outer = (2.0 * u).max(1.4);
+        let inner = (0.9 * u).max(0.7);
+        painter.rect_filled(
+            r.expand(outer),
+            cr,
+            Color32::from_rgba_unmultiplied(gc.r(), gc.g(), gc.b(), (gc.a() as f32 * 0.12) as u8),
+        );
+        painter.rect_filled(
+            r.expand(inner),
+            cr,
+            Color32::from_rgba_unmultiplied(gc.r(), gc.g(), gc.b(), (gc.a() as f32 * 0.26) as u8),
         );
     };
 
@@ -386,8 +409,8 @@ fn paint_mascot_inner(
     let mouth_gap = 1.6 * u;
     let mouth_dot_w = (2.2 * u).max(1.5);
     let total_mouth_w = mouth_pill_w + mouth_gap + mouth_dot_w;
-    let mouth_left = c.x - total_mouth_w * 0.5 + mouth_dx;
-    let mouth_top = c.y + 4.4 * u + mouth_dy;
+    let mouth_left = base_c.x - total_mouth_w * 0.5 + mouth_dx;
+    let mouth_top = base_c.y + 4.4 * u + mouth_dy;
     let mouth_pill_rect = Rect::from_min_size(
         Pos2::new(mouth_left, mouth_top),
         Vec2::new(mouth_pill_w, mouth_h),
@@ -400,16 +423,15 @@ fn paint_mascot_inner(
     );
     let dot_cap = (mouth_dot_w * 0.5).round().clamp(1.0, 12.0) as u8;
 
-    // Soft luminous aura beneath mascot shapes.
+    // Soft luminous aura beneath mascot eyes.
     if stem_h > 0.5 {
-        paint_glow_rect(stem_rect, CornerRadius::same(eye_cap));
+        paint_eye_glow_rect(stem_rect, CornerRadius::same(eye_cap));
     }
-    paint_glow_rect(foot_rect, CornerRadius::same(eye_cap));
-    paint_glow_rect(right_eye_rect, CornerRadius::same(eye_cap));
+    paint_eye_glow_rect(foot_rect, CornerRadius::same(eye_cap));
+    paint_eye_glow_rect(right_eye_rect, CornerRadius::same(eye_cap));
 
     if let Some(m) = music {
-        // Music mode: 3 animated vertical equalizer pills replace the oval mouth,
-        // accompanied by the signature vertical capsule on the right.
+        // Music mode: 3 animated vertical equalizer pills remain strictly upright (not rotated).
         let max_bar_h = (7.2 * u).max(4.4);
         let min_bar_h = (2.6 * u).max(2.0);
         let eq_bar_w = ((mouth_pill_w - 2.4 * u) / 3.0).clamp(1.6, 3.2 * u);
@@ -435,35 +457,13 @@ fn paint_mascot_inner(
         );
         let right_cap = (right_bar.width() * 0.5).round().clamp(1.0, 12.0) as u8;
         for r in eq_bars {
-            paint_glow_rect(r, CornerRadius::same(eq_cap));
+            paint_static_glow_rect(r, CornerRadius::same(eq_cap));
         }
-        paint_glow_rect(right_bar, CornerRadius::same(right_cap));
+        paint_static_glow_rect(right_bar, CornerRadius::same(right_cap));
         for r in eq_bars {
-            paint_mascot_rect(
-                painter,
-                r,
-                CornerRadius::same(eq_cap),
-                color,
-                pivot,
-                tilt_rad,
-                sin_a,
-                cos_a,
-                scale_y,
-                nod_drop,
-            );
+            painter.rect_filled(r, CornerRadius::same(eq_cap), color);
         }
-        paint_mascot_rect(
-            painter,
-            right_bar,
-            CornerRadius::same(right_cap),
-            color,
-            pivot,
-            tilt_rad,
-            sin_a,
-            cos_a,
-            scale_y,
-            nod_drop,
-        );
+        painter.rect_filled(right_bar, CornerRadius::same(right_cap), color);
     } else {
         if let Some(gc) = glow_color {
             painter.rect_stroke(
@@ -481,10 +481,10 @@ fn paint_mascot_inner(
                 egui::StrokeKind::Middle,
             );
         }
-        paint_glow_rect(mouth_dot_rect, CornerRadius::same(dot_cap));
+        paint_static_glow_rect(mouth_dot_rect, CornerRadius::same(dot_cap));
     }
 
-    // Left eye ("L"): crisp rounded stem + foot (collapses smoothly during blink).
+    // Left eye ("L"): crisp rounded stem + foot (rotates independently of bars).
     if stem_h > 0.5 {
         paint_mascot_rect(
             painter,
@@ -496,7 +496,7 @@ fn paint_mascot_inner(
                 se: 0,
             },
             color,
-            pivot,
+            eye_pivot,
             tilt_rad,
             sin_a,
             cos_a,
@@ -513,7 +513,7 @@ fn paint_mascot_inner(
                 se: eye_cap,
             },
             color,
-            pivot,
+            eye_pivot,
             tilt_rad,
             sin_a,
             cos_a,
@@ -526,7 +526,7 @@ fn paint_mascot_inner(
             foot_rect,
             CornerRadius::same(eye_cap),
             color,
-            pivot,
+            eye_pivot,
             tilt_rad,
             sin_a,
             cos_a,
@@ -535,13 +535,13 @@ fn paint_mascot_inner(
         );
     }
 
-    // Right eye ("I"): vertical rounded capsule.
+    // Right eye ("I"): vertical rounded capsule (rotates with left eye).
     paint_mascot_rect(
         painter,
         right_eye_rect,
         CornerRadius::same(eye_cap),
         color,
-        pivot,
+        eye_pivot,
         tilt_rad,
         sin_a,
         cos_a,
@@ -568,6 +568,49 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, kind: IconKind, color: Co
     let stroke = Stroke::new(stroke_w, color);
 
     match kind {
+        IconKind::Home => {
+            let peak = Pos2::new(c.x, c.y - s * 0.34);
+            let eaves_l = Pos2::new(c.x - s * 0.36, c.y - s * 0.02);
+            let eaves_r = Pos2::new(c.x + s * 0.36, c.y - s * 0.02);
+            painter.line_segment([eaves_l, peak], stroke);
+            painter.line_segment([peak, eaves_r], stroke);
+            let body = Rect::from_min_max(
+                Pos2::new(c.x - s * 0.25, c.y - s * 0.04),
+                Pos2::new(c.x + s * 0.25, c.y + s * 0.34),
+            );
+            painter.rect_stroke(
+                body,
+                CornerRadius::same((s * 0.08).round() as u8),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+        }
+        IconKind::Battery => {
+            let body = Rect::from_center_size(
+                Pos2::new(c.x - s * 0.04, c.y),
+                Vec2::new(s * 0.68, s * 0.44),
+            );
+            painter.rect_stroke(
+                body,
+                CornerRadius::same((s * 0.10).round() as u8),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            let fill_w = (body.width() - stroke_w * 3.0).max(2.0) * 0.65;
+            painter.rect_filled(
+                Rect::from_min_size(
+                    Pos2::new(body.left() + stroke_w * 1.4, body.top() + stroke_w * 1.4),
+                    Vec2::new(fill_w, (body.height() - stroke_w * 2.8).max(1.5)),
+                ),
+                CornerRadius::same(1),
+                color,
+            );
+            let tip = Rect::from_center_size(
+                Pos2::new(body.right() + s * 0.07, c.y),
+                Vec2::new(s * 0.09, s * 0.20),
+            );
+            painter.rect_filled(tip, CornerRadius::same(1), color);
+        }
         IconKind::Dot => {
             painter.circle_filled(c, s * 0.36, color);
         }

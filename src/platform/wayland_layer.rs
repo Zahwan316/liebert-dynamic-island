@@ -50,6 +50,8 @@ enum SettingsIpcCmd {
     TestNotification,
     CalendarSetUrl(String),
     CalendarRefresh,
+    CheckUpdate,
+    InstallUpdate,
 }
 
 struct WaylandState {
@@ -537,6 +539,8 @@ fn spawn_settings_ipc_listener(
                         "todos" => Some(SettingsIpcCmd::TodosUpdated),
                         "test_notif" => Some(SettingsIpcCmd::TestNotification),
                         "cal_refresh" => Some(SettingsIpcCmd::CalendarRefresh),
+                        "check_update" => Some(SettingsIpcCmd::CheckUpdate),
+                        "install_update" => Some(SettingsIpcCmd::InstallUpdate),
                         other => other
                             .strip_prefix("cal_url:")
                             .map(|url| SettingsIpcCmd::CalendarSetUrl(url.to_owned())),
@@ -770,6 +774,12 @@ pub fn try_run_layer_shell(
                 SettingsIpcCmd::CalendarRefresh => {
                     app.send_calendar_command(CalendarCommand::Refresh);
                 }
+                SettingsIpcCmd::CheckUpdate => {
+                    app.trigger_update_check(&egui_ctx, true);
+                }
+                SettingsIpcCmd::InstallUpdate => {
+                    app.trigger_update_install(&egui_ctx);
+                }
             }
             wl_state.needs_redraw = true;
         }
@@ -881,6 +891,16 @@ pub fn try_run_layer_shell(
                     wl_surface.commit();
                 }
                 let _ = conn.flush();
+                if pool_peak_frame_bytes > BASE_SHM_POOL_BYTES {
+                    active_buffer = None;
+                    if let Ok(fresh) = SlotPool::new(BASE_SHM_POOL_BYTES, &wl_state.shm_state) {
+                        pool = fresh;
+                        pool_peak_frame_bytes = 4;
+                    }
+                    platform::trim_heap();
+                } else if committed_visible {
+                    platform::trim_heap();
+                }
                 committed_w = 1;
                 committed_h = 1;
                 committed_margin_top = want_margin_top;

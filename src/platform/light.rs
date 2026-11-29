@@ -47,6 +47,15 @@ pub fn trim_heap() {
     unsafe {
         libc::malloc_trim(0);
     }
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::System::Memory::{GetProcessHeap, HeapCompact};
+        use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+        if let Ok(heap) = GetProcessHeap() {
+            let _ = HeapCompact(heap, 0);
+        }
+        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+    }
 }
 
 /// Resolves a sibling helper binary (`liebert-settings`, `liebert-x11`, `liebert-dynamic-island`)

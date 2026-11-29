@@ -7,15 +7,18 @@ mod clock;
 mod clock_light;
 mod config;
 mod daemon;
+mod git_info;
 mod ipc;
 mod lyrics;
 mod platform;
 mod pomodoro;
+mod sound;
 mod state;
 mod sysmon;
 mod todo;
 mod tray;
 mod ui;
+mod updater;
 
 use std::io::{BufRead, BufReader};
 use std::net::TcpStream;
