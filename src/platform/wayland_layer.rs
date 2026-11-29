@@ -722,8 +722,9 @@ pub fn try_run_layer_shell(
         config.taskbar_show_disk,
         config.taskbar_show_network,
         event_tx,
-        wake,
+        wake.clone(),
     );
+    let controls = crate::controls::ControlsHandle::spawn(wake);
 
     let (settings_tx, settings_rx) = mpsc::channel();
     let ipc_sock_path = spawn_settings_ipc_listener(settings_tx, ping);
@@ -739,6 +740,8 @@ pub fn try_run_layer_shell(
             ui_ctrl_rx: None,
             daemon_tx: None,
             sysmon_cmd_tx: Some(sysmon_cmd_tx),
+            controls_cmd_tx: Some(controls.cmd_tx),
+            controls_snap_rx: Some(controls.snap_rx),
         },
         tray,
         demo_mode,

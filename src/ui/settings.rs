@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 
 use egui::{
-    self, Color32, CornerRadius, CursorIcon, FontId, Pos2, Rect, RichText, Sense, Stroke, Vec2,
-    ViewportBuilder, ViewportId,
+    self, Align2, Color32, CornerRadius, CursorIcon, FontId, Pos2, Rect, RichText, Sense, Stroke,
+    Vec2, ViewportBuilder, ViewportId,
 };
 
 use crate::battery::{format_remaining, read_battery};
@@ -13,19 +13,48 @@ use crate::calendar_types::{
 };
 use crate::clock_light::{format_clock, is_valid_timezone};
 use crate::config::{
-    BackgroundMaterial, COMMON_TIMEZONES, Config, IdleDisplayMode, KaraokeLyricMode,
+    BackgroundMaterial, COMMON_TIMEZONES, Config, IdleDisplayMode, KaraokeLyricMode, SliderShape,
     TRANSLATE_LANGUAGES, TaskbarFormat, TaskbarPosition, TextAlign,
 };
 use crate::platform::light::{self as platform_light, InstalledFont};
 use crate::todo::TodoStore;
 pub use crate::ui::icons::SETTINGS_WINDOW_TITLE;
 use crate::ui::icons::{IconKind, SettingsTab, icon_button, paint_icon, paint_mascot};
+use crate::ui::paint_slider_shape;
 use crate::updater::{
     UpdateCheckOutcome, UpdateInstallAction, UpdateReleaseInfo, UpdateWorkerMsg, open_release_url,
     spawn_update_check, spawn_update_install,
 };
 
 const EMBEDDED_CHANGELOG_MD: &str = include_str!("../../CHANGELOG.md");
+
+fn tab_overview_image(tab: SettingsTab) -> (&'static str, &'static [u8]) {
+    match tab {
+        SettingsTab::Appearance => ("overview-home", include_bytes!("../../assets/ui-home.jpg")),
+        SettingsTab::Lyrics => (
+            "overview-lyrics",
+            include_bytes!("../../assets/ui-music-lyrics.jpg"),
+        ),
+        SettingsTab::Features => (
+            "overview-timer",
+            include_bytes!("../../assets/ui-timer.jpg"),
+        ),
+        SettingsTab::System => (
+            "overview-settings",
+            include_bytes!("../../assets/ui-settings.png"),
+        ),
+        SettingsTab::Battery => ("overview-home", include_bytes!("../../assets/ui-home.jpg")),
+        SettingsTab::Todo => ("overview-todo", include_bytes!("../../assets/ui-todo.jpg")),
+        SettingsTab::Calendar => (
+            "overview-calendar",
+            include_bytes!("../../assets/ui-calendar.jpg"),
+        ),
+        SettingsTab::About => (
+            "overview-settings",
+            include_bytes!("../../assets/ui-settings.png"),
+        ),
+    }
+}
 
 fn setting_overview(ui: &mut egui::Ui, text: &str) {
     ui.add(
@@ -692,6 +721,13 @@ fn render_settings_header_card(
                 {
                     *st.test_notification_requested = true;
                 }
+                let (uri, bytes) = tab_overview_image(*st.tab);
+                ui.add(
+                    egui::Image::from_bytes(format!("{uri}-{}", st.tab.label()), bytes)
+                        .max_width((main_w * 0.28).clamp(90.0, 150.0))
+                        .max_height(52.0)
+                        .corner_radius(8.0),
+                );
             });
         });
     });
@@ -1832,6 +1868,62 @@ fn render_display_tab(
         }
     });
 
+    bento_card(
+        ui,
+        ui.available_width(),
+        150.0,
+        accent,
+        "Slider Dot Shape",
+        Some((config.slider_shape.label(), accent_col)),
+        |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(5.0, 5.0);
+                for shape in SliderShape::ALL {
+                    let selected = config.slider_shape == shape;
+                    let (rect, resp) =
+                        ui.allocate_exact_size(Vec2::new(72.0, 24.0), Sense::click());
+                    let fill = if selected {
+                        Color32::from_rgba_unmultiplied(accent[0], accent[1], accent[2], 64)
+                    } else if resp.hovered() {
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 18)
+                    } else {
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 8)
+                    };
+                    ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
+                    let preview = Rect::from_center_size(
+                        Pos2::new(rect.left() + 11.0, rect.center().y),
+                        Vec2::splat(14.0),
+                    );
+                    paint_slider_shape(
+                        ui.painter(),
+                        preview,
+                        shape,
+                        if selected {
+                            accent_col
+                        } else {
+                            Color32::from_gray(190)
+                        },
+                    );
+                    ui.painter().text(
+                        Pos2::new(rect.left() + 21.0, rect.center().y),
+                        Align2::LEFT_CENTER,
+                        shape.label(),
+                        FontId::proportional(9.5),
+                        if selected {
+                            Color32::WHITE
+                        } else {
+                            Color32::from_gray(185)
+                        },
+                    );
+                    if resp.clicked() && !selected {
+                        config.slider_shape = shape;
+                        changed = true;
+                    }
+                }
+            });
+        },
+    );
+
     if changed {
         *config_dirty = true;
     }
@@ -1868,7 +1960,24 @@ fn render_lyrics_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
         ui.add_space(8.0);
         bento_2col(ui, 8.0, |ui, col_w, col| match col {
             0 => {
-                bento_card(ui, col_w, 178.0, accent, "Visuals & Karaoke", None, |ui| {
+                bento_card(ui, col_w, 228.0, accent, "Visuals & Karaoke", None, |ui| {
+                    changed |= ui
+                        .checkbox(&mut config.show_pill_album_cover, "Album cover in pill")
+                        .changed();
+                    setting_overview(
+                        ui,
+                        "Show the current track artwork on the left of the compact/idle pill.",
+                    );
+                    changed |= ui
+                        .checkbox(
+                            &mut config.compact_lyrics_album_background,
+                            "Album art as lyrics background",
+                        )
+                        .changed();
+                    setting_overview(
+                        ui,
+                        "Tint the compact/idle lyrics pill with the actual album artwork image.",
+                    );
                     changed |= ui
                         .checkbox(
                             &mut config.dynamic_album_color,
@@ -2975,6 +3084,33 @@ fn render_about_tab(
                         }
                     });
                 });
+            });
+        },
+    );
+
+    ui.add_space(gap);
+
+    bento_card(
+        ui,
+        ui.available_width(),
+        78.0,
+        accent,
+        "Contributors",
+        None,
+        |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                for name in ["Zahwan316", "Gjenius20 / Zjen"] {
+                    egui::Frame::new()
+                        .fill(Color32::from_rgba_unmultiplied(
+                            accent[0], accent[1], accent[2], 34,
+                        ))
+                        .corner_radius(CornerRadius::same(8))
+                        .inner_margin(egui::Margin::symmetric(9, 4))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(name).size(11.0).color(Color32::WHITE));
+                        });
+                }
             });
         },
     );

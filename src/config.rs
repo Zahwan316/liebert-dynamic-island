@@ -126,6 +126,69 @@ impl TaskbarPosition {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum SliderShape {
+    #[default]
+    Pixel,
+    Google,
+    Heart,
+    Comet,
+    Hearts,
+    Wave,
+    Star,
+    Diamond,
+    Bolt,
+    Circle,
+    Ring,
+    Spark,
+    Bubble,
+    Flame,
+    Leaf,
+    Crown,
+}
+
+impl SliderShape {
+    pub const ALL: [Self; 16] = [
+        Self::Pixel,
+        Self::Google,
+        Self::Heart,
+        Self::Comet,
+        Self::Hearts,
+        Self::Wave,
+        Self::Star,
+        Self::Diamond,
+        Self::Bolt,
+        Self::Circle,
+        Self::Ring,
+        Self::Spark,
+        Self::Bubble,
+        Self::Flame,
+        Self::Leaf,
+        Self::Crown,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Pixel => "Pixel",
+            Self::Google => "Google",
+            Self::Heart => "Heart",
+            Self::Comet => "Comet",
+            Self::Hearts => "Hearts",
+            Self::Wave => "Wave",
+            Self::Star => "Star",
+            Self::Diamond => "Diamond",
+            Self::Bolt => "Bolt",
+            Self::Circle => "Circle",
+            Self::Ring => "Ring",
+            Self::Spark => "Spark",
+            Self::Bubble => "Bubble",
+            Self::Flame => "Flame",
+            Self::Leaf => "Leaf",
+            Self::Crown => "Crown",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Config {
@@ -158,9 +221,12 @@ pub struct Config {
     pub notification_sound: bool,
     pub auto_update: bool,
     pub show_lyrics: bool,
+    pub show_pill_album_cover: bool,
+    pub compact_lyrics_album_background: bool,
     pub dynamic_album_color: bool,
     pub compact_album_gradient: bool,
     pub show_pill_translation: bool,
+    pub slider_shape: SliderShape,
     pub karaoke_lyrics: bool,
     pub karaoke_lyric_mode: KaraokeLyricMode,
     pub romaji_lyrics: bool,
@@ -222,9 +288,12 @@ impl Default for Config {
             notification_sound: true,
             auto_update: true,
             show_lyrics: true,
+            show_pill_album_cover: true,
+            compact_lyrics_album_background: false,
             dynamic_album_color: true,
             compact_album_gradient: true,
             show_pill_translation: true,
+            slider_shape: SliderShape::Pixel,
             karaoke_lyrics: true,
             karaoke_lyric_mode: KaraokeLyricMode::Original,
             romaji_lyrics: true,
@@ -484,6 +553,9 @@ mod tests {
         assert_eq!(cfg.hover_delay_ms, 200);
         assert_eq!(cfg.tab_switch_delay_ms, 120);
         assert!(cfg.dynamic_album_color && cfg.compact_album_gradient && cfg.show_pill_translation);
+        assert!(cfg.show_pill_album_cover && !cfg.compact_lyrics_album_background);
+        assert_eq!(cfg.slider_shape, SliderShape::Pixel);
+        assert_eq!(SliderShape::ALL.len(), 16);
         assert!(cfg.karaoke_lyrics && cfg.romaji_lyrics && cfg.translate_lyrics);
         assert_eq!(cfg.karaoke_lyric_mode, KaraokeLyricMode::Original);
         assert_eq!(cfg.text_align, TextAlign::Left);

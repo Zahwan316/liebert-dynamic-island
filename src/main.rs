@@ -6,6 +6,7 @@ mod calendar_types;
 mod clock;
 mod clock_light;
 mod config;
+mod controls;
 mod daemon;
 mod ipc;
 mod lyrics;
@@ -310,7 +311,8 @@ fn run_ui_client(ipc_addr: &str, demo_mode: bool) -> ExitCode {
             sysmon_event_tx,
             wake.clone(),
         );
-        reader_handle_and_writer(wake);
+        reader_handle_and_writer(wake.clone());
+        let controls = controls::ControlsHandle::spawn(wake);
         let channels = AppChannels {
             event_rx,
             lyrics_req_tx,
@@ -319,6 +321,8 @@ fn run_ui_client(ipc_addr: &str, demo_mode: bool) -> ExitCode {
             ui_ctrl_rx: Some(ui_ctrl_rx),
             daemon_tx: Some(daemon_tx),
             sysmon_cmd_tx: Some(sysmon_cmd_tx),
+            controls_cmd_tx: Some(controls.cmd_tx),
+            controls_snap_rx: Some(controls.snap_rx),
         };
         match platform::windows_overlay::run_layered_ipc_client(
             config, snapshot, channels, wake_hwnd, demo_mode,
@@ -385,7 +389,8 @@ fn run_ui_client(ipc_addr: &str, demo_mode: bool) -> ExitCode {
                     sysmon_event_tx,
                     wake.clone(),
                 );
-                reader_handle_and_writer(wake);
+                reader_handle_and_writer(wake.clone());
+                let controls = controls::ControlsHandle::spawn(wake);
 
                 let mut app = IslandApp::new(
                     config,
@@ -397,6 +402,8 @@ fn run_ui_client(ipc_addr: &str, demo_mode: bool) -> ExitCode {
                         ui_ctrl_rx: Some(ui_ctrl_rx),
                         daemon_tx: Some(daemon_tx),
                         sysmon_cmd_tx: Some(sysmon_cmd_tx),
+                        controls_cmd_tx: Some(controls.cmd_tx),
+                        controls_snap_rx: Some(controls.snap_rx),
                     },
                     None,
                     demo_mode,

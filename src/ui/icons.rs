@@ -85,6 +85,8 @@ pub enum IconKind {
     Timer,
     Battery,
     Bell,
+    Controls,
+    Screenshot,
     Cpu,
     Gpu,
     Thermometer,
@@ -610,6 +612,38 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, kind: IconKind, color: Co
                 Vec2::new(s * 0.09, s * 0.20),
             );
             painter.rect_filled(tip, CornerRadius::same(1), color);
+        }
+        IconKind::Controls => {
+            for (dy, knob_x) in [(-0.22_f32, -0.12_f32), (0.0, 0.16), (0.22, -0.05)] {
+                let y = c.y + dy * s;
+                painter.line_segment(
+                    [Pos2::new(c.x - s * 0.34, y), Pos2::new(c.x + s * 0.34, y)],
+                    stroke,
+                );
+                painter.circle_filled(Pos2::new(c.x + knob_x * s, y), s * 0.10, color);
+            }
+        }
+        IconKind::Screenshot => {
+            let frame = Rect::from_center_size(c, Vec2::new(s * 0.68, s * 0.52));
+            painter.rect_stroke(
+                frame,
+                CornerRadius::same((s * 0.12) as u8),
+                stroke,
+                egui::StrokeKind::Outside,
+            );
+            painter.circle_stroke(
+                Pos2::new(frame.center().x, frame.center().y),
+                s * 0.13,
+                stroke,
+            );
+            painter.rect_filled(
+                Rect::from_center_size(
+                    Pos2::new(frame.left() + s * 0.16, frame.top() + s * 0.03),
+                    Vec2::new(s * 0.14, s * 0.06),
+                ),
+                CornerRadius::same(1),
+                color,
+            );
         }
         IconKind::Dot => {
             painter.circle_filled(c, s * 0.36, color);

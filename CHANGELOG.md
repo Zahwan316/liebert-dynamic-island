@@ -5,6 +5,24 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.2.7] - 2026-11-29
+
+### Added
+- **Quick Controls & Capture Tabs:** New `Controls` and `Screenshot` overlay tabs backed by the asynchronous `src/controls.rs` worker: system volume/mute, brightness with a large Android-style pill slider, Wi‑Fi / Bluetooth / audio-output lists that expand on click, night light, region/fullscreen screenshots, and fullscreen/area recording with microphone and output-audio toggles.
+- **Slider Shapes:** Sixteen selectable bottom-slider dot shapes (`Pixel`, `Google`, `Heart`, `Comet`, `Hearts`, `Wave`, `Star`, `Diamond`, `Bolt`, `Circle`, `Ring`, `Spark`, `Bubble`, `Flame`, `Leaf`, `Crown`) rendered through one shared painter on Windows and Linux.
+- **Album Art Options:** Settings toggles for showing album cover in the compact/idle pill and for using the current album image as the compact lyrics background; music tab now includes an inline volume slider.
+- **Settings Polish:** Settings overview headers now show per-tab preview images while keeping the descriptive text, and Settings → About restores a static contributor-name list with no commit counts.
+
+### Changed
+- **Timer Layout:** Pomodoro tab now uses a hollow donut chart with time/phase on the left and Start/Pause, Reset, and Skip on the right.
+- **Release Metadata & Packaging:** Version bumped **`0.2.6 -> 0.2.7`** across `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, and `README.md`.
+
+### Measured
+- `cargo test --offline` **96 passed**, `cargo fmt --all -- --check` and `cargo clippy --offline --all-targets -- -D warnings` clean. Wayland release measurements (`/proc/<pid>/smaps_rollup`): overlay `--demo` `25,404 kB` RSS / `21,045 kB` PSS (`4,988 kB` Private_Dirty), Settings `--settings` `17,708 kB` RSS / `13,861 kB` PSS (`3,940 kB` Private_Dirty). The `< 10 MB` total-RSS target remains blocked by executable/font `Private_Clean` pages; Windows RSS/Pss cannot be measured from this Linux host.
+
+### Known Limitations
+- Windows area recording falls back to fullscreen `gdigrab` capture until the Graphics Capture API is wired in; Windows output-audio capture depends on a `Stereo Mix`/virtual-cable device. Both are marked as `shortcut:` comments in `src/controls.rs`.
+
 ## [0.2.6] - 2026-11-29
 
 ### Fixed

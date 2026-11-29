@@ -475,8 +475,9 @@ pub fn try_run_layered_direct(
         config.taskbar_show_disk,
         config.taskbar_show_network,
         event_tx,
-        wake,
+        wake.clone(),
     );
+    let controls = crate::controls::ControlsHandle::spawn(wake);
 
     let app = IslandApp::new(
         config.clone(),
@@ -488,6 +489,8 @@ pub fn try_run_layered_direct(
             ui_ctrl_rx: None,
             daemon_tx: None,
             sysmon_cmd_tx: Some(sysmon_cmd_tx),
+            controls_cmd_tx: Some(controls.cmd_tx),
+            controls_snap_rx: Some(controls.snap_rx),
         },
         tray,
         demo_mode,
