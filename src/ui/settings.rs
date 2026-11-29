@@ -54,6 +54,21 @@ fn setting_overview(ui: &mut egui::Ui, text: &str) {
     );
 }
 
+fn setting_new_badge(ui: &mut egui::Ui, text: &str, color: Color32) {
+    egui::Frame::new()
+        .fill(Color32::from_rgba_unmultiplied(
+            color.r(),
+            color.g(),
+            color.b(),
+            42,
+        ))
+        .corner_radius(CornerRadius::same(5))
+        .inner_margin(egui::Margin::symmetric(5, 1))
+        .show(ui, |ui| {
+            ui.label(RichText::new(text).size(8.5).strong().color(Color32::WHITE));
+        });
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ChangelogItem {
     section: String,
@@ -496,7 +511,7 @@ fn bento_card(
     ui: &mut egui::Ui,
     width: f32,
     min_height: f32,
-    accent: [u8; 3],
+    _accent: [u8; 3],
     title: &str,
     badge: Option<(&str, Color32)>,
     add_contents: impl FnOnce(&mut egui::Ui),
@@ -521,43 +536,13 @@ fn bento_card(
                 if min_height > 24.0 {
                     ui.set_min_height((min_height - 24.0).max(20.0));
                 }
-                let (is_new, subtitle, badge_col) = match badge {
-                    Some(("NEW", col)) => (true, None, col),
-                    Some((text, col)) => match text.strip_prefix("NEW · ") {
-                        Some(rest) => (true, Some(rest), col),
-                        None => (false, Some(text), col),
-                    },
-                    None => (
-                        false,
-                        None,
-                        Color32::from_rgb(accent[0], accent[1], accent[2]),
-                    ),
-                };
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(title)
-                            .strong()
-                            .size(12.5)
-                            .color(Color32::from_rgb(240, 242, 248)),
-                    );
-                    if is_new {
-                        egui::Frame::new()
-                            .fill(Color32::from_rgba_unmultiplied(
-                                accent[0], accent[1], accent[2], 42,
-                            ))
-                            .corner_radius(CornerRadius::same(5))
-                            .inner_margin(egui::Margin::symmetric(5, 1))
-                            .show(ui, |ui| {
-                                ui.label(
-                                    RichText::new("NEW")
-                                        .size(8.5)
-                                        .strong()
-                                        .color(Color32::from_rgb(255, 255, 255)),
-                                );
-                            });
-                    }
-                });
-                if let Some(subtitle) = subtitle {
+                ui.label(
+                    RichText::new(title)
+                        .strong()
+                        .size(12.5)
+                        .color(Color32::from_rgb(240, 242, 248)),
+                );
+                if let Some((subtitle, badge_col)) = badge {
                     ui.label(RichText::new(subtitle).size(10.0).color(badge_col).weak());
                 }
                 ui.add_space(5.0);
@@ -1087,7 +1072,7 @@ pub fn render_settings_viewport(ctx: &egui::Context, st: SettingsWindowState<'_>
             .with_title(SETTINGS_WINDOW_TITLE)
             .with_app_id("liebert-dynamic-island-settings")
             .with_icon(super::app_icon_data())
-            .with_inner_size([760.0, 520.0])
+            .with_inner_size([600.0, 400.0])
             .with_min_inner_size([380.0, 340.0])
             .with_active(true)
             .with_resizable(true),
@@ -1386,24 +1371,20 @@ fn render_display_tab(
 
     bento_2col(ui, gap, |ui, col_w, col| match col {
         0 => {
-            let mode_badge = if config.notch_dock_mode {
-                "NEW · Notch"
-            } else {
-                "NEW · Island"
-            };
             bento_card(
                 ui,
                 col_w,
                 248.0,
                 accent,
                 "Surface, Geometry & Delays",
-                Some((mode_badge, accent_col)),
+                None,
                 |ui| {
                     ui.spacing_mut().slider_width =
                         (ui.available_width() * 0.44).clamp(85.0, 175.0);
                     let btn_w = ((ui.available_width() - 6.0) * 0.5).clamp(72.0, 160.0);
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
+                        setting_new_badge(ui, "NEW", accent_col);
                         if pill_toggle_chip(
                             ui,
                             "Top Notch",
@@ -1459,7 +1440,7 @@ fn render_display_tab(
                         .changed();
                     setting_overview(
                         ui,
-                        "Animate both the idle lyrics pill and the expanded Music card to fit changing titles and lyrics.",
+                        "Animate the idle lyrics pill width to follow changing lyric lines. Expanded cards keep a fixed width.",
                     );
                     changed |= ui
                         .add(
@@ -1524,18 +1505,13 @@ fn render_display_tab(
             );
         }
         _ => {
-            let mascot_badge = if config.show_idle_mascot {
-                ("NEW · Mascot On", Color32::from_rgb(96, 186, 150))
-            } else {
-                ("NEW · Mascot Off", Color32::from_gray(140))
-            };
             bento_card(
                 ui,
                 col_w,
                 252.0,
                 accent,
                 "Idle, Mascot & Clock",
-                Some(mascot_badge),
+                None,
                 |ui| {
                     let combo_w = (ui.available_width() - 8.0).clamp(120.0, 220.0);
                     egui::ComboBox::from_id_salt("idle_display_mode")
@@ -1564,12 +1540,15 @@ fn render_display_tab(
                         ui,
                         "Choose what the idle pill highlights when nothing urgent is popping up.",
                     );
-                    changed |= ui
-                        .checkbox(
-                            &mut config.show_idle_mascot,
-                            "Show idle mascot (eye tracks cursor)",
-                        )
-                        .changed();
+                    ui.horizontal(|ui| {
+                        changed |= ui
+                            .checkbox(
+                                &mut config.show_idle_mascot,
+                                "Show idle mascot (eye tracks cursor)",
+                            )
+                            .changed();
+                        setting_new_badge(ui, "NEW", accent_col);
+                    });
                     setting_overview(
                         ui,
                         "Animated mascot companion whose eyes follow cursor movement and tilt gently on music beats.",
@@ -1887,10 +1866,11 @@ fn render_display_tab(
         174.0,
         accent,
         "Progress Slider Shape",
-        Some((&slider_badge, accent_col)),
+        None,
         |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(5.0, 5.0);
+                setting_new_badge(ui, &slider_badge, accent_col);
                 for shape in SliderShape::ALL {
                     let selected = config.slider_shape == shape;
                     let (rect, resp) =
@@ -1936,7 +1916,7 @@ fn render_display_tab(
             });
             setting_overview(
                 ui,
-                "Applies this shape to the song progress knob; bottom tab dots stay simple circles.",
+                "Applies this shape across the whole song progress bar; bottom tab dots stay simple circles.",
             );
         },
     );
@@ -1978,77 +1958,79 @@ fn render_lyrics_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
         ui.add_space(8.0);
         bento_2col(ui, 8.0, |ui, col_w, col| match col {
             0 => {
-                bento_card(
-                    ui,
-                    col_w,
-                    228.0,
-                    accent,
-                    "Visuals & Karaoke",
-                    Some(("NEW", accent_col)),
-                    |ui| {
+                bento_card(ui, col_w, 268.0, accent, "Visuals & Karaoke", None, |ui| {
+                    ui.horizontal(|ui| {
+                        changed |= ui
+                            .checkbox(&mut config.pill_album_cover_color, "Album cover color")
+                            .changed();
+                        setting_new_badge(ui, "NEW", accent_col);
+                    });
+                    setting_overview(
+                        ui,
+                        "Tint the idle lyrics pill with the album cover's dominant color.",
+                    );
+                    ui.horizontal(|ui| {
                         changed |= ui
                             .checkbox(
                                 &mut config.expanded_lyrics_album_background,
-                                "Album cover color & image",
+                                "Album cover image",
                             )
                             .changed();
-                        setting_overview(
-                            ui,
-                            "Tint the lyrics pill with the cover's dominant color and paint the cover image behind expanded lyrics.",
-                        );
-                        changed |= ui
-                            .checkbox(
-                                &mut config.dynamic_album_color,
-                                "Dynamic accent from album art",
-                            )
-                            .changed();
-                        setting_overview(
-                            ui,
-                            "Extract dominant album artwork color to tint highlights and music widgets.",
-                        );
-                        changed |= ui
-                            .checkbox(&mut config.karaoke_lyrics, "Karaoke highlight")
-                            .changed();
-                        setting_overview(
-                            ui,
-                            "Emphasize the active line synced with playback and soften upcoming lines.",
-                        );
-                        ui.add_space(4.0);
-                        ui.label(
-                            RichText::new("Karaoke Mode")
-                                .size(11.0)
-                                .color(Color32::GRAY),
-                        );
-                        ui.add_enabled_ui(config.karaoke_lyrics, |ui| {
-                            let combo_w = (ui.available_width() - 8.0).clamp(120.0, 220.0);
-                            egui::ComboBox::from_id_salt("karaoke_lyric_mode")
-                                .width(combo_w)
-                                .selected_text(config.karaoke_lyric_mode.label())
-                                .show_ui(ui, |ui| {
-                                    for mode in [
-                                        KaraokeLyricMode::Original,
-                                        KaraokeLyricMode::Romaji,
-                                        KaraokeLyricMode::Translate,
-                                    ] {
-                                        if ui
-                                            .selectable_value(
-                                                &mut config.karaoke_lyric_mode,
-                                                mode,
-                                                mode.label(),
-                                            )
-                                            .changed()
-                                        {
-                                            changed = true;
-                                        }
+                        setting_new_badge(ui, "NEW", accent_col);
+                    });
+                    setting_overview(ui, "Paint the cover image behind expanded lyrics.");
+                    changed |= ui
+                        .checkbox(
+                            &mut config.dynamic_album_color,
+                            "Dynamic accent from album art",
+                        )
+                        .changed();
+                    setting_overview(
+                        ui,
+                        "Extract dominant album artwork color to tint highlights and music widgets.",
+                    );
+                    changed |= ui
+                        .checkbox(&mut config.karaoke_lyrics, "Karaoke highlight")
+                        .changed();
+                    setting_overview(
+                        ui,
+                        "Emphasize the active line synced with playback and soften upcoming lines.",
+                    );
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new("Karaoke Mode")
+                            .size(11.0)
+                            .color(Color32::GRAY),
+                    );
+                    ui.add_enabled_ui(config.karaoke_lyrics, |ui| {
+                        let combo_w = (ui.available_width() - 8.0).clamp(120.0, 220.0);
+                        egui::ComboBox::from_id_salt("karaoke_lyric_mode")
+                            .width(combo_w)
+                            .selected_text(config.karaoke_lyric_mode.label())
+                            .show_ui(ui, |ui| {
+                                for mode in [
+                                    KaraokeLyricMode::Original,
+                                    KaraokeLyricMode::Romaji,
+                                    KaraokeLyricMode::Translate,
+                                ] {
+                                    if ui
+                                        .selectable_value(
+                                            &mut config.karaoke_lyric_mode,
+                                            mode,
+                                            mode.label(),
+                                        )
+                                        .changed()
+                                    {
+                                        changed = true;
                                     }
-                                });
-                        });
-                        setting_overview(
-                            ui,
-                            "Pick which line receives active karaoke glow: Original script, Romaji, or Translation.",
-                        );
-                    },
-                );
+                                }
+                            });
+                    });
+                    setting_overview(
+                        ui,
+                        "Pick which line receives active karaoke glow: Original script, Romaji, or Translation.",
+                    );
+                });
             }
             _ => {
                 bento_card(ui, col_w, 178.0, accent, "Translation & Sync", None, |ui| {

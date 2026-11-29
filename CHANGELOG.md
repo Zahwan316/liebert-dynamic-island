@@ -5,6 +5,20 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.3.1] - 2026-11-30
+
+### Added
+- **Split Album Cover Settings:** Settings → Lyrics now has separate `Album cover color` and `Album cover image` toggles; existing configs that had the combined option enabled keep both on.
+
+### Changed
+- **Pill-Only Auto Width:** `auto_width` now resizes only the idle lyrics pill; expanded cards stay at `expanded_width` on Windows and Linux.
+- **Whole Shaped Progress:** `slider_shape` now tiles across the full song progress bar (played and unplayed cells) instead of styling only the hover knob.
+- **Inline NEW Badges:** `NEW` chips now sit beside their individual setting rows instead of card titles.
+- **Lower Memory Profile:** Release builds use `opt-level = "z"` and the native Settings window starts at `600×400` on Windows and Linux.
+
+### Measured
+- `cargo test --offline` **100 passed**, `cargo fmt --all -- --check` and `cargo clippy --offline --all-targets -- -D warnings` clean. Wayland release measurements (`/proc/<pid>/smaps_rollup`, 4s settle, `--release`): overlay `--demo` `20,764 kB` RSS / `16,489 kB` PSS (`10,564 kB` Private_Clean, `5,180 kB` Private_Dirty), Settings `--settings` `19,240 kB` RSS / `14,246 kB` PSS (`8,048 kB` Private_Clean, `4,148 kB` Private_Dirty). The `< 10 MB` total-RSS target remains unmet because mapped executable/rodata pages dominate; Windows RSS/Pss and NSIS output cannot be validated from this Linux host.
+
 ## [0.3.0] - 2026-11-30
 
 ### Added
