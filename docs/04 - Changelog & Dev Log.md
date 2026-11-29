@@ -10,6 +10,21 @@ tags:
 
 ## 2026-11-29
 
+### Added (v0.2.7)
+
+- `src/controls.rs`, `src/ui/mod.rs`, `src/ui/icons.rs`: **Quick Controls & Screenshot Tabs (Windows & Linux)** — worker OS-controls asinkron (`256 KiB` stack, polling hanya saat tab aktif) dengan volume/mute, brightness slider pill besar bergaya Android control panel, night light, daftar Wi‑Fi/Bluetooth/audio output yang terbuka saat diklik, capture area/fullscreen, serta rekam area/fullscreen dengan toggle mic/audio-output. Lihat [[01 - Arsitektur & Spesifikasi]] dan [[03 - Catatan Rapat & Keputusan]] (ADR-037).
+- `src/config.rs`, `src/ui/mod.rs`, `src/ui/settings.rs`: **16 Slider Shape & Opsi Album Art** — `SliderShape` (`Pixel`, `Google`, `Heart`, `Comet`, `Hearts`, `Wave`, `Star`, `Diamond`, `Bolt`, `Circle`, `Ring`, `Spark`, `Bubble`, `Flame`, `Leaf`, `Crown`) dipakai dot dock dan pemilih Settings; toggle album cover di pill, album art sebagai background lirik Compact/Idle, dan slider volume di tab Music.
+- `src/ui/settings.rs`, `assets/ui-*.jpg/png`: **Overview Images & Contributors Names-Only** — header tiap tab Settings menampilkan gambar overview sambil mempertahankan teks deskripsi; About mengembalikan daftar kontributor statis `Zahwan316` dan `Gjenius20 / Zjen` **tanpa jumlah commit**.
+
+### Changed (v0.2.7)
+
+- `src/ui/mod.rs`: Timer Pomodoro kini memakai **donut chart berlubang** dengan waktu/phase di kiri dan tombol Start/Pause, Reset, Skip di kanan; panel Controls/Screenshot memakai `ScrollArea` agar tidak terpotong.
+- `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`, `CHANGELOG.md`: Versi dinaikkan **`0.2.6 → 0.2.7`**; artefak AppImage (`7,8M`), tar.gz (`7,7M`), dan bundel AUR `0.2.7` dibangun lokal.
+
+### Measured (v0.2.7)
+
+- `cargo test --offline` **96 passed**; `cargo fmt --all -- --check` dan `cargo clippy --offline --all-targets -- -D warnings` bersih. Pengukuran Wayland `--release`: overlay `--demo` **`25,40 MB` RSS / `21,05 MB` PSS** (`4,99 MB` Private_Dirty), Settings `--settings` **`17,71 MB` RSS / `13,86 MB` PSS** (`3,94 MB` Private_Dirty). Target `< 10 MB` total RSS masih tertahan halaman `Private_Clean` binary/font; pengukuran Windows tidak tersedia di host Linux. Lihat utang teknis ADR-033/034/035/037.
+
 ### Fixed (v0.2.6)
 
 - `src/updater.rs`, `src/platform/light.rs`, `src/platform/windows_settings.rs`: **Perbaikan error build Windows pada GitHub Release CI (#9 `v0.2.5`)** — membatasi import `PathBuf` ke `#[cfg(target_os = "linux")]`, melewatkan `HEAP_FLAGS(0)` ke `HeapCompact`, mengganti `egui::Id::new` deprecated menjadi `egui::Id::unique`, memakai `std::ptr::from_ref(&corner).cast::<c_void>()` untuk `DwmSetWindowAttribute`, dan `u64` + range contains pada handler resize `WM_NCHITTEST`/`WM_SIZE`. Lihat [[03 - Catatan Rapat & Keputusan]] (ADR-036).

@@ -69,6 +69,7 @@
 - **Smart Fullscreen & Auto-Hide:** Automatically hides when an exclusive/borderless fullscreen app or game is active, with an optional toggle (`hide_in_windowed_fullscreen`) for maximized / windowed-fullscreen apps, while still surfacing incoming notifications and obeying `auto_hide_delay_secs` upon exit without dropping the Settings window.
 - **Media Controls & 60 FPS Karaoke Lyrics:** Read playback state and control Shuffle, Previous, Play/Pause, Next, Repeat, and seek position via Windows SMTC or Linux MPRIS2. Fetches synced `.lrc` / enhanced word-level lyrics from LRCLIB with smooth 60 FPS progressive karaoke highlight in **Original**, offline **Romaji** (`kakasi` + `any_ascii`), or **Translate** mode, plus dynamic accent extraction from album art (`Arc<AlbumArt>`).
 - **Built-In Productivity Suite:** Includes a **Pomodoro Timer** (`Focus` / `Short Break` / `Long Break` with 4-session cycles, idle countdown, and completion alerts), local **Todo List** (`todos.toml`), **Google Calendar** `.ics` sync (with `RRULE` recurring event expansion, `EXDATE`/`TZID` support, current-week filtering, 120s auto-refresh, and 5-minute upcoming alerts), and an IANA timezone **Clock**.
+- **Quick Controls & Capture:** System volume, brightness, Wi‑Fi, Bluetooth, audio output, and night light panels with large pill sliders, plus region/fullscreen screenshots and recordings (with mic/output-audio toggles). The bottom navigation dock supports 16 slider-dot shapes. On Windows, area recording currently falls back to fullscreen desktop capture.
 - **Device Font Picker & Live Settings:** Deferred secondary Settings viewport (`Appearance`, `Todo List`, `Google Calendar`) with full OS clipboard copy/paste support, 5 theme presets (`Crimson`, `Obsidian`, `Midnight`, `AMOLED`, `Slate`), custom RGB/opacity, scale, dimensions, installed device font selector, and system tray controls.
 
 ---
@@ -110,11 +111,11 @@ Every `v*` GitHub Release contains:
 
 | Asset | Install |
 | :--- | :--- |
-| `Liebert_Dynamic_Island-0.2.6-x86_64.AppImage` | `chmod +x` then run it (needs FUSE, or use `--appimage-extract`). |
+| `Liebert_Dynamic_Island-0.2.7-x86_64.AppImage` | `chmod +x` then run it (needs FUSE, or use `--appimage-extract`). |
 | `liebert-dynamic-island-linux-x86_64.tar.gz` | `tar -xzf`, then run `./liebert-dynamic-island-linux-x86_64/liebert-dynamic-island`. Includes `LICENSE.md`, `README.md`, `.desktop` and icon. |
 | `liebert-dynamic-island-windows-x86_64-setup.exe` | NSIS installer (per-user install, Start Menu shortcuts + uninstaller). |
 | `liebert-dynamic-island-windows-x86_64.zip` | Portable `.exe` + license + README. |
-| `liebert-dynamic-island-aur-0.2.6.tar.gz` | AUR `PKGBUILD` + `.SRCINFO` for Arch Linux. |
+| `liebert-dynamic-island-aur-0.2.7.tar.gz` | AUR `PKGBUILD` + `.SRCINFO` for Arch Linux. |
 
 Arch Linux users can build from `packaging/aur/` with `makepkg -si` once the package is submitted to the AUR (`yay -S liebert-dynamic-island`). AUR submission itself needs a maintainer account and is **not** automated by CI.
 
@@ -305,7 +306,7 @@ cargo clippy --all-targets -- -D warnings  # Run Clippy with warnings treated as
 cargo build --release                      # Build stripped LTO release binary
 ./scripts/build-linux-release.sh           # Linux tar.gz + AppImage in dist/
 # Windows (with NSIS installed, from repo root):
-#   makensis /DAPP_VERSION=0.2.6 installer\windows\installer.nsi
+#   makensis /DAPP_VERSION=0.2.7 installer\windows\installer.nsi
 ```
 
 Pada host Linux, installer Windows yang sama dapat dibangun tanpa mesin Windows memakai Docker (cross-compile GNU + `makensis`):
@@ -319,7 +320,7 @@ docker run --rm -e DEBIAN_FRONTEND=noninteractive -v "$PWD":/work -w /work rust:
   mkdir -p dist/staging-win
   cp target/x86_64-pc-windows-gnu/release/liebert-dynamic-island.exe dist/staging-win/
   cp LICENSE.md README.md dist/staging-win/
-  makensis -DAPP_VERSION=0.2.6 -DSTAGING_DIR=/work/dist/staging-win \
+  makensis -DAPP_VERSION=0.2.7 -DSTAGING_DIR=/work/dist/staging-win \
     -DOUT_FILE=/work/dist/liebert-dynamic-island-windows-x86_64-setup.exe \
     installer/windows/installer.nsi
 '
