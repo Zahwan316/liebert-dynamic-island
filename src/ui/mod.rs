@@ -190,11 +190,7 @@ fn navigate_tab(current: IslandTab, direction: i32, config: &Config) -> IslandTa
 pub fn permanent_canvas_size(config: &Config) -> Vec2 {
     let s = config.scale;
     let ear_pad = (12.0 * s).ceil() * 2.0;
-    let max_card_w = if config.auto_width {
-        720.0
-    } else {
-        config.expanded_width.max(468.0)
-    };
+    let max_card_w = config.expanded_width.max(468.0);
     Vec2::new(
         (max_card_w * s + ear_pad).ceil(),
         (316.0 * s + config.top_offset_px.max(12.0)).ceil(),
@@ -863,26 +859,7 @@ impl IslandApp {
                 } else {
                     206.0
                 };
-                let base_w = match (self.config.auto_width, self.active_tab, self.media.as_ref()) {
-                    (true, IslandTab::Music, Some(track)) => {
-                        let lyric =
-                            active_karaoke(&self.lyrics, self.current_lyric_ms(self.last_frame))
-                                .map(|k| {
-                                    resolve_lyric_line_texts(
-                                        k.text,
-                                        k.romaji,
-                                        k.translation,
-                                        self.config.karaoke_lyric_mode,
-                                        self.config.romaji_lyrics,
-                                        self.config.translate_lyrics,
-                                    )
-                                    .0
-                                })
-                                .unwrap_or("");
-                        estimate_music_content_width(&track.title, &track.artist, lyric, s)
-                    }
-                    _ => self.config.expanded_width.max(468.0) * s,
-                };
+                let base_w = self.config.expanded_width.max(468.0) * s;
                 Vec2::new(base_w, h * s)
             }
         };
@@ -2617,7 +2594,7 @@ impl IslandApp {
                         };
                         let (fill, mat_border) =
                             material_surface_colors(raw_fill, surface_accent, material, docked);
-                        let pill_album_gradient = self.config.expanded_lyrics_album_background
+                        let pill_album_gradient = self.config.pill_album_cover_color
                             && self.config.show_lyrics
                             && self.state.visual == IslandVisualState::Idle
                             && self.effective_idle_mode() == IdleDisplayMode::Lyrics
@@ -7970,14 +7947,6 @@ fn estimate_pill_lyric_width(lyric: &str, scale: f32, has_translation: bool, flo
     (text_w + chrome).ceil().clamp(floor.max(180.0), 420.0) * scale
 }
 
-fn estimate_music_content_width(title: &str, artist: &str, lyric: &str, scale: f32) -> f32 {
-    let widest = (title.chars().count() as f32 * 7.6)
-        .max(artist.chars().count() as f32 * 6.4)
-        .max(lyric.chars().count() as f32 * 8.2);
-    // Two text columns plus the gap and inner padding; the window spring smooths every change.
-    (widest * 2.0 + 14.0 + 32.0).ceil().clamp(468.0, 720.0) * scale
-}
-
 fn resolve_lyric_line_texts<'a>(
     text: &'a str,
     romaji: Option<&'a str>,
@@ -9630,6 +9599,38 @@ fn render_karaoke_line(
     );
 }
 
+fn progress_cell_count(bar_w: f32, scale: f32) -> usize {
+    ((bar_w / (11.0 * scale)).ceil() as usize).max(1)
+}
+
+fn paint_shaped_progress_bar(
+    painter: &egui::Painter,
+    bar_rect: Rect,
+    fill_w: f32,
+    shape: SliderShape,
+    filled: Color32,
+    empty: Color32,
+    scale: f32,
+) {
+    let count = progress_cell_count(bar_rect.width(), scale);
+    let step = bar_rect.width() / count as f32;
+    let cell_w = (step - 1.5 * scale).max(2.0 * scale);
+    let fill_edge = bar_rect.left() + fill_w;
+    for i in 0..count {
+        let center = Pos2::new(
+            bar_rect.left() + step * (i as f32 + 0.5),
+            bar_rect.center().y,
+        );
+        let color = if center.x <= fill_edge { filled } else { empty };
+        paint_slider_shape(
+            painter,
+            Rect::from_center_size(center, Vec2::new(cell_w, 10.0 * scale)),
+            shape,
+            color,
+        );
+    }
+}
+
 fn render_playbar(
     ui: &mut egui::Ui,
     pos_ms: u64,
@@ -9680,29 +9681,15 @@ fn render_playbar(
             let track_h = 3.5 * scale;
             let track_rect =
                 Rect::from_center_size(Pos2::new(rect.center().x, cy), Vec2::new(bar_w, track_h));
-            let painter = ui.painter();
-            painter.rect_filled(
+            paint_shaped_progress_bar(
+                ui.painter(),
                 track_rect,
-                CornerRadius::same(2),
+                bar_w * frac,
+                shape,
+                accent,
                 Color32::from_rgba_unmultiplied(255, 255, 255, 42),
+                scale,
             );
-
-            let fill_w = bar_w * frac;
-            if fill_w > 0.5 {
-                let fill_rect = Rect::from_min_size(track_rect.min, Vec2::new(fill_w, track_h));
-                painter.rect_filled(fill_rect, CornerRadius::same(2), accent);
-            }
-            if duration_ms > 0 && (resp.hovered() || resp.dragged()) {
-                paint_slider_shape(
-                    painter,
-                    Rect::from_center_size(
-                        Pos2::new(rect.left() + fill_w, cy),
-                        Vec2::splat(9.0 * scale),
-                    ),
-                    shape,
-                    accent,
-                );
-            }
 
             if duration_ms > 0
                 && (resp.clicked() || resp.dragged())
@@ -9934,28 +9921,21 @@ mod tests {
     }
 
     #[test]
-    fn automatic_width_follows_music_and_lyric_content() {
-        let short = estimate_music_content_width("Song", "Artist", "la la", 1.0);
-        let long = estimate_music_content_width(
-            "A Very Long Track Title That Wraps",
-            "Some Artist",
-            "A long lyric line that keeps rotating",
-            1.0,
-        );
-        assert!(long > short, "{long} <= {short}");
-        assert_eq!(short, 468.0);
-        assert!(long <= 720.0);
-        assert_eq!(
-            estimate_music_content_width("x", "y", "z", 1.0),
-            468.0,
-            "clamp keeps the expanded card wide enough"
-        );
+    fn automatic_width_follows_pill_lyric_content_only() {
         assert!(estimate_pill_lyric_width("short", 1.0, false, 140.0) >= 180.0);
         assert!(
             estimate_pill_lyric_width("a much longer lyric line here", 1.0, true, 140.0)
                 > estimate_pill_lyric_width("short", 1.0, true, 140.0)
         );
         assert!(estimate_pill_lyric_width(&"lyric ".repeat(80), 1.0, false, 140.0) <= 420.0);
+    }
+
+    #[test]
+    fn shaped_progress_tiles_cover_the_bar() {
+        assert_eq!(progress_cell_count(110.0, 1.0), 10);
+        assert_eq!(progress_cell_count(111.0, 1.0), 11);
+        assert_eq!(progress_cell_count(220.0, 2.0), 10);
+        assert_eq!(progress_cell_count(0.0, 1.0), 1);
     }
 
     #[test]

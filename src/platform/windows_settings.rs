@@ -51,8 +51,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
-const INITIAL_WIDTH_PT: i32 = 760;
-const INITIAL_HEIGHT_PT: i32 = 520;
+const INITIAL_WIDTH_PT: i32 = 600;
+const INITIAL_HEIGHT_PT: i32 = 400;
 const MIN_WIDTH_PT: i32 = 380;
 const MIN_HEIGHT_PT: i32 = 340;
 const CSD_BAR_HEIGHT_PT: f32 = 32.0;

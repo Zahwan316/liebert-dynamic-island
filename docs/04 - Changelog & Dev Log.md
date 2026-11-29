@@ -10,6 +10,22 @@ tags:
 
 ## 2026-11-30
 
+### Added (v0.3.1)
+
+- `src/config.rs`, `src/ui/settings.rs`, `src/ui/mod.rs`: **Toggle warna & gambar cover dipisah** — field baru `pill_album_cover_color` mengatur gradient warna pill lirik, sementara `expanded_lyrics_album_background` kini hanya gambar cover di kartu Music expanded. Config lama yang menyalakan toggle gabungan otomatis menyalakan keduanya. Lihat [[03 - Catatan Rapat & Keputusan]] (ADR-040).
+- `src/ui/settings.rs`: **Badge `NEW` inline** — chip `NEW` kini berada di samping baris setting terkait, bukan di judul kartu.
+
+### Changed (v0.3.1)
+
+- `src/ui/mod.rs`: **Auto width pill-only** — `auto_width` tidak lagi mengubah lebar kartu expanded; Windows permanent canvas tidak lagi dipaksa `720` saat toggle aktif.
+- `src/ui/mod.rs`: **Progress bar berbentuk penuh** — `slider_shape` kini di-tile di seluruh playbar lagu (bagian terisi dan belum terisi), bukan hanya knob saat hover.
+- `Cargo.toml`, `src/platform/wayland_settings.rs`, `src/platform/windows_settings.rs`, `src/ui/settings.rs`: **Optimasi RAM** — profil release memakai `opt-level = "z"` dan ukuran awal Settings `600×400` di Windows/Wayland/eframe. Biner turun dari `17 MB` ke `15 MB`.
+- `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`, `CHANGELOG.md`: Versi dinaikkan **`0.3.0 → 0.3.1`**; artefak AppImage/tar.gz/AUR dibangun ulang.
+
+### Measured (v0.3.1)
+
+- `cargo test --offline` **100 passed**; `fmt`/`clippy` bersih. Wayland `--release`: overlay **`20,76 MB` RSS / `16,49 MB` PSS**, Settings **`19,24 MB` RSS / `14,25 MB` PSS**. Target total `< 10 MB` masih belum tercapai dan tetap menjadi utang teknis; Windows RSS/NSIS tidak terukur dari host Linux. Lihat [[01 - Arsitektur & Spesifikasi]] dan [[02 - Daftar Tugas & Backlog]].
+
 ### Added (v0.3.0)
 
 - `src/config.rs`, `src/ui/mod.rs`, `src/ui/settings.rs`: **Swap maskot/cover di pill** — field `swap_pill_mascot_cover` default `false` memindahkan maskot/equalizer ke slot badge dan cover ke ujung seberang pada `IdleDisplayMode::Lyrics`, lintas Windows/Linux. Lihat [[03 - Catatan Rapat & Keputusan]] (ADR-039).

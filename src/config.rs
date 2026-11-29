@@ -225,6 +225,7 @@ pub struct Config {
     pub show_lyrics: bool,
     #[serde(alias = "compact_lyrics_album_background")]
     pub expanded_lyrics_album_background: bool,
+    pub pill_album_cover_color: bool,
     pub dynamic_album_color: bool,
     pub show_pill_translation: bool,
     pub slider_shape: SliderShape,
@@ -292,6 +293,7 @@ impl Default for Config {
             auto_update: true,
             show_lyrics: true,
             expanded_lyrics_album_background: false,
+            pill_album_cover_color: false,
             dynamic_album_color: true,
             show_pill_translation: true,
             slider_shape: SliderShape::Pixel,
@@ -479,6 +481,13 @@ impl Config {
 
     pub fn from_toml_str(raw: &str) -> Self {
         let mut cfg: Self = toml::from_str(raw).unwrap_or_default();
+        // The old combined toggle enabled both effects; keep that meaning for existing configs.
+        if !raw.lines().any(|line| {
+            let line = line.trim_start();
+            line.starts_with("pill_album_cover_color") && line.contains('=')
+        }) {
+            cfg.pill_album_cover_color = cfg.expanded_lyrics_album_background;
+        }
         cfg.scale = cfg.scale.clamp(0.75, 1.5);
         cfg.idle_width = cfg.idle_width.clamp(110.0, 240.0);
         cfg.expanded_width = cfg.expanded_width.clamp(320.0, 520.0);
@@ -555,7 +564,9 @@ mod tests {
         assert_eq!(cfg.hover_delay_ms, 200);
         assert_eq!(cfg.tab_switch_delay_ms, 120);
         assert!(cfg.dynamic_album_color && cfg.show_pill_translation);
-        assert!(!cfg.auto_width && !cfg.expanded_lyrics_album_background);
+        assert!(
+            !cfg.auto_width && !cfg.expanded_lyrics_album_background && !cfg.pill_album_cover_color
+        );
         assert_eq!(cfg.slider_shape, SliderShape::Pixel);
         assert_eq!(SliderShape::ALL.len(), 16);
         assert!(cfg.karaoke_lyrics && cfg.romaji_lyrics && cfg.translate_lyrics);
@@ -575,6 +586,7 @@ mod tests {
             show_notifications: false,
             auto_width: true,
             expanded_lyrics_album_background: true,
+            pill_album_cover_color: false,
             show_pill_translation: false,
             karaoke_lyrics: false,
             karaoke_lyric_mode: KaraokeLyricMode::Romaji,
@@ -620,6 +632,18 @@ mod tests {
         assert_eq!(parsed.background_material, BackgroundMaterial::Solid);
         assert_eq!(parsed.text_align, TextAlign::Left);
         assert_eq!(parsed.bg_color, Config::default().bg_color);
+    }
+
+    #[test]
+    fn album_cover_toggles_migrate_independently() {
+        let legacy = "expanded_lyrics_album_background = true\n";
+        let parsed = Config::from_toml_str(legacy);
+        assert!(parsed.expanded_lyrics_album_background && parsed.pill_album_cover_color);
+
+        let split = "expanded_lyrics_album_background = true\npill_album_cover_color = false\n";
+        let parsed = Config::from_toml_str(split);
+        assert!(parsed.expanded_lyrics_album_background);
+        assert!(!parsed.pill_album_cover_color);
     }
 
     #[test]
