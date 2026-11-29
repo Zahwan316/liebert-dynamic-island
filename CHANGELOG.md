@@ -5,6 +5,20 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.2.6] - 2026-11-29
+
+### Fixed
+- **Windows GitHub Release Build Errors (`src/updater.rs`, `src/platform/light.rs`, `src/platform/windows_settings.rs`)**:
+  - Guarded `std::path::PathBuf` import in `src/updater.rs` with `#[cfg(target_os = "linux")]` so Windows builds pass `-D unused-imports`.
+  - Passed `HEAP_FLAGS(0)` to `HeapCompact` in `src/platform/light.rs`.
+  - Replaced deprecated `egui::Id::new(...)` with `egui::Id::unique(...)`, replaced manual range checks with `(0..n).contains(...)` / `u64` area comparison, and used concrete `std::ptr::from_ref(&corner).cast::<c_void>()` in `src/platform/windows_settings.rs`.
+
+### Changed
+- **GitHub Release CI Error Gate (`AGENTS.md` §8)**: Added standing rule requiring checking `.github/workflows/release.yml` status before starting new requests and fixing any release CI failure before running new tasks.
+- **Release Metadata & Packaging**: Version bumped **`0.2.5 -> 0.2.6`** across `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, and `README.md`.
+
+---
+
 ## [0.2.5] - 2026-11-29
 
 ### Changed

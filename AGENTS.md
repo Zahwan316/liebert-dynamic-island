@@ -51,3 +51,7 @@ Root vault Obsidian proyek berada di `/docs` (`.obsidian/` tetap di `.gitignore`
 ## 7. Standing RAM Budget Task (User Preference)
 - **Setiap** request perubahan kode, jalankan juga task penurunan memori: target `< 10 MB` RAM untuk **overlay Dynamic Island** dan **jendela Settings**, di **Windows dan Linux**.
 - Lakukan optimasi nyata (mis. mengurangi font/atlas, cache, alokasi per-frame, atau beban renderer), ukur RSS/Pss bila memungkinkan, dan laporkan hasilnya **jujur** — bila target belum tercapai, sebutkan pengukuran dan penghalangnya serta catat sebagai utang teknis di `/docs`. Jangan mengklaim `< 10 MB` tanpa pengukuran.
+
+## 8. GitHub Release CI Error Gate (User Preference)
+- **Wajib cek build GitHub Release sebelum memulai perintah baru:** Setiap kali menerima perintah/request baru dari pengguna, periksa terlebih dahulu status run terbaru `.github/workflows/release.yml` di GitHub Actions.
+- **Perbaiki dulu jika gagal:** Bila build/workflow GitHub Release terakhir mengalami error (`conclusion == "failure"`), investigasi log job yang gagal, perbaiki error tersebut terlebih dahulu, rilis ulang perbaikannya hingga CI hijau (`§6`), **baru** lanjutkan mengerjakan perintah/permintaan dari pengguna.

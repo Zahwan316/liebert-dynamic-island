@@ -277,6 +277,17 @@ Log *Architecture Decision Records (ADR)* untuk proyek [[00 - Dashboard Proyek]]
   4. **Glassmorphism, Keterbacaan Kaca, About & Alur Rilis (`src/config.rs`, `src/ui/{mod,settings}.rs`, `AGENTS.md`, `CHANGELOG.md`):** Menambah `BackgroundMaterial::Glassmorphism`, menaikkan opacity scrim kaca + kecerahan teks/muted saat mode kaca aktif, memasukkan `Zahwan316` & `Gjenius20` (sesuai GitHub contributors API) di About, memperbarui `AGENTS.md` §6 dengan semver carry-over `>= 10` menuju **`v0.2.0`** serta kewajiban setelah aman di `dev-main`: pindah ke `main`, merge, generate `CHANGELOG.md`, dan unggah seluruh artefak rilis (`AppImage`, `tar.gz`, Windows `.zip`, NSIS `setup.exe`, dan bundel AUR `.tar.gz`) ke GitHub Releases.
 - **Konsekuensi:** `cargo fmt --all -- --check`, `cargo test --offline` **80 passed**, `cargo clippy --offline --all-targets -- -D warnings`, dan `cargo clippy --target x86_64-pc-windows-gnu` (Docker) bersih; AppImage/tar.gz Linux, `.zip`/installer NSIS Windows, serta `liebert-dynamic-island-aur-0.2.0.tar.gz` terbangun dan dirilis ke branch `main` + GitHub Releases `v0.2.0`. Pengukuran Wayland `--settings` **`18,21 MB` RSS (`13,47 MB` PSS; `3,33 MB` anon)** dan `--demo` **`20,01 MB` RSS (`16,25 MB` PSS; `5,08 MB` anon)** — target `< 10 MB` total masih tertahan `RssFile` halaman kode binary monolitik. Lihat [[01 - Arsitektur & Spesifikasi]], [[02 - Daftar Tugas & Backlog]], dan [[04 - Changelog & Dev Log]].
 
+## ADR-036: Aturan Gate Error Build GitHub Release & Perbaikan Windows CI (`v0.2.6`)
+- **Tanggal:** 2026-11-29
+- **Status:** Accepted
+- **Konteks:** Pengguna menetapkan aturan agar jika ada error saat build di GitHub Release, error tersebut wajib diperbaiki dulu sebelum menjalankan perintah baru. Pemeriksaan workflow `#9` (`v0.2.5`, job Windows `141338882452`) menemukan 4 error kompilasi/lint khusus target Windows (`src/updater.rs`, `src/platform/light.rs`, `src/platform/windows_settings.rs`), sementara job Linux lolos.
+- **Keputusan:**
+  1. **Rule Persisten (`AGENTS.md` §8):** Menambahkan `GitHub Release CI Error Gate` agar setiap request baru selalu diawali pemeriksaan workflow `.github/workflows/release.yml` dan perbaikan error CI bila ada.
+  2. **Fix Windows CI (`src/updater.rs`, `src/platform/light.rs`, `src/platform/windows_settings.rs`):** Membatasi `use std::path::PathBuf;` ke `#[cfg(target_os = "linux")]`, melewatkan `HEAP_FLAGS(0)` pada `HeapCompact`, mengganti `egui::Id::new` deprecated menjadi `egui::Id::unique`, dan mengganti `(&corner as *const _)` dengan `std::ptr::from_ref(&corner).cast::<c_void>()`.
+- **Konsekuensi:** Kode Windows & Linux bersih secara statis, versi dinaikkan ke `0.2.6`, dan rilis ulang memicu GitHub Actions untuk verifikasi green Windows + Linux secara penuh. Lihat [[04 - Changelog & Dev Log]].
+
+---
+
 ## ADR-035: Penggantian Bagian Commit di About Menjadi Changelogs (Windows & Linux) (v0.2.5)
 - **Tanggal:** 2026-11-29
 - **Status:** Accepted (dengan utang teknis RAM total RSS `< 10 MB` pada `Private_Clean` binary/mmap)
