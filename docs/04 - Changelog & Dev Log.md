@@ -10,6 +10,24 @@ tags:
 
 ## 2026-11-29
 
+### Added (v0.2.9)
+
+- `src/config.rs`, `src/ui/settings.rs`, `src/ui/mod.rs`: **Automatic width** — checkbox Settings → Display dengan `auto_width` default `false`; saat aktif, pill musik dan kartu Music mengukur lirik/judul/artist aktif lalu lebar dianimasikan oleh spring yang sudah ada (batas `255–340` pill, `468–720` kartu). `permanent_canvas_size` Windows mengikuti batas `720` agar tidak clipping. Lihat [[03 - Catatan Rapat & Keputusan]] (ADR-038).
+- `assets/liebert-dynamic-island.png`, `assets/liebert-dynamic-island.ico`, `src/tray.rs`, `src/ui/mod.rs`, `src/main.rs`, `src/ui/settings.rs`, `src/ui/settings_eframe.rs`, `src/platform/windows_settings.rs`, `installer/windows/installer.nsi`, `.github/workflows/release.yml`: **Ikon maskot lintas OS** — JPEG sumber dikonversi jadi PNG 256px untuk tray/viewport/AppImage/AUR dan ICO multi-resolusi untuk NSIS, shortcut, file terpasang, dan Settings native Windows. Ikon viewport di-decode sekali via `OnceLock`. Lihat [[01 - Arsitektur & Spesifikasi]].
+
+### Changed (v0.2.9)
+
+- `src/config.rs`, `src/ui/mod.rs`, `src/ui/settings.rs`: **Album cover hanya expanded Music** — toggle `show_pill_album_cover`, `compact_lyrics_album_background`, dan `compact_album_gradient` diganti satu `expanded_lyrics_album_background`; gradient/thumbnail pill dihapus dan cover texture hanya digambar di separuh kanan kartu Music expanded saat playing.
+- `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`, `CHANGELOG.md`: Versi dinaikkan **`0.2.8 → 0.2.9`**; AppImage (`7,9M`), tar.gz, dan bundel AUR `0.2.9` dibangun ulang.
+
+### Fixed (v0.2.9)
+
+- `src/ui/mod.rs`: **Rekam saat fullscreen** — `should_hide_for_fullscreen` kini memeriksa `!controls.recording`, sehingga auto-hide fullscreen tidak memaksa island tetap collapse saat aplikasi yang direkam menjadi foreground. Dua unit test ditambahkan untuk jalur exclusive dan windowed.
+
+### Measured (v0.2.9)
+
+- `cargo test --offline` **98 passed**; `cargo fmt --all -- --check` dan `cargo clippy --offline --all-targets -- -D warnings` bersih. Wayland `--release`: overlay `--demo` **`25,20 MB` RSS / `20,39 MB` PSS** (`18,84 MB` Private_Dirty), Settings **`17,66 MB` RSS / `13,63 MB` PSS** (`3,97 MB` Private_Dirty). Target `< 10 MB` total masih belum tercapai; Windows RSS tidak dapat diukur dari host Linux, dan build NSIS diserahkan ke CI. Lihat [[01 - Arsitektur & Spesifikasi]] dan [[02 - Daftar Tugas & Backlog]].
+
 ### Fixed (v0.2.8)
 
 - `src/controls.rs`: Helper `parse_percent_token` kini memakai `#[cfg_attr(not(target_os = "linux"), allow(dead_code))]` sehingga Windows `cargo test --all-targets -- -D warnings` tidak gagal lagi. Job Windows pada run CI `v0.2.7` (`https://github.com/Zahwan316/liebert-dynamic-island/actions/runs/46279373034`) gagal hanya karena `dead_code` ini; Linux sudah bersih. Lihat [[03 - Catatan Rapat & Keputusan]] (ADR-037).

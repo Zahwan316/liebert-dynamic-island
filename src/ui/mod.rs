@@ -62,6 +62,24 @@ use crate::updater::{
 };
 
 pub const WINDOW_TITLE: &str = "Liebert Dynamic Island";
+
+pub fn app_icon_data() -> Arc<egui::IconData> {
+    static ICON: std::sync::OnceLock<Arc<egui::IconData>> = std::sync::OnceLock::new();
+    ICON.get_or_init(|| {
+        let image =
+            image::load_from_memory(include_bytes!("../../assets/liebert-dynamic-island.png"))
+                .expect("bundled app icon")
+                .into_rgba8();
+        let (width, height) = image.dimensions();
+        Arc::new(egui::IconData {
+            rgba: image.into_raw(),
+            width,
+            height,
+        })
+    })
+    .clone()
+}
+
 /// Keep fired calendar alert keys for one day; recurring events must not grow the set forever.
 const ALERT_RETENTION_SECS: i64 = 86_400;
 
@@ -172,8 +190,13 @@ fn navigate_tab(current: IslandTab, direction: i32, config: &Config) -> IslandTa
 pub fn permanent_canvas_size(config: &Config) -> Vec2 {
     let s = config.scale;
     let ear_pad = (12.0 * s).ceil() * 2.0;
+    let max_card_w = if config.auto_width {
+        720.0
+    } else {
+        config.expanded_width.max(468.0)
+    };
     Vec2::new(
-        (config.expanded_width.max(468.0) * s + ear_pad).ceil(),
+        (max_card_w * s + ear_pad).ceil(),
         (316.0 * s + config.top_offset_px.max(12.0)).ceil(),
     )
 }
@@ -729,6 +752,18 @@ impl IslandApp {
         ));
     }
 
+    fn should_hide_for_fullscreen(
+        hide_exclusive: bool,
+        hide_windowed: bool,
+        exclusive: bool,
+        windowed: bool,
+        recording: bool,
+    ) -> bool {
+        // Keep the island interactive while a recording is running: the recorded app is
+        // usually foregrounded and would otherwise trip the fullscreen auto-hide gate.
+        hide_exclusive && !recording && (exclusive || (hide_windowed && windowed))
+    }
+
     fn target_size(&self) -> Vec2 {
         let s = self.config.scale;
         let ear_pad = self.notch_ear_width() * 2.0;
@@ -741,16 +776,33 @@ impl IslandApp {
                         IdleDisplayMode::Lyrics
                             if self.config.show_lyrics && self.media.is_some() =>
                         {
+                            let karaoke = active_karaoke(
+                                &self.lyrics,
+                                self.current_lyric_ms(self.last_frame),
+                            );
                             let has_tr = self.config.show_pill_translation
                                 && self.config.translate_lyrics
-                                && active_karaoke(
-                                    &self.lyrics,
-                                    self.current_lyric_ms(self.last_frame),
-                                )
-                                .and_then(|k| k.translation)
-                                .is_some();
+                                && karaoke.and_then(|k| k.translation).is_some();
                             let h = if has_tr { 44.0 } else { 32.0 };
-                            Vec2::new(self.config.idle_width.max(255.0) * s, h * s)
+                            let w = if self.config.auto_width {
+                                let lyric = karaoke
+                                    .map(|k| {
+                                        resolve_lyric_line_texts(
+                                            k.text,
+                                            k.romaji,
+                                            k.translation,
+                                            self.config.karaoke_lyric_mode,
+                                            self.config.romaji_lyrics,
+                                            self.config.translate_lyrics,
+                                        )
+                                        .0
+                                    })
+                                    .unwrap_or("");
+                                estimate_pill_lyric_width(lyric, s, has_tr, self.config.idle_width)
+                            } else {
+                                self.config.idle_width.max(255.0) * s
+                            };
+                            Vec2::new(w, h * s)
                         }
                         IdleDisplayMode::NextEvent if self.config.show_calendar => {
                             let now_utc = chrono::Utc::now().timestamp();
@@ -809,7 +861,27 @@ impl IslandApp {
                 } else {
                     206.0
                 };
-                Vec2::new(self.config.expanded_width.max(468.0) * s, h * s)
+                let base_w = match (self.config.auto_width, self.active_tab, self.media.as_ref()) {
+                    (true, IslandTab::Music, Some(track)) => {
+                        let lyric =
+                            active_karaoke(&self.lyrics, self.current_lyric_ms(self.last_frame))
+                                .map(|k| {
+                                    resolve_lyric_line_texts(
+                                        k.text,
+                                        k.romaji,
+                                        k.translation,
+                                        self.config.karaoke_lyric_mode,
+                                        self.config.romaji_lyrics,
+                                        self.config.translate_lyrics,
+                                    )
+                                    .0
+                                })
+                                .unwrap_or("");
+                        estimate_music_content_width(&track.title, &track.artist, lyric, s)
+                    }
+                    _ => self.config.expanded_width.max(468.0) * s,
+                };
+                Vec2::new(base_w, h * s)
             }
         };
         size.x += ear_pad;
@@ -1817,9 +1889,13 @@ impl IslandApp {
         let morphing =
             (target_morph - self.notch_morph).abs() >= 0.002 || self.notch_morph_vel.abs() >= 0.02;
 
-        let fs = self.config.hide_in_fullscreen
-            && (self.last_fullscreen_exclusive
-                || (self.config.hide_in_windowed_fullscreen && self.last_fullscreen_windowed));
+        let fs = Self::should_hide_for_fullscreen(
+            self.config.hide_in_fullscreen,
+            self.config.hide_in_windowed_fullscreen,
+            self.last_fullscreen_exclusive,
+            self.last_fullscreen_windowed,
+            self.controls.recording,
+        );
         let fs_changed = self.state.set_fullscreen_active(fs);
 
         if let Some(finished_phase) = self.pomodoro.tick(now) {
@@ -2484,60 +2560,62 @@ impl IslandApp {
                                 scale: self.config.scale,
                             },
                         );
+                        if self.config.expanded_lyrics_album_background
+                            && self.config.show_lyrics
+                            && self.media.as_ref().is_some_and(|m| m.is_playing)
+                            && let Some(tex) = self.album_art_tex.as_ref()
+                        {
+                            let content =
+                                card_rect.shrink2(Vec2::new(16.0 + ear_w, 2.0 * self.config.scale));
+                            let gap = 14.0 * self.config.scale;
+                            let left_w =
+                                ((content.width() - gap) * 0.5).max(148.0 * self.config.scale);
+                            let lyric_rect = Rect::from_min_max(
+                                Pos2::new(content.left() + left_w + gap, content.top()),
+                                content.max,
+                            );
+                            let mut painter = ui.painter().clone();
+                            painter.set_clip_rect(lyric_rect.intersect(card_rect));
+                            painter.add(
+                                RectShape::filled(
+                                    lyric_rect,
+                                    CornerRadius::same(bot_radius),
+                                    Color32::from_rgba_unmultiplied(
+                                        255,
+                                        255,
+                                        255,
+                                        (36.0 * vis) as u8,
+                                    ),
+                                )
+                                .with_texture(
+                                    tex.id(),
+                                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                ),
+                            );
+                        }
                         (16.0 + ear_w, 2.0 * self.config.scale)
                     } else {
-                        let pill_album_rgb = if matches!(
-                            self.state.visual,
-                            IslandVisualState::Idle | IslandVisualState::Compact
-                        ) && self.config.compact_album_gradient
-                            && self.config.show_lyrics
-                        {
-                            self.media
-                                .as_ref()
-                                .and_then(|m| m.album_art.as_ref().and_then(|a| a.dominant_rgb))
+                        let base = self.bg_color32();
+                        let raw_fill = if self.state.visual == IslandVisualState::Idle {
+                            let a = ((lerp_u8(base.a(), 252, self.notch_morph) as f32) * vis)
+                                .round() as u8;
+                            Color32::from_rgba_unmultiplied(
+                                lerp_u8(base.r(), 10, self.notch_morph),
+                                lerp_u8(base.g(), 10, self.notch_morph),
+                                lerp_u8(base.b(), 13, self.notch_morph),
+                                a,
+                            )
                         } else {
-                            None
+                            Color32::from_rgba_unmultiplied(
+                                base.r(),
+                                base.g(),
+                                base.b(),
+                                ((base.a() as f32) * vis).round() as u8,
+                            )
                         };
-
-                        let (fill, grad_tex, mat_border) = if let Some(album_rgb) = pill_album_rgb {
-                            let raw_alpha = if self.state.visual == IslandVisualState::Idle {
-                                lerp_u8(self.config.bg_color[3].max(240), 252, self.notch_morph)
-                            } else {
-                                self.config.bg_color[3].max(240)
-                            };
-                            let alpha = ((raw_alpha as f32) * vis).round() as u8;
-                            let (fill, mat_border) = material_surface_colors(
-                                Color32::from_rgba_unmultiplied(10, 10, 13, alpha),
-                                surface_accent,
-                                material,
-                                docked,
-                            );
-                            let base_tint = [fill.r(), fill.g(), fill.b(), fill.a()];
-                            self.ensure_gradient_texture(&ctx, base_tint, album_rgb, true);
-                            (fill, self.gradient_tex.as_ref(), mat_border)
-                        } else {
-                            let base = self.bg_color32();
-                            let raw_fill = if self.state.visual == IslandVisualState::Idle {
-                                let a = ((lerp_u8(base.a(), 252, self.notch_morph) as f32) * vis)
-                                    .round() as u8;
-                                Color32::from_rgba_unmultiplied(
-                                    lerp_u8(base.r(), 10, self.notch_morph),
-                                    lerp_u8(base.g(), 10, self.notch_morph),
-                                    lerp_u8(base.b(), 13, self.notch_morph),
-                                    a,
-                                )
-                            } else {
-                                Color32::from_rgba_unmultiplied(
-                                    base.r(),
-                                    base.g(),
-                                    base.b(),
-                                    ((base.a() as f32) * vis).round() as u8,
-                                )
-                            };
-                            let (fill, mat_border) =
-                                material_surface_colors(raw_fill, surface_accent, material, docked);
-                            (fill, None, mat_border)
-                        };
+                        let (fill, mat_border) =
+                            material_surface_colors(raw_fill, surface_accent, material, docked);
+                        let grad_tex: Option<&TextureHandle> = None;
 
                         paint_island_surface(
                             ui.painter(),
@@ -2557,34 +2635,6 @@ impl IslandApp {
                                 scale: self.config.scale,
                             },
                         );
-                        if matches!(
-                            self.state.visual,
-                            IslandVisualState::Idle | IslandVisualState::Compact
-                        ) && self.config.compact_lyrics_album_background
-                            && self.config.show_lyrics
-                            && self.media.as_ref().is_some_and(|m| m.is_playing)
-                            && let Some(tex) = self.album_art_tex.as_ref()
-                        {
-                            let mut painter = ui.painter().clone();
-                            painter.set_clip_rect(card_rect);
-                            let bg_rect = card_rect.shrink2(Vec2::new(ear_w, 0.0));
-                            painter.add(
-                                RectShape::filled(
-                                    bg_rect,
-                                    CornerRadius::same(bot_radius),
-                                    Color32::from_rgba_unmultiplied(
-                                        255,
-                                        255,
-                                        255,
-                                        (44.0 * vis) as u8,
-                                    ),
-                                )
-                                .with_texture(
-                                    tex.id(),
-                                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                ),
-                            );
-                        }
                         // Expanded content sits almost flush with the card top; the previous
                         // symmetric 9 px inset read as an empty strip above the header.
                         let py = match self.state.visual {
@@ -2744,38 +2794,28 @@ impl IslandApp {
 
                     ui.horizontal_centered(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0 * s;
-                        // Left mini album cover or soft circular music disc.
+                        // The pill uses a plain music badge; album artwork stays in the
+                        // expanded Music tab only.
                         let badge_sz = 18.0 * s;
                         let (badge_rect, _) =
                             ui.allocate_exact_size(Vec2::splat(badge_sz), Sense::hover());
                         let badge_rad = CornerRadius::same((5.0 * s).round() as u8);
-                        if self.config.show_pill_album_cover
-                            && let Some(tex) = &self.album_art_tex
-                        {
-                            let shape = RectShape::filled(badge_rect, badge_rad, Color32::WHITE)
-                                .with_texture(
-                                    tex.id(),
-                                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                );
-                            ui.painter().add(shape);
-                        } else {
-                            ui.painter().rect_filled(
-                                badge_rect,
-                                badge_rad,
-                                Color32::from_rgba_unmultiplied(36, 36, 42, 235),
-                            );
-                            ui.painter().circle_filled(
-                                badge_rect.center(),
-                                badge_sz * 0.34,
-                                Color32::from_rgba_unmultiplied(235, 235, 240, 225),
-                            );
-                            paint_icon(
-                                ui.painter(),
-                                Rect::from_center_size(badge_rect.center(), Vec2::splat(10.0 * s)),
-                                IconKind::MusicNote,
-                                Color32::from_rgb(20, 20, 24),
-                            );
-                        }
+                        ui.painter().rect_filled(
+                            badge_rect,
+                            badge_rad,
+                            Color32::from_rgba_unmultiplied(36, 36, 42, 235),
+                        );
+                        ui.painter().circle_filled(
+                            badge_rect.center(),
+                            badge_sz * 0.34,
+                            Color32::from_rgba_unmultiplied(235, 235, 240, 225),
+                        );
+                        paint_icon(
+                            ui.painter(),
+                            Rect::from_center_size(badge_rect.center(), Vec2::splat(10.0 * s)),
+                            IconKind::MusicNote,
+                            Color32::from_rgb(20, 20, 24),
+                        );
 
                         ui.add_space(3.0 * s);
                         let music_mascot =
@@ -7678,6 +7718,20 @@ fn estimate_clock_pill_width(
         .max(96.0 * scale)
 }
 
+fn estimate_pill_lyric_width(lyric: &str, scale: f32, has_translation: bool, floor: f32) -> f32 {
+    let text_w = (lyric.chars().count() as f32) * 7.8;
+    let chrome = 62.0 + if has_translation { 18.0 } else { 0.0 };
+    (text_w + chrome).ceil().clamp(floor.max(255.0), 340.0) * scale
+}
+
+fn estimate_music_content_width(title: &str, artist: &str, lyric: &str, scale: f32) -> f32 {
+    let widest = (title.chars().count() as f32 * 7.6)
+        .max(artist.chars().count() as f32 * 6.4)
+        .max(lyric.chars().count() as f32 * 8.2);
+    // Two text columns plus the gap and inner padding; the window spring smooths every change.
+    (widest * 2.0 + 14.0 + 32.0).ceil().clamp(468.0, 720.0) * scale
+}
+
 fn resolve_lyric_line_texts<'a>(
     text: &'a str,
     romaji: Option<&'a str>,
@@ -9622,6 +9676,40 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn automatic_width_follows_music_and_lyric_content() {
+        let short = estimate_music_content_width("Song", "Artist", "la la", 1.0);
+        let long = estimate_music_content_width(
+            "A Very Long Track Title That Wraps",
+            "Some Artist",
+            "A long lyric line that keeps rotating",
+            1.0,
+        );
+        assert!(long > short, "{long} <= {short}");
+        assert_eq!(short, 468.0);
+        assert!(long <= 720.0);
+        assert_eq!(
+            estimate_music_content_width("x", "y", "z", 1.0),
+            468.0,
+            "clamp keeps the expanded card wide enough"
+        );
+        assert!(estimate_pill_lyric_width("short", 1.0, false, 140.0) >= 255.0);
+        assert!(
+            estimate_pill_lyric_width("a much longer lyric line here", 1.0, true, 140.0)
+                > estimate_pill_lyric_width("short", 1.0, true, 140.0)
+        );
+    }
+
+    #[test]
+    fn recording_keeps_island_interactive_in_fullscreen() {
+        let hide = IslandApp::should_hide_for_fullscreen;
+        assert!(hide(true, true, true, false, false));
+        assert!(hide(true, true, false, true, false));
+        assert!(!hide(true, true, true, false, true));
+        assert!(!hide(true, true, false, true, true));
+        assert!(!hide(false, true, true, true, false));
     }
 
     #[test]

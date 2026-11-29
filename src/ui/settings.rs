@@ -1092,6 +1092,7 @@ pub fn render_settings_viewport(ctx: &egui::Context, st: SettingsWindowState<'_>
         ViewportBuilder::default()
             .with_title(SETTINGS_WINDOW_TITLE)
             .with_app_id("liebert-dynamic-island-settings")
+            .with_icon(super::app_icon_data())
             .with_inner_size([760.0, 520.0])
             .with_min_inner_size([380.0, 340.0])
             .with_active(true)
@@ -1399,7 +1400,7 @@ fn render_display_tab(
             bento_card(
                 ui,
                 col_w,
-                220.0,
+                248.0,
                 accent,
                 "Surface, Geometry & Delays",
                 Some((mode_badge, accent_col)),
@@ -1458,6 +1459,13 @@ fn render_display_tab(
                     setting_overview(
                         ui,
                         "Global scale multiplier for overlay icons, cards, and text.",
+                    );
+                    changed |= ui
+                        .checkbox(&mut config.auto_width, "Automatic width")
+                        .changed();
+                    setting_overview(
+                        ui,
+                        "Animate the island width to fit changing music titles and lyrics while playing.",
                     );
                     changed |= ui
                         .add(
@@ -1962,21 +1970,14 @@ fn render_lyrics_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
             0 => {
                 bento_card(ui, col_w, 228.0, accent, "Visuals & Karaoke", None, |ui| {
                     changed |= ui
-                        .checkbox(&mut config.show_pill_album_cover, "Album cover in pill")
-                        .changed();
-                    setting_overview(
-                        ui,
-                        "Show the current track artwork on the left of the compact/idle pill.",
-                    );
-                    changed |= ui
                         .checkbox(
-                            &mut config.compact_lyrics_album_background,
+                            &mut config.expanded_lyrics_album_background,
                             "Album art as lyrics background",
                         )
                         .changed();
                     setting_overview(
                         ui,
-                        "Tint the compact/idle lyrics pill with the actual album artwork image.",
+                        "Use the album cover behind lyrics in the expanded Music tab only; the pill never shows cover art.",
                     );
                     changed |= ui
                         .checkbox(
@@ -1987,16 +1988,6 @@ fn render_lyrics_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
                     setting_overview(
                         ui,
                         "Extract dominant album artwork color to tint highlights and music widgets.",
-                    );
-                    changed |= ui
-                        .checkbox(
-                            &mut config.compact_album_gradient,
-                            "Album gradient in Compact/Idle pill",
-                        )
-                        .changed();
-                    setting_overview(
-                        ui,
-                        "Blend subtle artwork colors into the compact/idle pill backdrop while listening.",
                     );
                     changed |= ui
                         .checkbox(&mut config.karaoke_lyrics, "Karaoke highlight")

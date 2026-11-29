@@ -48,7 +48,7 @@ impl TrayController {
         ])
         .map_err(|e| format!("Failed to build tray menu: {e}"))?;
 
-        let icon = build_pill_icon()?;
+        let icon = build_app_icon()?;
         let tray = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
             .with_icon(icon)
@@ -126,26 +126,11 @@ fn dock_mode_label(notch_dock_mode: bool) -> &'static str {
     }
 }
 
-fn build_pill_icon() -> Result<Icon, String> {
-    const SIZE: u32 = 16;
-    let mut rgba = vec![0u8; (SIZE * SIZE * 4) as usize];
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let idx = ((y * SIZE + x) * 4) as usize;
-            let in_pill = (4..=11).contains(&y) && (1..=14).contains(&x);
-            if in_pill {
-                rgba[idx] = 24;
-                rgba[idx + 1] = 24;
-                rgba[idx + 2] = 28;
-                rgba[idx + 3] = 255;
-            }
-            if (6..=9).contains(&y) && (4..=7).contains(&x) {
-                rgba[idx] = 96;
-                rgba[idx + 1] = 195;
-                rgba[idx + 2] = 255;
-                rgba[idx + 3] = 255;
-            }
-        }
-    }
-    Icon::from_rgba(rgba, SIZE, SIZE).map_err(|e| format!("Invalid tray icon RGBA: {e}"))
+fn build_app_icon() -> Result<Icon, String> {
+    let image = image::load_from_memory(include_bytes!("../assets/liebert-dynamic-island.png"))
+        .map_err(|e| format!("Decode app icon: {e}"))?
+        .into_rgba8();
+    let (width, height) = image.dimensions();
+    Icon::from_rgba(image.into_raw(), width, height)
+        .map_err(|e| format!("Invalid tray icon RGBA: {e}"))
 }

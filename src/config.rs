@@ -195,6 +195,7 @@ pub struct Config {
     pub scale: f32,
     pub idle_width: f32,
     pub expanded_width: f32,
+    pub auto_width: bool,
     pub top_offset_px: f32,
     pub notch_dock_mode: bool,
     pub collapse_timeout_secs: u64,
@@ -221,10 +222,9 @@ pub struct Config {
     pub notification_sound: bool,
     pub auto_update: bool,
     pub show_lyrics: bool,
-    pub show_pill_album_cover: bool,
-    pub compact_lyrics_album_background: bool,
+    #[serde(alias = "compact_lyrics_album_background")]
+    pub expanded_lyrics_album_background: bool,
     pub dynamic_album_color: bool,
-    pub compact_album_gradient: bool,
     pub show_pill_translation: bool,
     pub slider_shape: SliderShape,
     pub karaoke_lyrics: bool,
@@ -262,6 +262,7 @@ impl Default for Config {
             scale: 1.0,
             idle_width: 140.0,
             expanded_width: 390.0,
+            auto_width: false,
             top_offset_px: 10.0,
             notch_dock_mode: true,
             collapse_timeout_secs: 5,
@@ -288,10 +289,8 @@ impl Default for Config {
             notification_sound: true,
             auto_update: true,
             show_lyrics: true,
-            show_pill_album_cover: true,
-            compact_lyrics_album_background: false,
+            expanded_lyrics_album_background: false,
             dynamic_album_color: true,
-            compact_album_gradient: true,
             show_pill_translation: true,
             slider_shape: SliderShape::Pixel,
             karaoke_lyrics: true,
@@ -552,8 +551,8 @@ mod tests {
         assert!(cfg.notification_sound && cfg.auto_update);
         assert_eq!(cfg.hover_delay_ms, 200);
         assert_eq!(cfg.tab_switch_delay_ms, 120);
-        assert!(cfg.dynamic_album_color && cfg.compact_album_gradient && cfg.show_pill_translation);
-        assert!(cfg.show_pill_album_cover && !cfg.compact_lyrics_album_background);
+        assert!(cfg.dynamic_album_color && cfg.show_pill_translation);
+        assert!(!cfg.auto_width && !cfg.expanded_lyrics_album_background);
         assert_eq!(cfg.slider_shape, SliderShape::Pixel);
         assert_eq!(SliderShape::ALL.len(), 16);
         assert!(cfg.karaoke_lyrics && cfg.romaji_lyrics && cfg.translate_lyrics);
@@ -571,7 +570,8 @@ mod tests {
             hide_in_fullscreen: true,
             hide_in_windowed_fullscreen: true,
             show_notifications: false,
-            compact_album_gradient: false,
+            auto_width: true,
+            expanded_lyrics_album_background: true,
             show_pill_translation: false,
             karaoke_lyrics: false,
             karaoke_lyric_mode: KaraokeLyricMode::Romaji,
