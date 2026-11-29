@@ -10,6 +10,15 @@ tags:
 
 ## 2026-11-29
 
+### Fixed (v0.2.6)
+
+- `src/updater.rs`, `src/platform/light.rs`, `src/platform/windows_settings.rs`: **Perbaikan error build Windows pada GitHub Release CI (#9 `v0.2.5`)** — membatasi import `PathBuf` ke `#[cfg(target_os = "linux")]`, melewatkan `HEAP_FLAGS(0)` ke `HeapCompact`, mengganti `egui::Id::new` deprecated menjadi `egui::Id::unique`, memakai `std::ptr::from_ref(&corner).cast::<c_void>()` untuk `DwmSetWindowAttribute`, dan `u64` + range contains pada handler resize `WM_NCHITTEST`/`WM_SIZE`. Lihat [[03 - Catatan Rapat & Keputusan]] (ADR-036).
+
+### Changed (v0.2.6)
+
+- `AGENTS.md`: Menambahkan aturan **`§8. GitHub Release CI Error Gate`** (periksa status run `.github/workflows/release.yml` dan perbaiki kegagalan build CI terlebih dahulu sebelum menjalankan request baru).
+- `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`, `CHANGELOG.md`: Versi dinaikkan **`0.2.5 → 0.2.6`** dan artefak Linux `0.2.6` dibangun.
+
 ### Changed (v0.2.5)
 
 - `src/ui/settings.rs`, `src/ui/icons.rs`, `CHANGELOG.md`: **Settings About Diganti Menjadi Changelogs (Windows & Linux)** — bagian daftar commit di tab About dihapus dan diganti tampilan **Changelogs** yang mem-parsing `CHANGELOG.md` terbundel secara malas (`AboutChangelogState`) dengan filter **Latest**, **All Versions**, dropdown lompat versi, dan badge warna per bagian (`Added`, `Changed`, `Fixed`, `Measured`). Lihat [[01 - Arsitektur & Spesifikasi]] dan [[03 - Catatan Rapat & Keputusan]] (ADR-035).

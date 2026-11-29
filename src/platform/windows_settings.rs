@@ -434,7 +434,7 @@ unsafe fn render_and_present(state: &mut WinSettingsState) {
         app.render_ui(ui);
         let fg = ui.ctx().layer_painter(egui::LayerId::new(
             egui::Order::Foreground,
-            egui::Id::new("win_borderless_outline"),
+            egui::Id::unique("win_borderless_outline"),
         ));
         fg.rect_stroke(
             Rect::from_min_size(Pos2::ZERO, Vec2::new(width_pt, height_pt)).shrink(0.5),
@@ -623,7 +623,7 @@ unsafe extern "system" fn settings_wnd_proc(
             let cx = sx - rc.left;
             let cy = sy - rc.top;
             let win_w = rc.right - rc.left;
-            if cy >= 0 && cy < title_h && cx >= 0 && cx < win_w - controls_w {
+            if (0..title_h).contains(&cy) && (0..(win_w - controls_w)).contains(&cx) {
                 return LRESULT(HTCAPTION as isize);
             }
             LRESULT(HTCLIENT as isize)
@@ -639,7 +639,8 @@ unsafe extern "system" fn settings_wnd_proc(
             let w = (lparam.0 & 0xFFFF) as u32;
             let h = ((lparam.0 >> 16) & 0xFFFF) as u32;
             if w > 0 && h > 0 {
-                let shrank = w * h < state.width_px * state.height_px;
+                let shrank = u64::from(w) * u64::from(h)
+                    < u64::from(state.width_px) * u64::from(state.height_px);
                 state.width_px = w;
                 state.height_px = h;
                 state.needs_paint = true;
@@ -864,7 +865,7 @@ fn apply_borderless_dwm_style(hwnd: HWND) {
         DwmSetWindowAttribute(
             hwnd,
             DWMWA_WINDOW_CORNER_PREFERENCE,
-            (&corner as *const _).cast::<c_void>(),
+            std::ptr::from_ref(&corner).cast::<c_void>(),
             std::mem::size_of_val(&corner) as u32,
         )
     };
@@ -873,7 +874,7 @@ fn apply_borderless_dwm_style(hwnd: HWND) {
         DwmSetWindowAttribute(
             hwnd,
             DWMWA_BORDER_COLOR,
-            (&border as *const u32).cast::<c_void>(),
+            std::ptr::from_ref(&border).cast::<c_void>(),
             std::mem::size_of::<u32>() as u32,
         )
     };

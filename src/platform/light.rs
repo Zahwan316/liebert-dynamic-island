@@ -49,10 +49,10 @@ pub fn trim_heap() {
     }
     #[cfg(windows)]
     unsafe {
-        use windows::Win32::System::Memory::{GetProcessHeap, HeapCompact};
+        use windows::Win32::System::Memory::{GetProcessHeap, HEAP_FLAGS, HeapCompact};
         use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
         if let Ok(heap) = GetProcessHeap() {
-            let _ = HeapCompact(heap, 0);
+            let _ = HeapCompact(heap, HEAP_FLAGS(0));
         }
         let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
     }
