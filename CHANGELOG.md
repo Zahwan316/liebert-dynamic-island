@@ -5,6 +5,21 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.2.5] - 2026-11-29
+
+### Changed
+- **Settings About -> Changelogs Viewer (Windows & Linux)** (`src/ui/settings.rs`, `src/ui/icons.rs`): Replaced the multi-branch git commit history list in Settings → About with a dedicated **Changelogs** viewer showing embedded release notes with **Latest**, **All Versions**, and per-version selector filters plus color-coded section badges (`Added`, `Changed`, `Fixed`, `Measured`).
+- **Release Metadata & Packaging**: Version bumped **`0.2.4 -> 0.2.5`** across `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, and `README.md`.
+
+### Removed
+- **Git Commit Embedding Build Script** (`build.rs`, `src/git_info.rs`, `src/main.rs`): Removed `build.rs` git commit crawler, embedded commit arrays, and GitHub commit/branch sync code to simplify builds and reduce static binary/heap overhead.
+
+### Measured
+- `cargo fmt --all -- --check`: clean; `cargo test --offline`: **90 passed, 0 failed**; `cargo clippy --all-targets -- -D warnings`: clean; `cargo build --release --locked`: clean.
+- Live Wayland (`wayland-1`) `--release` RAM (`/proc/<pid>/smaps_rollup`): overlay `--demo` idle **23,164 kB (`22.62 MB`) RSS / 18,446 kB (`18.01 MB`) PSS** (`4,792 kB` `Private_Dirty`); `--settings` **19,316 kB (`18.86 MB`) RSS / 14,232 kB (`13.90 MB`) PSS** (`3,836 kB` `Private_Dirty`). Target `< 10 MB` total RSS remains blocked on `Private_Clean` executable/font mmap pages while `Private_Dirty` stays `< 5 MB`. Windows build/RAM handled via CI (`.github/workflows/release.yml`).
+
+---
+
 ## [0.2.4] - 2026-11-29
 
 ### Added

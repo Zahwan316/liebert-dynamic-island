@@ -10,6 +10,23 @@ tags:
 
 ## 2026-11-29
 
+### Changed (v0.2.5)
+
+- `src/ui/settings.rs`, `src/ui/icons.rs`, `CHANGELOG.md`: **Settings About Diganti Menjadi Changelogs (Windows & Linux)** — bagian daftar commit di tab About dihapus dan diganti tampilan **Changelogs** yang mem-parsing `CHANGELOG.md` terbundel secara malas (`AboutChangelogState`) dengan filter **Latest**, **All Versions**, dropdown lompat versi, dan badge warna per bagian (`Added`, `Changed`, `Fixed`, `Measured`). Lihat [[01 - Arsitektur & Spesifikasi]] dan [[03 - Catatan Rapat & Keputusan]] (ADR-035).
+- `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/PKGBUILD`, `packaging/aur/.SRCINFO`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`: Versi dinaikkan **`0.2.4 → 0.2.5`**, AppImage/tar.gz Linux & bundel AUR `0.2.5` dibangun.
+
+### Removed (v0.2.5)
+
+- `build.rs`, `src/git_info.rs`, `src/main.rs`, `.github/workflows/release.yml`: Menghapus build script pembuat indeks commit Git (`git_commits.rs`) serta sinkronisasi branch/commit API GitHub agar build lebih sederhana dan jejak memori/ukuran artefak turun.
+
+### Measured (v0.2.5)
+
+- `cargo fmt --all -- --check` bersih, `cargo test --offline` **90 passed (0 failed)**, `cargo clippy --all-targets -- -D warnings` bersih, `cargo build --release --locked` sukses (`AppImage 7,5M`, `.tar.gz 7,3M` — turun `0,1M` dibanding `v0.2.4`).
+- Wayland (`wayland-1`) `--release` (`/proc/<pid>/smaps_rollup`):
+  - Overlay `--demo`: aktif **`23,024 kB` (`22,48 MB`) RSS / `18,290 kB` (`17,86 MB`) PSS** (`4,652 kB` Private_Dirty); idle **`23,164 kB` (`22,62 MB`) RSS / `18,446 kB` (`18,01 MB`) PSS** (`4,792 kB` Private_Dirty).
+  - Settings `--settings`: **`19,316 kB` (`18,86 MB`) RSS / `14,232 kB` (`13,90 MB`) PSS** (`3,836 kB` Private_Dirty).
+  - **Status target `< 10 MB`:** `Private_Dirty` turun ke `4,68 MB` (overlay) & `3,75 MB` (Settings), namun total RSS/PSS masih `> 10 MB` akibat halaman `Private_Clean` binary monolitik/font mmap (`13,05 MB` overlay / `8,39 MB` Settings). Build & runtime Windows tidak diuji lokal karena host Linux tidak memiliki `makensis`, `x86_64-w64-mingw32-gcc`, atau daemon Docker aktif.
+
 ### Added (v0.2.4)
 
 - `src/sound.rs`, `assets/notification.mp3`, `src/config.rs`, `src/ui/mod.rs`: **Suara Notifikasi Lintas OS** — aset `assets/notification.mp3` dibundel dan diputar di thread background `128 KiB` ketika notifikasi baru masuk (`notification_sound` default `true`; Win32 `mciSendStringW` di Windows, fallback `pw-play`/`paplay`/`mpg123`/`ffplay`/`mpv`/`gst-play-1.0` di Linux).

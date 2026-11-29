@@ -43,7 +43,7 @@ impl SettingsTab {
             Self::Battery => "Device power telemetry & low-battery alerts",
             Self::Todo => "Local quick checklist stored in todos.toml",
             Self::Calendar => "Google Calendar secret .ics sync & upcoming schedule",
-            Self::About => "Creator, application version, license & runtime info",
+            Self::About => "Version info, release changelogs, license & runtime profile",
         }
     }
 
