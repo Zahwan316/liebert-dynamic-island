@@ -106,6 +106,17 @@ pub enum IconKind {
     Dot,
     ChevronLeft,
     ChevronRight,
+    Volume,
+    Muted,
+    Sun,
+    Wifi,
+    Bluetooth,
+    Moon,
+    Microphone,
+    Crop,
+    Monitor,
+    Record,
+    Stop,
 }
 
 pub fn icon_button(
@@ -642,6 +653,192 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, kind: IconKind, color: Co
                     Vec2::new(s * 0.14, s * 0.06),
                 ),
                 CornerRadius::same(1),
+                color,
+            );
+        }
+        IconKind::Volume | IconKind::Muted => {
+            let body = Rect::from_center_size(
+                Pos2::new(c.x - s * 0.14, c.y),
+                Vec2::new(s * 0.22, s * 0.30),
+            );
+            painter.rect_filled(body, CornerRadius::same(1), color);
+            painter.line_segment(
+                [
+                    Pos2::new(body.right(), c.y - s * 0.14),
+                    Pos2::new(c.x + s * 0.10, c.y - s * 0.32),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(body.right(), c.y + s * 0.14),
+                    Pos2::new(c.x + s * 0.10, c.y + s * 0.32),
+                ],
+                stroke,
+            );
+            if kind == IconKind::Muted {
+                let r = s * 0.16;
+                painter.line_segment(
+                    [
+                        Pos2::new(c.x + s * 0.08, c.y - r),
+                        Pos2::new(c.x + s * 0.40, c.y + r),
+                    ],
+                    stroke,
+                );
+                painter.line_segment(
+                    [
+                        Pos2::new(c.x + s * 0.40, c.y - r),
+                        Pos2::new(c.x + s * 0.08, c.y + r),
+                    ],
+                    stroke,
+                );
+            } else {
+                for i in 0..2 {
+                    let r = s * (0.20 + i as f32 * 0.12);
+                    painter.line_segment(
+                        [
+                            Pos2::new(c.x + s * 0.16, c.y - r * 0.62),
+                            Pos2::new(c.x + s * 0.16 + r * 0.42, c.y),
+                        ],
+                        stroke,
+                    );
+                    painter.line_segment(
+                        [
+                            Pos2::new(c.x + s * 0.16 + r * 0.42, c.y),
+                            Pos2::new(c.x + s * 0.16, c.y + r * 0.62),
+                        ],
+                        stroke,
+                    );
+                }
+            }
+        }
+        IconKind::Sun => {
+            painter.circle_stroke(c, s * 0.20, stroke);
+            for i in 0..8 {
+                let a = i as f32 * PI * 0.25;
+                let (sin_a, cos_a) = a.sin_cos();
+                painter.line_segment(
+                    [
+                        Pos2::new(c.x + cos_a * s * 0.30, c.y + sin_a * s * 0.30),
+                        Pos2::new(c.x + cos_a * s * 0.42, c.y + sin_a * s * 0.42),
+                    ],
+                    stroke,
+                );
+            }
+        }
+        IconKind::Wifi => {
+            painter.circle_filled(Pos2::new(c.x, c.y + s * 0.30), s * 0.06, color);
+            for (r, h) in [(0.22_f32, 0.12_f32), (0.38, 0.24)] {
+                painter.line_segment(
+                    [
+                        Pos2::new(c.x - r, c.y + s * 0.30 - h),
+                        Pos2::new(c.x, c.y + s * 0.30 - r),
+                    ],
+                    stroke,
+                );
+                painter.line_segment(
+                    [
+                        Pos2::new(c.x, c.y + s * 0.30 - r),
+                        Pos2::new(c.x + r, c.y + s * 0.30 - h),
+                    ],
+                    stroke,
+                );
+            }
+        }
+        IconKind::Bluetooth => {
+            let top = Pos2::new(c.x, c.y - s * 0.38);
+            let bot = Pos2::new(c.x, c.y + s * 0.38);
+            painter.line_segment([top, bot], stroke);
+            painter.line_segment([top, Pos2::new(c.x + s * 0.24, c.y - s * 0.16)], stroke);
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + s * 0.24, c.y - s * 0.16),
+                    Pos2::new(c.x - s * 0.24, c.y + s * 0.14),
+                ],
+                stroke,
+            );
+            painter.line_segment([Pos2::new(c.x - s * 0.24, c.y + s * 0.14), bot], stroke);
+        }
+        IconKind::Moon => {
+            painter.circle_stroke(c, s * 0.34, stroke);
+            painter.circle_filled(Pos2::new(c.x + s * 0.14, c.y - s * 0.12), s * 0.28, color);
+        }
+        IconKind::Microphone => {
+            painter.rect_stroke(
+                Rect::from_center_size(
+                    Pos2::new(c.x, c.y - s * 0.12),
+                    Vec2::new(s * 0.28, s * 0.40),
+                ),
+                CornerRadius::same((s * 0.14).round() as u8),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - s * 0.22, c.y),
+                    Pos2::new(c.x - s * 0.22, c.y + s * 0.10),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + s * 0.22, c.y),
+                    Pos2::new(c.x + s * 0.22, c.y + s * 0.10),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x, c.y + s * 0.10),
+                    Pos2::new(c.x, c.y + s * 0.32),
+                ],
+                stroke,
+            );
+        }
+        IconKind::Crop => {
+            let tl = Pos2::new(c.x - s * 0.26, c.y - s * 0.26);
+            let tr = Pos2::new(c.x + s * 0.08, c.y - s * 0.26);
+            let bl = Pos2::new(c.x - s * 0.26, c.y + s * 0.08);
+            let br = Pos2::new(c.x + s * 0.26, c.y + s * 0.26);
+            let ir = Pos2::new(c.x + s * 0.26, c.y - s * 0.08);
+            let ib = Pos2::new(c.x - s * 0.08, c.y + s * 0.26);
+            painter.line_segment([bl, tl], stroke);
+            painter.line_segment([tl, tr], stroke);
+            painter.line_segment([ir, br], stroke);
+            painter.line_segment([br, ib], stroke);
+        }
+        IconKind::Monitor => {
+            painter.rect_stroke(
+                Rect::from_center_size(
+                    Pos2::new(c.x, c.y - s * 0.06),
+                    Vec2::new(s * 0.74, s * 0.50),
+                ),
+                CornerRadius::same((s * 0.08).round() as u8),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x, c.y + s * 0.19),
+                    Pos2::new(c.x, c.y + s * 0.34),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - s * 0.20, c.y + s * 0.34),
+                    Pos2::new(c.x + s * 0.20, c.y + s * 0.34),
+                ],
+                stroke,
+            );
+        }
+        IconKind::Record => {
+            painter.circle_filled(c, s * 0.28, color);
+        }
+        IconKind::Stop => {
+            painter.rect_filled(
+                Rect::from_center_size(c, Vec2::splat(s * 0.48)),
+                CornerRadius::same(2),
                 color,
             );
         }

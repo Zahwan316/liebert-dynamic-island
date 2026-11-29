@@ -8,6 +8,30 @@ tags:
 
 # 04 - Changelog & Dev Log
 
+## 2026-11-30
+
+### Added (v0.3.0)
+
+- `src/config.rs`, `src/ui/mod.rs`, `src/ui/settings.rs`: **Swap maskot/cover di pill** — field `swap_pill_mascot_cover` default `false` memindahkan maskot/equalizer ke slot badge dan cover ke ujung seberang pada `IdleDisplayMode::Lyrics`, lintas Windows/Linux. Lihat [[03 - Catatan Rapat & Keputusan]] (ADR-039).
+- `installer/windows/installer.nsi`: **Checkbox "Launch LIDI"** — halaman akhir MUI2 menambahkan opsi run yang default tidak dicentang (`MUI_FINISHPAGE_RUN_NOTCHECKED`).
+- `src/ui/settings.rs`, `assets/liebert-dynamic-island.png`: **Overview maskot tunggal** — seluruh header tab Settings memakai satu thumbnail PNG 256px turunan `assets/maskot-lidi.jpeg` alih-alih enam screenshot; `README.md`, AppImage, AUR, ICO, dan NSIS tetap memakai turunan maskot yang sama.
+
+### Changed (v0.3.0)
+
+- `src/ui/mod.rs`, `src/ui/settings.rs`: **Cover color & image scope** — toggle `expanded_lyrics_album_background` kini juga mewarnai gradient pill lirik dengan `dominant_rgb` cover; gambar cover tetap hanya di separuh kanan kartu Music expanded. `auto_width` pill diperlonggar ke `180–420` logical px agar lirik pendek/panjang benar-benar diikuti.
+- `src/ui/mod.rs`, `src/ui/settings.rs`: **Progress slider shape** — `slider_shape` sekarang membentuk knob playbar lagu; dot dock bawah kembali memakai lingkaran biasa dan kartu Settings berganti nama menjadi `Progress Slider Shape`.
+- `src/ui/mod.rs`, `src/ui/icons.rs`: **Controls & Screenshot bento** — dua panel besar dengan slider brightness vertikal, popup volume vertikal yang dibuka dari ikon speaker, dan grid ikon capture/record minimalis; state popup ditutup saat pindah tab.
+- `src/ui/settings.rs`: **Header kartu title/subtitle** — badge kanan dipindah jadi subtitle di bawah judul, chip `NEW` untuk opsi yang baru diubah, dan deskripsi tiap kontrol tetap dipertahankan.
+- `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`, `CHANGELOG.md`: Versi dinaikkan **`0.2.9 → 0.3.0`**; AppImage, tar.gz, dan bundel AUR dibangun ulang.
+
+### Fixed (v0.3.0)
+
+- `src/platform/windows.rs`: Thumbnail SMTC yang datang setelah poll pertama kini memicu `PlatformEvent::Media` baru; cache tidak menyimpan `None`, jadi cover tidak hilang sampai ganti lagu. Lihat [[03 - Catatan Rapat & Keputusan]] (ADR-039).
+
+### Measured (v0.3.0)
+
+- `cargo test --offline` **98 passed**; `cargo fmt --all -- --check` dan `cargo clippy --offline --all-targets -- -D warnings` bersih. Wayland `--release`: overlay `--demo` **`22,07 MB` RSS / `17,53 MB` PSS** (`4,50 MB` Private_Dirty, `12,44 MB` Private_Clean) dan Settings **`18,56 MB` RSS / `14,09 MB` PSS** (`4,04 MB` Private_Dirty, `8,62 MB` Private_Clean). Target total `< 10 MB` masih belum tercapai dan masih tercatat sebagai utang teknis; Windows RSS/NSIS tidak dapat diverifikasi dari host Linux. Lihat [[01 - Arsitektur & Spesifikasi]] dan [[02 - Daftar Tugas & Backlog]].
+
 ## 2026-11-29
 
 ### Added (v0.2.9)

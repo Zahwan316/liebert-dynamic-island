@@ -381,6 +381,7 @@ pub fn spawn_media_listener(
                 duration_ms: u64,
                 shuffle: bool,
                 repeat: RepeatMode,
+                has_art: bool,
             }
 
             let mut last_snapshot: Option<MediaSnapshot> = None;
@@ -399,6 +400,7 @@ pub fn spawn_media_listener(
                             duration_ms: t.duration_ms,
                             shuffle: t.shuffle,
                             repeat: t.repeat,
+                            has_art: t.album_art.is_some(),
                         });
                 if snapshot != last_snapshot {
                     last_snapshot = snapshot;
@@ -477,13 +479,17 @@ fn read_smtc_track(
         .unwrap_or_default();
 
     let key = (title.clone(), artist.clone());
-    let album_art = if let Some((cached_key, art)) = cached_art.as_ref()
+    let album_art = if let Some((cached_key, Some(art))) = cached_art.as_ref()
         && *cached_key == key
     {
-        art.clone()
+        Some(art.clone())
     } else {
         let art = read_smtc_thumbnail(&props);
-        *cached_art = Some((key, art.clone()));
+        // SMTC thumbnails can arrive a poll late; only cache a real image so the next
+        // poll can notice it and emit a fresh Media event.
+        if art.is_some() {
+            *cached_art = Some((key, art.clone()));
+        }
         art
     };
 

@@ -5,6 +5,27 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.3.0] - 2026-11-30
+
+### Added
+- **Pill Layout Swap:** New Settings → Display toggle moves the animated mascot to the album-badge slot and the cover art to the opposite end of the lyrics pill on Windows and Linux.
+- **Windows Launch Checkbox:** The NSIS finish page now offers an unchecked "Launch LIDI" option after installation.
+- **Settings Overview Icon:** Every Settings tab preview now uses the mascot-derived 256px PNG instead of six unrelated screenshots, cutting embedded/decoded image weight.
+
+### Changed
+- **Album Cover Background:** The existing album-art option now tints the idle/lyrics pill with the cover's dominant color while keeping the cover image behind expanded lyrics.
+- **Progress Slider Shape:** `slider_shape` now styles the song progress knob in the Music card; the bottom tab dot dock uses plain circles again.
+- **Controls & Screenshot Tabs:** Rebuilt as minimalist bento galleries with two large controls panels, a vertical brightness slider, a tap-to-open vertical volume popup, and icon-only capture/record tiles.
+- **Settings Card Headers:** Card badges moved under titles as subtitles, with compact `NEW` chips for newly reworked options; each card keeps its explanatory overview text.
+- **Auto Width:** The idle lyrics pill now tracks lyric length more closely (180–420px instead of 255–340px) in addition to the expanded Music card.
+- **Release Metadata & Packaging:** Version bumped **`0.2.9 -> 0.3.0`** across `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, and `README.md`.
+
+### Fixed
+- **Late Windows Album Art:** SMTC thumbnails that arrive after the first poll now emit a fresh media event instead of staying hidden for the whole track.
+
+### Measured
+- `cargo test --offline` **98 passed**, `cargo fmt --all -- --check` and `cargo clippy --offline --all-targets -- -D warnings` clean. Wayland release measurements (`/proc/<pid>/smaps_rollup`): overlay `--demo` `22,068 kB` RSS / `17,531 kB` PSS (`12,436 kB` Private_Clean, `4,496 kB` Private_Dirty), Settings `--settings` `18,560 kB` RSS / `14,092 kB` PSS (`8,616 kB` Private_Clean, `4,036 kB` Private_Dirty). The `< 10 MB` total-RSS target remains unmet; Windows RSS/Pss and NSIS output cannot be validated from this Linux host.
+
 ## [0.2.9] - 2026-11-29
 
 ### Added
