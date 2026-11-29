@@ -24,6 +24,7 @@ pub fn run_x11_settings(ipc_target: Option<SettingsIpcTarget>) -> Result<(), Str
             .with_title(SETTINGS_WINDOW_TITLE)
             .with_app_id("liebert-dynamic-island-settings")
             .with_inner_size([760.0, 520.0])
+            .with_min_inner_size([380.0, 340.0])
             .with_resizable(true),
         ..Default::default()
     };

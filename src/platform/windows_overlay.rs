@@ -57,6 +57,8 @@ enum SettingsIpcCmd {
     TestNotification,
     CalendarSetUrl(String),
     CalendarRefresh,
+    CheckUpdate,
+    InstallUpdate,
 }
 
 struct OverlayWndState {
@@ -397,6 +399,8 @@ fn spawn_settings_tcp_listener(
                         "todos" => Some(SettingsIpcCmd::TodosUpdated),
                         "test_notif" => Some(SettingsIpcCmd::TestNotification),
                         "cal_refresh" => Some(SettingsIpcCmd::CalendarRefresh),
+                        "check_update" => Some(SettingsIpcCmd::CheckUpdate),
+                        "install_update" => Some(SettingsIpcCmd::InstallUpdate),
                         other => other
                             .strip_prefix("cal_url:")
                             .map(|url| SettingsIpcCmd::CalendarSetUrl(url.to_owned())),
@@ -648,6 +652,12 @@ fn run_layered_loop(
                 SettingsIpcCmd::CalendarRefresh => {
                     app.send_calendar_command(CalendarCommand::Refresh);
                 }
+                SettingsIpcCmd::CheckUpdate => {
+                    app.trigger_update_check(&egui_ctx, true);
+                }
+                SettingsIpcCmd::InstallUpdate => {
+                    app.trigger_update_install(&egui_ctx);
+                }
             }
             wnd_state.urgent_redraw = true;
         }
@@ -726,6 +736,7 @@ fn run_layered_loop(
                     }
                     unsafe { ReleaseDC(None, screen_dc) };
                 }
+                let was_visible = committed_visible;
                 committed_visible = false;
                 committed_w = 1;
                 committed_h = 1;
@@ -735,6 +746,9 @@ fn run_layered_loop(
                 wnd_state.urgent_redraw = false;
                 wnd_state.pointer_dirty = false;
                 wnd_state.pending_events.clear();
+                if was_visible {
+                    crate::platform::light::trim_heap();
+                }
             }
             last_hovered = false;
         } else {
@@ -1075,15 +1089,8 @@ impl TaskbarLayeredWindow {
         let screen_dc = unsafe { GetDC(None) };
         if !screen_dc.is_invalid() {
             if let Ok((pixels, stride_px)) = dib.ensure_capacity(screen_dc, phys_w, phys_h, true) {
-                canvas.rasterize_with_stride(
-                    phys_w,
-                    phys_h,
-                    stride_px,
-                    ppp,
-                    &clipped,
-                    pixels,
-                    true,
-                );
+                canvas
+                    .rasterize_with_stride(phys_w, phys_h, stride_px, ppp, &clipped, pixels, true);
                 let pt_dst = POINT { x: x_px, y: y_px };
                 let sz = SIZE {
                     cx: phys_w as i32,

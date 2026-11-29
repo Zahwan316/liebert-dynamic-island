@@ -16,24 +16,25 @@ Referensi spesifikasi produk: [[PRD-LiebertDynamicIsland-MVP]].
 - **UI / Renderer:** `egui` CPU rasterizer pure-Rust (`src/ui/soft_render.rs` `SoftCanvas` ke buffer premultiplied BGRA) untuk overlay utama Wayland (`wl_shm`) & Windows (`UpdateLayeredWindow`), ditambah `eframe 0.37` (`Renderer::Glow`, fitur `x11` & `wayland`) khusus untuk jendela `--settings` on-demand dan fallback X11 — lihat [[03 - Catatan Rapat & Keputusan]] (ADR-018)
 - **Windows Bridge:** `windows 0.62` — overlay utama `src/platform/windows_overlay.rs` (`UpdateLayeredWindow` + DIB section 32-bit BGRA, `WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`, event-driven `GetMessageW` + `WM_APP` wake + `SetTimer`, tanpa GPU ICD); fallback `eframe` di `src/platform/windows.rs` (`apply_no_activate_hook`, `WM_NCCALCSIZE`, DWM attributes, `set_overlay_click_through`), `Win32_UI_Shell` `SHQueryUserNotificationState` + `spawn_fullscreen_watcher` `250 ms` dengan `classify_fullscreen_rects`, WinRT `UserNotificationListener` (+ polling `500 ms`), `Media_Control` (SMTC), `Storage_Streams` (Album Cover), dan autostart per-user lewat HKCU `...\CurrentVersion\Run` (`RegCreateKeyW`/`RegSetValueExW`/`RegDeleteValueW`, tanpa Administrator)
 - **Linux Bridge:** `zbus 6.5` (D-Bus `org.freedesktop.Notifications` & MPRIS2 `org.mpris.MediaPlayer2.*` dengan seleksi pemutar aktif, `Properties.Get("Position")` + `SetPosition` + tracking drift `evaluate_mpris_sync`, dan proxy reuse `CacheProperties::No`), `futures-util 0.3` untuk `MessageStream` pada **fallback monitor pasif** (`org.freedesktop.DBus.Monitoring.BecomeMonitor` menyedot `Notify`/`CloseNotification` bila nama notifikasi dipegang daemon lain), autostart XDG `~/.config/autostart/liebert-dynamic-island.desktop` dengan `Exec` sadar `APPIMAGE`, Hyprland UNIX IPC socket (`.socket.sock` untuk `hl.layer_rule`/`eval`/fullscreen/cursor tracking), serta native Wayland `smithay-client-toolkit 0.19` (fitur `calloop` + `xkbcommon` untuk `KeyboardHandler` Left/Right) + `calloop 0.13` + `wl_shm` (`SlotPool`) di `src/platform/wayland_layer.rs` (dengan pemulihan otomatis `LayerSurface` saat compositor menutup surface); fallback `daemon.rs` + `eframe` untuk X11/non-layer-shell. Metrik System berasal dari `/proc` dan sysfs via `src/sysmon.rs` + `src/battery.rs` (tanpa crate baru); kapasitas disk mengagregasi **seluruh mount nyata** dari `df -P -k` (melewati filesystem pseudo) agar `/home`/`/var` ikut terhitung, bukan hanya root `/`.
-- **System Tray, Config & Integrations:** `tray-icon 0.27` (fitur `ksni` murni D-Bus StatusNotifierItem tanpa dependensi GTK di Linux), `serde` + `serde_json` + `toml 1.2`, `directories 6.0`, `ureq 3.5` (LRCLIB, Google Translate `dt=t`, Google Calendar `.ics`, & fetch HTTP `mpris:artUrl`), `kakasi 0.1` + `any_ascii 0.3` (romanisasi offline multi-aksara), `image 0.25` (`png`, `jpeg`, `webp`, `bmp`, `gif` untuk cover `file://`/`data:image/...;base64`/`http(s)` & ekstraksi warna dominan), `chrono 0.4` + `chrono-tz 0.10`
+- **System Tray, Config & Integrations:** `tray-icon 0.27` (fitur `ksni` murni D-Bus StatusNotifierItem tanpa dependensi GTK di Linux), `serde` + `serde_json` + `toml 1.2`, `directories 6.0`, `ureq 3.5` (LRCLIB, Google Translate `dt=t`, Google Calendar `.ics`, GitHub Releases API `updater.rs`, GitHub commits/branches API `git_info.rs`, & fetch HTTP `mpris:artUrl`), `kakasi 0.1` + `any_ascii 0.3` (romanisasi offline multi-aksara), `image 0.25` (`png`, `jpeg`, `webp`, `bmp`, `gif` untuk cover `file://`/`data:image/...;base64`/`http(s)` & ekstraksi warna dominan), `chrono 0.4` + `chrono-tz 0.10`, serta pemutar chime `assets/notification.mp3` (Win32 `mciSendStringW` / fallback player CLI Linux) di `src/sound.rs`.
 
 ## Struktur Folder Kode
 ```text
 liebert-dynamic-island/
 ├── Cargo.toml
+├── build.rs                     # Generator compile-time OUT_DIR/git_commits.rs dari git log --all & branch refs
 ├── CHANGELOG.md                 # Catatan rilis kronologis (generated per rilis menuju main & GitHub Releases)
 ├── LICENSE.md                   # Lisensi GPL-3.0-or-later
 ├── AGENTS.md                    # Panduan kolaborasi & aturan repo
 ├── .github/workflows/
-│   └── release.yml              # GitHub Actions: AppImage + tar.gz, zip + NSIS installer, bundel AUR (NSIS memakai STAGING_DIR/OUT_FILE absolut)
-├── assets/                      # .desktop & ikon 256x256 bersama (AppImage, tar.gz, AUR)
+│   └── release.yml              # GitHub Actions: checkout fetch-depth:0, AppImage + tar.gz, zip + NSIS installer, bundel AUR
+├── assets/                      # .desktop, ikon 256x256, & notification.mp3 terbundel
 ├── docs/                        # Dokumentasi Obsidian & PRD
 ├── installer/windows/
 │   └── installer.nsi            # Installer NSIS Windows (per-user, Start Menu & uninstaller)
 ├── packaging/aur/
-│   ├── PKGBUILD                 # Paket AUR: build dari tag v0.1.8 via cargo --locked
-│   └── .SRCINFO                 # Metadata AUR yang dihasilkan makepkg --printsrcinfo
+│   ├── PKGBUILD                 # Paket AUR: build dari tag v0.2.4 via cargo --locked
+│   └── .SRCINFO                 # Metadata AUR dengan tag v0.2.4
 ├── scripts/
 │   ├── build-appimage.sh        # Packaging AppImage Linux (x86_64)
 │   └── build-linux-release.sh   # Build binary + AppImage + tar.gz Linux
@@ -41,8 +42,11 @@ liebert-dynamic-island/
     ├── main.rs                  # Entry point, CLI flags (--ui, --settings, --ipc-addr/--ipc-sock, --spike-notifications)
     ├── daemon.rs                # Headless background daemon & on-demand UI spawner (fallback X11 / --ui)
     ├── ipc.rs                   # Protokol IPC JSON-lines via TCP loopback (DaemonToUi / UiToDaemon)
-    ├── config.rs                # Load/save config.toml (size, colors, presets, BackgroundMaterial incl. Glassmorphism, clock, idle mode, .ics URL, show_battery, start_with_os)
-    ├── state.rs                 # Island state machine (Idle, Compact, Expanded), queue, countdown shrink frac, filter web origin Brave + HTML/entitas, & auto-hide delay
+    ├── config.rs                # Load/save config.toml (size, delays hover_delay_ms/tab_switch_delay_ms, sounds, auto_update, colors, presets, BackgroundMaterial, clock, idle mode, .ics URL)
+    ├── state.rs                 # Island state machine (Idle, Compact, Expanded), queue, hover peek/collapse hold, countdown shrink frac, filter Brave + HTML/entitas, & auto-hide delay
+    ├── sound.rs                 # Pemutar chime assets/notification.mp3 (Win32 MCI multimedia & Linux CLI fallback)
+    ├── updater.rs               # Pengecekan & installer otomatis GitHub Releases lintas OS
+    ├── git_info.rs              # Pembaca commit multi-branch compile-time + live sync GitHub API untuk tab About
     ├── clock.rs                 # Jam digital & formatter zona waktu IANA (chrono-tz) untuk overlay
     ├── clock_light.rs           # Formatter jam/validasi zona ringan tanpa chrono-tz untuk Settings
     ├── lyrics.rs                # LRC / Enhanced LRC parser, karaoke progress, duration-aware bounded cache & validated LRCLIB matcher, romaji & translate worker (stack 256 KiB)
@@ -54,20 +58,20 @@ liebert-dynamic-island/
     ├── battery.rs               # Baterai Win32 GetSystemPowerStatus / sysfs power_supply
     ├── tray.rs                  # System tray menu & lifecycle control
     ├── ui/
-    │   ├── mod.rs               # Overlay pill (Idle music mascot, Compact bar mengecil ke tengah, Expanded Gallery Home 4×2, Swipe-to-dismiss Notifications, Calendar grid, Glassmorphism), spring physics, & UI loop
+    │   ├── mod.rs               # Overlay pill (gooey drop, bottom slider dot dock, centering konsisten, readable brand/notif layout), spring physics, & UI loop
     │   ├── soft_render.rs       # Pure-Rust CPU egui ClippedPrimitive rasterizer (premultiplied BGRA/RGBA)
-    │   ├── icons.rs             # Crisp Painter-drawn vector icons, maskot idle kedip+glow (`paint_mascot_fx`), & maskot musik 3-bar EQ/rotate-X nod/yepii (`paint_mascot_music`)
+    │   ├── icons.rs             # Vector icons, maskot idle kedip+glow, & maskot musik (jeda diam, rotasi mata-saja, EQ tegak)
     │   ├── fonts.rs             # Font blob `mmap` bersama + registrasi Bold ringan tanpa default fonts
     │   ├── settings_eframe.rs   # Host X11 `--settings` berbasis eframe/Glow (hanya bukan Windows)
-    │   └── settings.rs          # Dashboard Bento Grid Settings tabs (11 preset tema via ComboBox, Tasks progress/badge, telemetri CPU/GPU, About) + --settings runner
+    │   └── settings.rs          # Dashboard Bento Grid Settings responsif (overview tiap kontrol, Update checker/toggle, About commit semua branch) + --settings runner
     └── platform/
         ├── mod.rs               # Facade lintas OS + dekoder ikon notifikasi 28×28 (`decode_notification_icon_bytes`, `decode_raw_notification_image`)
-        ├── light.rs             # Font discovery, autostart, bring-window-to-front & `configure_low_ram_allocator` tanpa API OS berat
+        ├── light.rs             # Font discovery, autostart, bring-window-to-front, `configure_low_ram_allocator` & `trim_heap` (glibc malloc_trim + Win32 SetProcessWorkingSetSize/HeapCompact)
         ├── windows.rs           # Win32 hover/cursor/no-activate/DWM, fullscreen watcher, WinRT Notifications (+ AppDisplayInfo logo) & SMTC, HKCU Run autostart
-        ├── windows_overlay.rs   # Native Win32 UpdateLayeredWindow + DIB SoftCanvas overlay runner
-        ├── windows_settings.rs  # Native Win32 CreateDIBSection + BitBlt SoftCanvas standalone Settings runner
-        ├── linux.rs             # D-Bus Notifications (+ hint/theme/desktop icon extractor) + passive monitor fallback, MPRIS2 cached proxy, Hyprland/X11 IPC, XDG autostart, & fontconfig lookup
-        ├── wayland_layer.rs     # Native Wayland wlr-layer-shell wl_shm + SoftCanvas overlay & recovery loop
+        ├── windows_overlay.rs   # Native Win32 UpdateLayeredWindow + DIB SoftCanvas overlay runner & Settings TCP IPC (`check_update`, `install_update`)
+        ├── windows_settings.rs  # Native Win32 borderless (WS_POPUP/WM_NCCALCSIZE/WM_NCHITTEST + custom controls + DWM round) CreateDIBSection SoftCanvas standalone Settings runner
+        ├── linux.rs             # D-Bus Notifications + passive monitor fallback, MPRIS2 cached proxy, Hyprland/X11 IPC, XDG autostart, & fontconfig lookup
+        ├── wayland_layer.rs     # Native Wayland wlr-layer-shell wl_shm + SoftCanvas overlay & recovery loop + Settings UNIX IPC
         └── wayland_settings.rs  # Native Wayland xdg_shell wl_shm + SoftCanvas standalone Settings runner (tanpa OpenGL/LLVM)
 ```
 
@@ -109,6 +113,6 @@ pub struct NotificationItem {
 ## Target Non-Fungsional
 - **Startup Time:** `< 500 ms` hingga pill tampil.
 - **Notification Latency:** `< 150 ms` dari event OS hingga frame animasi masuk.
-- **Resource Footprint:** Permintaan terbaru pengguna adalah **`< 10 MB` RAM** untuk overlay dan Settings (`< 0.5%` CPU idle). Pada v0.2.1 (`egui`/`epaint` sebagai dependensi langsung, `eframe`/`egui_glow` hanya pada host X11, modul `calendar_types`/`clock_light`/`fonts` terpisah, allocator glibc ditrim saat startup, dan worker lirik `256 KiB`), pengukuran Docker `rust:slim` + Xvfb/Weston menunjukkan overlay X11 `--demo` **`10,52 MB` RSS / `5,80 MB` PSS** (`1,71 MB` anon) dan Settings Wayland **`15,15 MB` RSS / `12,32 MB` PSS** (`2,85 MB` anon). Settings X11/eframe-Glow tetap **`124,34 MB` RSS**. Target `< 10 MB` total proses **belum tercapai** karena halaman kode/rodata binary monolitik (`8,8–10,8 MB` `RssFile`) dan jalur GL X11; Windows RSS belum dapat diukur dari host Linux. Lihat utang teknis ADR-033.
+- **Resource Footprint:** Permintaan pengguna adalah **`< 10 MB` RAM** untuk overlay dan Settings (`< 0.5%` CPU idle). Pada **v0.2.4**, pengukuran langsung pada Wayland (`wayland-1`, `--release`, `/proc/<pid>/smaps_rollup`) mencatat: overlay `--demo` aktif `24,016 kB` RSS / `19,758 kB` PSS (`4,732 kB` Private_Dirty), settled idle `24,164 kB` RSS / `19,929 kB` PSS (`4,880 kB` Private_Dirty), dan Settings `--settings` `19,504 kB` RSS / `14,906 kB` PSS (`3,872 kB` Private_Dirty). `Private_Dirty` heap kini `< 5 MB`, tetapi target total `< 10 MB` **belum tercapai** pada Linux karena halaman `Private_Clean` executable/font mmap binary monolitik (`13,8 MB` overlay / `8,85 MB` settings); pengukuran Windows belum tersedia di host Linux. Lihat utang teknis ADR-033 dan ADR-034.
 - **Rendering & DPI:** `>= 60 FPS` saat animasi transisi; Per-Monitor DPI Aware v2 (Windows) & fractional scaling (Linux).
 - **Privasi & Jaringan:** Data notifikasi OS diproses 100% lokal tanpa telemetri maupun log persisten. Permintaan jaringan keluar bersifat opsional dan terbatas pada metadata lagu (`artist`/`title`) ke `lrclib.net` (saat `show_lyrics` aktif) serta fetch URL `.ics` Google Calendar yang dikonfigurasi pengguna.

@@ -10,6 +10,33 @@ tags:
 
 ## 2026-11-29
 
+### Added (v0.2.4)
+
+- `src/sound.rs`, `assets/notification.mp3`, `src/config.rs`, `src/ui/mod.rs`: **Suara Notifikasi Lintas OS** — aset `assets/notification.mp3` dibundel dan diputar di thread background `128 KiB` ketika notifikasi baru masuk (`notification_sound` default `true`; Win32 `mciSendStringW` di Windows, fallback `pw-play`/`paplay`/`mpg123`/`ffplay`/`mpv`/`gst-play-1.0` di Linux).
+- `src/updater.rs`, `src/config.rs`, `src/ui/{mod,settings}.rs`, `src/platform/{wayland_layer,windows_overlay}.rs`: **Auto-Update GitHub Releases & Toggle Settings** — pengecekan rilis `Zahwan316/liebert-dynamic-island`, notifikasi update interaktif di pill/expanded + tombol **Update**, toggle `auto_update`, serta pengunduh/pemasang aset platform (`.AppImage`/`.tar.gz` Linux, `-setup.exe`/`.zip` Windows). Lihat [[01 - Arsitektur & Spesifikasi]] dan [[03 - Catatan Rapat & Keputusan]] (ADR-034).
+- `src/ui/mod.rs`, `src/config.rs`, `src/state.rs`: **Animasi Gooey Drop Notifikasi, Bottom Slider Dots, Hover Dwell & Tab Switch Delay** — `build_gooey_drop_surface_mesh` merender tarikan drop cair untuk notifikasi masuk; `draw_bottom_slider_dots` menampilkan deretan dot bawah saat Expanded yang memunculkan ikon klik tiap tab saat hover; `hover_delay_ms` (`0..=3000 ms`, default `200 ms`) & `tab_switch_delay_ms` (`0..=600 ms`, default `120 ms`) dapat diatur di Settings.
+- `build.rs`, `src/git_info.rs`, `.github/workflows/release.yml`, `src/ui/settings.rs`: **Overview Semua Settings & Riwayat Commit Multi-Branch di About** — helper `setting_overview` menjelaskan fungsi setiap kontrol pada semua tab Settings; tab About menampilkan seluruh commit `Zahwan316` (Owner) dan `Gjenius20 / Zjen` (Contributor) dari **semua branch** (`git log --all`, CI `fetch-depth: 0`, plus tombol opsional `Sync GitHub`).
+
+### Changed (v0.2.4)
+
+- `src/ui/icons.rs`, `src/ui/mod.rs`: **Animasi Maskot Saat Play (Hanya Mata Berotasi + Jeda Diam)** — `mascot_music_motion` menahan pose diam `1,25 s` di awal pemutaran dan antar-frasa sebelum patah kiri-kanan; pada `paint_mascot_inner` hanya mata kiri/kanan yang berputar mengelilingi `eye_pivot`, sementara bar equalizer tetap tegak.
+- `src/platform/{windows_settings,wayland_settings}.rs`, `src/ui/{settings,settings_eframe}.rs`: **Window Settings Borderless & Responsif** — header/border OS Windows dimatikan (`WS_POPUP | WS_THICKFRAME`, `WM_NCCALCSIZE`, `WM_NCACTIVATE`, `WM_NCHITTEST`, `DWMWA_BORDER_COLOR = DWMWA_COLOR_NONE`, rounded DWM, drag/resize custom bar `32 pt`), batas minimum `380×340`, sidebar berubah menjadi bilah pill horizontal di bawah `580 px`, kolom bento stack di bawah `480 px`, serta slider/baris tombol dibungkus responsif lintas Windows dan Linux.
+- `src/platform/{light,wayland_layer,windows_overlay}.rs`: Penambahan `trim_heap()` Windows (`SetProcessWorkingSetSize` + `HeapCompact`) saat hide/shrink serta pembersihan tekstur/cache saat media berhenti atau island collapse (mengembalikan `max_texture_side = 1024` setelah verifikasi runtime Wayland menemukan `512` memicu panic `epaint::TextureAtlas::new` `"Tiny texture atlas"`).
+- `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`, `CHANGELOG.md`: Versi dinaikkan **`0.2.3 → 0.2.4`**, AppImage/tar.gz Linux & bundel AUR `0.2.4` dibangun.
+
+### Fixed (v0.2.4)
+
+- `src/ui/mod.rs`: **Centering Header vs Konten** — judul header Expanded dipusatkan penuh terhadap `content_rect`, grid Home memusatkan sisa lebar (`grid_x_offset`), donut & tombol aksi System/Battery/Music judul-artis ikut terpusat konsisten.
+- `src/ui/mod.rs`: **Keterbacaan & Layout Notifikasi** — warna badge brand diangkat lewat `readable_brand_color`, teks body memakai `notif_body_color32` ber-kontras tinggi, popup compact diperbesar (`316*s` min lebar, 2 baris wrap), dan kartu tab Notifications (`62*s`) tidak lagi memotong baris deskripsi.
+
+### Measured (v0.2.4)
+
+- `cargo fmt --all -- --check` bersih, `cargo test --offline` **90 passed (0 failed)**, `cargo clippy --all-targets -- -D warnings` bersih, `cargo build --release --locked` sukses.
+- Wayland (`wayland-1`) `--release` (`/proc/<pid>/smaps_rollup`):
+  - Overlay `--demo`: aktif **`24,016 kB` (`23,45 MB`) RSS / `19,758 kB` (`19,30 MB`) PSS** (`4,732 kB` Private_Dirty); settled idle **`24,164 kB` (`23,60 MB`) RSS / `19,929 kB` (`19,46 MB`) PSS** (`4,880 kB` Private_Dirty).
+  - Settings `--settings`: **`19,504 kB` (`19,05 MB`) RSS / `14,906 kB` (`14,56 MB`) PSS** (`3,872 kB` Private_Dirty).
+  - **Status target `< 10 MB`:** `Private_Dirty` heap sudah `< 5 MB`, namun total RSS/PSS tetap `> 10 MB` akibat halaman `Private_Clean` binary monolitik/font mmap (`13,8 MB` overlay / `8,85 MB` settings). Build/pengukuran runtime Windows `.exe`/NSIS belum bisa dijalankan lokal di host Linux (tanpa `makensis`/`mingw-w64`/Docker aktif); ditangani workflow CI `.github/workflows/release.yml`.
+
 ### Fixed (v0.2.3)
 
 - `src/platform/windows_overlay.rs`, `src/ui/soft_render.rs`, `src/ui/mod.rs`: **Perbaikan lag saat hover di Dynamic Island Windows** — `WM_MOUSEMOVE` kini di-throttle ke `16 ms` (`pointer_dirty` terpisah dari `urgent_redraw`), `UpdateLayeredWindow` melewati update `pt_dst`/`sz` saat geometri tidak berubah, `SoftCanvas::rasterize_aa_quad` menangani quad axis-aligned (solid, gradien vertikal 1D per-baris, dan sampling 2D row-hoisted untuk glyph/album art), `blend_premul_over` melewati blending saat `dst[3] == 0`, dan `acrylic_grain_tile` memakai `TextureOptions::NEAREST`.

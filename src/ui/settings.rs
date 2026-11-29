@@ -16,10 +16,191 @@ use crate::config::{
     BackgroundMaterial, COMMON_TIMEZONES, Config, IdleDisplayMode, KaraokeLyricMode,
     TRANSLATE_LANGUAGES, TaskbarFormat, TaskbarPosition, TextAlign,
 };
+use crate::git_info::{LiveGitHistory, embedded_history, fetch_github_all_branches_history};
 use crate::platform::light::{self as platform_light, InstalledFont};
 use crate::todo::TodoStore;
 pub use crate::ui::icons::SETTINGS_WINDOW_TITLE;
 use crate::ui::icons::{IconKind, SettingsTab, icon_button, paint_icon, paint_mascot};
+use crate::updater::{
+    UpdateCheckOutcome, UpdateInstallAction, UpdateReleaseInfo, UpdateWorkerMsg, open_release_url,
+    spawn_update_check, spawn_update_install,
+};
+
+fn setting_overview(ui: &mut egui::Ui, text: &str) {
+    ui.add(
+        egui::Label::new(
+            RichText::new(text)
+                .size(10.0)
+                .color(Color32::from_rgb(148, 154, 168)),
+        )
+        .wrap(),
+    );
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CommitAuthorFilter {
+    All,
+    Contributor(usize),
+}
+
+pub(crate) struct AboutHistoryState {
+    history: Option<LiveGitHistory>,
+    filter: CommitAuthorFilter,
+    syncing: bool,
+    sync_status: Option<String>,
+    tx: mpsc::Sender<Result<LiveGitHistory, String>>,
+    rx: mpsc::Receiver<Result<LiveGitHistory, String>>,
+}
+
+impl Default for AboutHistoryState {
+    fn default() -> Self {
+        let (tx, rx) = mpsc::channel();
+        Self {
+            history: None,
+            filter: CommitAuthorFilter::All,
+            syncing: false,
+            sync_status: None,
+            tx,
+            rx,
+        }
+    }
+}
+
+impl AboutHistoryState {
+    fn ensure_loaded(&mut self) -> &LiveGitHistory {
+        self.poll();
+        self.history.get_or_insert_with(embedded_history)
+    }
+
+    fn poll(&mut self) {
+        while let Ok(res) = self.rx.try_recv() {
+            self.syncing = false;
+            match res {
+                Ok(hist) => {
+                    self.sync_status = Some(format!(
+                        "Synced {} commits across {} GitHub branches",
+                        hist.total_commits, hist.branch_count
+                    ));
+                    self.history = Some(hist);
+                }
+                Err(err) => {
+                    self.sync_status = Some(format!("Using local git history ({err})"));
+                }
+            }
+        }
+    }
+
+    fn sync_github(&mut self, ctx: &egui::Context) {
+        if self.syncing {
+            return;
+        }
+        self.syncing = true;
+        self.sync_status = Some("Syncing all branches from GitHub...".to_owned());
+        let tx = self.tx.clone();
+        let wake = ctx.clone();
+        let _ = std::thread::Builder::new()
+            .name("about-git-sync".to_owned())
+            .stack_size(256 * 1024)
+            .spawn(move || {
+                let res = fetch_github_all_branches_history();
+                let _ = tx.send(res);
+                wake.request_repaint();
+            });
+    }
+}
+
+pub(crate) struct UpdateUiState {
+    tx: mpsc::Sender<UpdateWorkerMsg>,
+    rx: mpsc::Receiver<UpdateWorkerMsg>,
+    checking: bool,
+    installing: bool,
+    status: String,
+    available: Option<UpdateReleaseInfo>,
+}
+
+impl Default for UpdateUiState {
+    fn default() -> Self {
+        let (tx, rx) = mpsc::channel();
+        Self {
+            tx,
+            rx,
+            checking: false,
+            installing: false,
+            status: concat!("Installed v", env!("CARGO_PKG_VERSION")).to_owned(),
+            available: None,
+        }
+    }
+}
+
+impl UpdateUiState {
+    fn poll(&mut self) {
+        while let Ok(msg) = self.rx.try_recv() {
+            match msg {
+                UpdateWorkerMsg::Checked(outcome) => {
+                    self.checking = false;
+                    match outcome {
+                        UpdateCheckOutcome::UpToDate { latest_version } => {
+                            self.available = None;
+                            self.status = format!("Up to date (v{latest_version})");
+                        }
+                        UpdateCheckOutcome::UpdateAvailable(info) => {
+                            self.status = format!("Update available: v{}", info.version);
+                            self.available = Some(info);
+                        }
+                        UpdateCheckOutcome::Error(err) => {
+                            self.status = format!("Check failed: {err}");
+                        }
+                    }
+                }
+                UpdateWorkerMsg::InstallFinished(res) => {
+                    self.installing = false;
+                    match res {
+                        Ok(UpdateInstallAction::RelaunchedAndShouldExit(msg)) => {
+                            self.status = msg;
+                            std::process::exit(0);
+                        }
+                        Ok(UpdateInstallAction::DownloadedOrOpened(msg)) => {
+                            self.status = msg;
+                        }
+                        Err(err) => {
+                            self.status = format!("Update error: {err}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn start_check(&mut self, ctx: &egui::Context) {
+        if self.checking || self.installing {
+            return;
+        }
+        self.checking = true;
+        self.status = "Checking GitHub Releases...".to_owned();
+        let wake_ctx = ctx.clone();
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || wake_ctx.request_repaint());
+        spawn_update_check(
+            env!("CARGO_PKG_VERSION"),
+            std::time::Duration::ZERO,
+            self.tx.clone(),
+            wake,
+        );
+    }
+
+    fn start_install(&mut self, ctx: &egui::Context) {
+        if self.installing {
+            return;
+        }
+        let Some(info) = self.available.clone() else {
+            return;
+        };
+        self.installing = true;
+        self.status = format!("Downloading v{}...", info.version);
+        let wake_ctx = ctx.clone();
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || wake_ctx.request_repaint());
+        spawn_update_install(info, self.tx.clone(), wake);
+    }
+}
 
 pub struct SettingsWindowState<'a> {
     pub open: &'a mut bool,
@@ -51,6 +232,8 @@ struct DeferredSettingsState {
     calendar_cmd_tx: mpsc::Sender<CalendarCommand>,
     installed_fonts: Option<Vec<InstalledFont>>,
     font_search: String,
+    update_ui: UpdateUiState,
+    about_history: AboutHistoryState,
     dirty_from_ui: bool,
     config_dirty_out: bool,
     test_notif_out: bool,
@@ -236,7 +419,9 @@ fn bento_card(
         egui::Layout::top_down(egui::Align::Min),
         |ui| {
             frame.show(ui, |ui| {
-                ui.set_min_width((w - 24.0).max(120.0));
+                let inner_w = (w - 24.0).max(120.0);
+                ui.set_min_width(inner_w);
+                ui.set_max_width(inner_w);
                 if min_height > 24.0 {
                     ui.set_min_height((min_height - 24.0).max(20.0));
                 }
@@ -281,7 +466,7 @@ fn bento_card(
 
 fn bento_2col(ui: &mut egui::Ui, gap: f32, mut col_fn: impl FnMut(&mut egui::Ui, f32, usize)) {
     let avail = ui.available_width();
-    if avail >= 430.0 {
+    if avail >= 480.0 {
         let col_w = ((avail - gap) * 0.5).floor();
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
@@ -365,8 +550,109 @@ pub(crate) struct SettingsBodyState<'a> {
     pub test_notification_requested: &'a mut bool,
     pub calendar_set_url_requested: &'a mut Option<String>,
     pub calendar_refresh_requested: &'a mut bool,
+    pub check_update_requested: &'a mut bool,
+    pub install_update_requested: &'a mut bool,
+    pub update_ui: &'a UpdateUiState,
+    pub about_history: &'a mut AboutHistoryState,
     pub installed_fonts: &'a mut Option<Vec<InstalledFont>>,
     pub font_search: &'a mut String,
+}
+
+fn render_settings_header_card(
+    ui: &mut egui::Ui,
+    main_w: f32,
+    st: &mut SettingsBodyState<'_>,
+    accent_col: Color32,
+    ar: u8,
+    ag: u8,
+    ab: u8,
+) {
+    let header_frame = egui::Frame::new()
+        .fill(Color32::from_rgb(19, 20, 26))
+        .stroke(Stroke::new(
+            1.0,
+            Color32::from_rgba_unmultiplied(255, 255, 255, 16),
+        ))
+        .corner_radius(CornerRadius::same(13))
+        .inner_margin(egui::Margin::symmetric(12, 8));
+    header_frame.show(ui, |ui| {
+        let inner_w = (main_w - 26.0).max(160.0);
+        ui.set_min_width(inner_w);
+        ui.set_max_width(inner_w);
+        ui.horizontal_wrapped(|ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                ui.label(
+                    RichText::new(st.tab.label())
+                        .strong()
+                        .size(15.0)
+                        .color(Color32::WHITE),
+                );
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(st.tab.subtitle())
+                            .size(10.5)
+                            .color(Color32::from_gray(148)),
+                    )
+                    .wrap(),
+                );
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new("Test Popup").size(11.0).color(Color32::WHITE),
+                        )
+                        .fill(Color32::from_rgba_unmultiplied(ar, ag, ab, 55))
+                        .stroke(Stroke::new(1.0, accent_col))
+                        .corner_radius(CornerRadius::same(9)),
+                    )
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    *st.test_notification_requested = true;
+                }
+            });
+        });
+    });
+}
+
+fn render_active_settings_tab_scroll(ui: &mut egui::Ui, st: &mut SettingsBodyState<'_>) {
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| match *st.tab {
+            SettingsTab::Appearance => render_display_tab(
+                ui,
+                st.config,
+                st.config_dirty,
+                st.installed_fonts,
+                st.font_search,
+            ),
+            SettingsTab::Lyrics => {
+                render_lyrics_tab(ui, st.config, st.config_dirty);
+            }
+            SettingsTab::Features => render_features_tab(
+                ui,
+                st.config,
+                st.config_dirty,
+                st.test_notification_requested,
+                st.check_update_requested,
+                st.install_update_requested,
+                st.update_ui,
+            ),
+            SettingsTab::System => {
+                render_system_tab(ui, st.config, st.config_dirty);
+            }
+            SettingsTab::Battery => {
+                render_battery_tab(ui, st.config, st.config_dirty);
+            }
+            SettingsTab::Todo => {
+                *st.todos_dirty |=
+                    render_todo_tab(ui, st.config.accent_color, st.todos, st.new_todo_input);
+            }
+            SettingsTab::Calendar => render_calendar_tab(ui, st),
+            SettingsTab::About => render_about_tab(ui, st.config, st.about_history),
+        });
 }
 
 pub(crate) fn render_settings_tabs_body(ui: &mut egui::Ui, st: &mut SettingsBodyState<'_>) {
@@ -382,25 +668,68 @@ pub(crate) fn render_settings_tabs_body(ui: &mut egui::Ui, st: &mut SettingsBody
 
     let [ar, ag, ab] = st.config.accent_color;
     let accent_col = Color32::from_rgb(ar, ag, ab);
-    let total_h = ui.available_height().max(320.0);
-    let sidebar_w = 134.0;
+    let avail_w = ui.available_width();
+    let total_h = ui.available_height().max(240.0);
+    let rail_alpha = match st.config.background_material {
+        BackgroundMaterial::Solid => 245,
+        BackgroundMaterial::Acrylic => 224,
+        BackgroundMaterial::FrostedGlass => 216,
+        BackgroundMaterial::LiquidGlass => 206,
+        BackgroundMaterial::Glassmorphism => 214,
+    };
+    let rail_stroke_alpha = match st.config.background_material {
+        BackgroundMaterial::LiquidGlass => 50,
+        BackgroundMaterial::Glassmorphism => 66,
+        _ => 24,
+    };
+
+    if avail_w < 580.0 {
+        // Compact responsive navigation strip for narrow Settings viewports.
+        let nav_frame = egui::Frame::new()
+            .fill(Color32::from_rgba_unmultiplied(19, 20, 26, rail_alpha))
+            .stroke(Stroke::new(
+                1.0,
+                Color32::from_rgba_unmultiplied(255, 255, 255, rail_stroke_alpha),
+            ))
+            .corner_radius(CornerRadius::same(12))
+            .inner_margin(egui::Margin::symmetric(8, 6));
+        nav_frame.show(ui, |ui| {
+            ui.set_min_width((avail_w - 18.0).max(160.0));
+            egui::ScrollArea::horizontal()
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        for tab in SettingsTab::all() {
+                            let selected = *st.tab == tab;
+                            if pill_toggle_chip(
+                                ui,
+                                tab.label(),
+                                selected,
+                                st.config.accent_color,
+                                Vec2::new(66.0, 26.0),
+                            )
+                            .clicked()
+                            {
+                                *st.tab = tab;
+                            }
+                        }
+                    });
+                });
+        });
+        ui.add_space(8.0);
+        render_settings_header_card(ui, avail_w, st, accent_col, ar, ag, ab);
+        ui.add_space(8.0);
+        render_active_settings_tab_scroll(ui, st);
+        return;
+    }
+
+    let sidebar_w = if avail_w < 700.0 { 118.0 } else { 138.0 };
     let gap = 10.0;
 
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
         // Left Dashboard Sidebar Rail.
-        let rail_alpha = match st.config.background_material {
-            BackgroundMaterial::Solid => 245,
-            BackgroundMaterial::Acrylic => 224,
-            BackgroundMaterial::FrostedGlass => 216,
-            BackgroundMaterial::LiquidGlass => 206,
-            BackgroundMaterial::Glassmorphism => 214,
-        };
-        let rail_stroke_alpha = match st.config.background_material {
-            BackgroundMaterial::LiquidGlass => 50,
-            BackgroundMaterial::Glassmorphism => 66,
-            _ => 24,
-        };
         let rail_frame = egui::Frame::new()
             .fill(Color32::from_rgba_unmultiplied(19, 20, 26, rail_alpha))
             .stroke(Stroke::new(
@@ -415,7 +744,7 @@ pub(crate) fn render_settings_tabs_body(ui: &mut egui::Ui, st: &mut SettingsBody
             |ui| {
                 rail_frame.show(ui, |ui| {
                     ui.set_min_width(sidebar_w - 18.0);
-                    ui.set_min_height((total_h - 18.0).max(260.0));
+                    ui.set_min_height((total_h - 18.0).max(240.0));
 
                     // Brand pill with live mini Mascot.
                     let brand_frame = egui::Frame::new()
@@ -508,7 +837,7 @@ pub(crate) fn render_settings_tabs_body(ui: &mut egui::Ui, st: &mut SettingsBody
                             Pos2::new(rect.left() + 32.0, rect.center().y),
                             egui::Align2::LEFT_CENTER,
                             tab.label(),
-                            FontId::proportional(12.0),
+                            FontId::proportional(11.5),
                             text_col,
                         );
                         if resp.clicked() {
@@ -530,7 +859,7 @@ pub(crate) fn render_settings_tabs_body(ui: &mut egui::Ui, st: &mut SettingsBody
                                 ui.set_min_width(sidebar_w - 34.0);
                                 ui.label(
                                     RichText::new(mode_str)
-                                        .size(10.5)
+                                        .size(10.0)
                                         .color(Color32::from_gray(190)),
                                 );
                                 let (preview, tz_lbl) = format_clock(
@@ -541,7 +870,7 @@ pub(crate) fn render_settings_tabs_body(ui: &mut egui::Ui, st: &mut SettingsBody
                                 );
                                 ui.label(
                                     RichText::new(format!("{preview} · {tz_lbl}"))
-                                        .size(10.0)
+                                        .size(9.5)
                                         .monospace()
                                         .color(accent_col),
                                 );
@@ -552,97 +881,15 @@ pub(crate) fn render_settings_tabs_body(ui: &mut egui::Ui, st: &mut SettingsBody
         );
 
         // Right Dashboard Content Area.
-        let main_w = (ui.available_width()).max(240.0);
+        let main_w = ui.available_width().max(220.0);
         ui.allocate_ui_with_layout(
             Vec2::new(main_w, total_h),
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
                 ui.set_clip_rect(ui.max_rect());
-
-                // Top Dashboard Header Bar.
-                let header_frame = egui::Frame::new()
-                    .fill(Color32::from_rgb(19, 20, 26))
-                    .stroke(Stroke::new(
-                        1.0,
-                        Color32::from_rgba_unmultiplied(255, 255, 255, 16),
-                    ))
-                    .corner_radius(CornerRadius::same(13))
-                    .inner_margin(egui::Margin::symmetric(12, 8));
-                header_frame.show(ui, |ui| {
-                    ui.set_min_width((main_w - 26.0).max(200.0));
-                    ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 1.0;
-                            ui.label(
-                                RichText::new(st.tab.label())
-                                    .strong()
-                                    .size(15.0)
-                                    .color(Color32::WHITE),
-                            );
-                            ui.label(
-                                RichText::new(st.tab.subtitle())
-                                    .size(10.5)
-                                    .color(Color32::from_gray(148)),
-                            );
-                        });
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new("Test Popup")
-                                            .size(11.0)
-                                            .color(Color32::WHITE),
-                                    )
-                                    .fill(Color32::from_rgba_unmultiplied(ar, ag, ab, 55))
-                                    .stroke(Stroke::new(1.0, accent_col))
-                                    .corner_radius(CornerRadius::same(9)),
-                                )
-                                .on_hover_cursor(CursorIcon::PointingHand)
-                                .clicked()
-                            {
-                                *st.test_notification_requested = true;
-                            }
-                        });
-                    });
-                });
-
+                render_settings_header_card(ui, main_w, st, accent_col, ar, ag, ab);
                 ui.add_space(8.0);
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| match *st.tab {
-                        SettingsTab::Appearance => render_display_tab(
-                            ui,
-                            st.config,
-                            st.config_dirty,
-                            st.installed_fonts,
-                            st.font_search,
-                        ),
-                        SettingsTab::Lyrics => {
-                            render_lyrics_tab(ui, st.config, st.config_dirty);
-                        }
-                        SettingsTab::Features => render_features_tab(
-                            ui,
-                            st.config,
-                            st.config_dirty,
-                            st.test_notification_requested,
-                        ),
-                        SettingsTab::System => {
-                            render_system_tab(ui, st.config, st.config_dirty);
-                        }
-                        SettingsTab::Battery => {
-                            render_battery_tab(ui, st.config, st.config_dirty);
-                        }
-                        SettingsTab::Todo => {
-                            *st.todos_dirty |= render_todo_tab(
-                                ui,
-                                st.config.accent_color,
-                                st.todos,
-                                st.new_todo_input,
-                            );
-                        }
-                        SettingsTab::Calendar => render_calendar_tab(ui, st),
-                        SettingsTab::About => render_about_tab(ui, st.config),
-                    });
+                render_active_settings_tab_scroll(ui, st);
             },
         );
     });
@@ -714,6 +961,8 @@ pub fn render_settings_viewport(ctx: &egui::Context, st: SettingsWindowState<'_>
                 calendar_cmd_tx: st.calendar_cmd_tx.clone(),
                 installed_fonts: st.installed_fonts.clone(),
                 font_search: st.font_search.clone(),
+                update_ui: UpdateUiState::default(),
+                about_history: AboutHistoryState::default(),
                 dirty_from_ui: false,
                 config_dirty_out: false,
                 test_notif_out: false,
@@ -728,6 +977,7 @@ pub fn render_settings_viewport(ctx: &egui::Context, st: SettingsWindowState<'_>
             .with_title(SETTINGS_WINDOW_TITLE)
             .with_app_id("liebert-dynamic-island-settings")
             .with_inner_size([760.0, 520.0])
+            .with_min_inner_size([380.0, 340.0])
             .with_active(true)
             .with_resizable(true),
         move |ui, _class| {
@@ -765,11 +1015,15 @@ pub fn render_settings_viewport(ctx: &egui::Context, st: SettingsWindowState<'_>
             let mut local_config_dirty = false;
             let mut local_todos_dirty = false;
             let mut local_test_notif = false;
+            let mut check_update_requested = false;
+            let mut install_update_requested = false;
             let prev_tab = ds.tab;
             let prev_new_todo = ds.new_todo_input.clone();
             let prev_cal_url = ds.calendar_url_input.clone();
             let prev_font_search = ds.font_search.clone();
             let prev_todo_len = ds.todos.items.len();
+
+            ds.update_ui.poll();
 
             egui::CentralPanel::default()
                 .frame(panel_frame)
@@ -791,11 +1045,22 @@ pub fn render_settings_viewport(ctx: &egui::Context, st: SettingsWindowState<'_>
                             test_notification_requested: &mut local_test_notif,
                             calendar_set_url_requested: &mut None,
                             calendar_refresh_requested: &mut false,
+                            check_update_requested: &mut check_update_requested,
+                            install_update_requested: &mut install_update_requested,
+                            update_ui: &ds.update_ui,
+                            about_history: &mut ds.about_history,
                             installed_fonts: &mut ds.installed_fonts,
                             font_search: &mut ds.font_search,
                         },
                     );
                 });
+
+            if check_update_requested {
+                ds.update_ui.start_check(ui.ctx());
+            }
+            if install_update_requested {
+                ds.update_ui.start_install(ui.ctx());
+            }
 
             if local_config_dirty
                 || local_todos_dirty
@@ -831,6 +1096,8 @@ pub struct StandaloneSettingsApp {
     font_search: String,
     applied_font_name: String,
     ipc_target: Option<SettingsIpcTarget>,
+    update_ui: UpdateUiState,
+    about_history: AboutHistoryState,
 }
 
 impl StandaloneSettingsApp {
@@ -849,6 +1116,8 @@ impl StandaloneSettingsApp {
             font_search: String::new(),
             applied_font_name,
             ipc_target,
+            update_ui: UpdateUiState::default(),
+            about_history: AboutHistoryState::default(),
         }
     }
 
@@ -891,6 +1160,9 @@ impl StandaloneSettingsApp {
         let mut test_notif = false;
         let mut cal_set_url = None;
         let mut cal_refresh = false;
+        let mut check_update_requested = false;
+        let mut install_update_requested = false;
+        self.update_ui.poll();
         let cal_status = if self.config.google_calendar_ics_url.is_empty() {
             "Not configured"
         } else {
@@ -916,6 +1188,10 @@ impl StandaloneSettingsApp {
                         test_notification_requested: &mut test_notif,
                         calendar_set_url_requested: &mut cal_set_url,
                         calendar_refresh_requested: &mut cal_refresh,
+                        check_update_requested: &mut check_update_requested,
+                        install_update_requested: &mut install_update_requested,
+                        update_ui: &self.update_ui,
+                        about_history: &mut self.about_history,
                         installed_fonts: &mut self.installed_fonts,
                         font_search: &mut self.font_search,
                     },
@@ -947,6 +1223,18 @@ impl StandaloneSettingsApp {
         }
         if cal_refresh {
             self.notify("cal_refresh");
+        }
+        if check_update_requested {
+            self.update_ui.start_check(ui.ctx());
+            self.notify("check_update");
+        }
+        if install_update_requested {
+            if self.ipc_target.is_some() {
+                self.update_ui.status = "Installer triggered in overlay popup.".to_owned();
+                self.notify("install_update");
+            } else {
+                self.update_ui.start_install(ui.ctx());
+            }
         }
     }
 }
@@ -995,13 +1283,15 @@ fn render_display_tab(
             bento_card(
                 ui,
                 col_w,
-                168.0,
+                220.0,
                 accent,
-                "Surface & Geometry",
+                "Surface, Geometry & Delays",
                 Some((mode_badge, accent_col)),
                 |ui| {
-                    let btn_w = ((ui.available_width() - 6.0) * 0.5).max(80.0);
-                    ui.horizontal(|ui| {
+                    ui.spacing_mut().slider_width =
+                        (ui.available_width() * 0.44).clamp(85.0, 175.0);
+                    let btn_w = ((ui.available_width() - 6.0) * 0.5).clamp(72.0, 160.0);
+                    ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
                         if pill_toggle_chip(
                             ui,
@@ -1030,6 +1320,10 @@ fn render_display_tab(
                             changed = true;
                         }
                     });
+                    setting_overview(
+                        ui,
+                        "Pin the pill flush against the top display edge (Top Notch) or float it slightly below (Floating).",
+                    );
                     ui.add_space(4.0);
                     changed |= ui
                         .add_enabled(
@@ -1038,33 +1332,76 @@ fn render_display_tab(
                                 .text("Top Offset"),
                         )
                         .changed();
+                    setting_overview(
+                        ui,
+                        "Vertical margin in pixels below the top screen edge when Floating.",
+                    );
                     changed |= ui
                         .add(egui::Slider::new(&mut config.scale, 0.75..=1.5).text("UI Scale"))
                         .changed();
+                    setting_overview(
+                        ui,
+                        "Global scale multiplier for overlay icons, cards, and text.",
+                    );
                     changed |= ui
                         .add(
                             egui::Slider::new(&mut config.idle_width, 110.0..=240.0)
                                 .text("Idle Width"),
                         )
                         .changed();
+                    setting_overview(ui, "Base width of the pill in logical pixels while idle.");
                     changed |= ui
                         .add(
                             egui::Slider::new(&mut config.expanded_width, 320.0..=520.0)
                                 .text("Expanded Width"),
                         )
                         .changed();
+                    setting_overview(
+                        ui,
+                        "Card width in logical pixels when expanded into dashboard tabs.",
+                    );
                     changed |= ui
                         .add(
                             egui::Slider::new(&mut config.corner_radius, 8..=28)
                                 .text("Corner Radius"),
                         )
                         .changed();
+                    setting_overview(
+                        ui,
+                        "Corner roundness in pixels for idle pill and expanded views.",
+                    );
                     changed |= ui
                         .add(
                             egui::Slider::new(&mut config.collapse_timeout_secs, 2..=15)
                                 .text("Auto-collapse (s)"),
                         )
                         .changed();
+                    setting_overview(
+                        ui,
+                        "Seconds after cursor leaves before an expanded card collapses.",
+                    );
+                    changed |= ui
+                        .add(
+                            egui::Slider::new(&mut config.hover_delay_ms, 0..=3000)
+                                .step_by(20.0)
+                                .text("Hover Delay (ms)"),
+                        )
+                        .changed();
+                    setting_overview(
+                        ui,
+                        "Dwell wait time (ms) while hovering the Dynamic Island before auto-expanding (0 = instant).",
+                    );
+                    changed |= ui
+                        .add(
+                            egui::Slider::new(&mut config.tab_switch_delay_ms, 0..=600)
+                                .step_by(10.0)
+                                .text("Tab Delay (ms)"),
+                        )
+                        .changed();
+                    setting_overview(
+                        ui,
+                        "Short transition delay (ms) applied before switching active dashboard tabs.",
+                    );
                 },
             );
         }
@@ -1077,12 +1414,12 @@ fn render_display_tab(
             bento_card(
                 ui,
                 col_w,
-                168.0,
+                220.0,
                 accent,
                 "Idle, Mascot & Clock",
                 Some(mascot_badge),
                 |ui| {
-                    let combo_w = (ui.available_width() - 8.0).clamp(130.0, 210.0);
+                    let combo_w = (ui.available_width() - 8.0).clamp(120.0, 220.0);
                     egui::ComboBox::from_id_salt("idle_display_mode")
                         .width(combo_w)
                         .selected_text(config.idle_display.label())
@@ -1105,12 +1442,20 @@ fn render_display_tab(
                                 }
                             }
                         });
+                    setting_overview(
+                        ui,
+                        "Choose what the idle pill highlights when nothing urgent is popping up.",
+                    );
                     changed |= ui
                         .checkbox(
                             &mut config.show_idle_mascot,
                             "Show idle mascot (eye tracks cursor)",
                         )
                         .changed();
+                    setting_overview(
+                        ui,
+                        "Animated mascot companion whose eyes follow cursor movement and tilt gently on music beats.",
+                    );
 
                     ui.add_space(4.0);
                     let selected_tz_label = COMMON_TIMEZONES
@@ -1136,8 +1481,12 @@ fn render_display_tab(
                                 }
                             }
                         });
+                    setting_overview(
+                        ui,
+                        "Select a preset city timezone or enter any IANA zone identifier below.",
+                    );
 
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label("TZ:");
                         if ui
                             .add(
@@ -1170,12 +1519,16 @@ fn render_display_tab(
                                 .color(Color32::from_rgb(255, 130, 120)),
                         );
                     }
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         changed |= ui.checkbox(&mut config.clock_24h, "24-hour").changed();
                         changed |= ui
                             .checkbox(&mut config.clock_show_seconds, "Seconds")
                             .changed();
                     });
+                    setting_overview(
+                        ui,
+                        "Switch between 24-hour/12-hour formatting and toggle live ticking seconds.",
+                    );
                 },
             );
         }
@@ -1188,11 +1541,13 @@ fn render_display_tab(
             bento_card(
                 ui,
                 col_w,
-                198.0,
+                210.0,
                 accent,
                 "Theme, Colors & Glass",
                 Some((config.background_material.label(), accent_col)),
                 |ui| {
+                    ui.spacing_mut().slider_width =
+                        (ui.available_width() * 0.44).clamp(85.0, 175.0);
                     ui.horizontal_wrapped(|ui| {
                         for mat in [
                             BackgroundMaterial::Solid,
@@ -1217,8 +1572,12 @@ fn render_display_tab(
                             }
                         }
                     });
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
+                    setting_overview(
+                        ui,
+                        "Surface compositing material controlling translucency and glass sheen.",
+                    );
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
                         ui.label("Theme:");
                         let current_preset = config.matching_preset();
                         let selected_label = current_preset.map_or("Custom", |p| p.name);
@@ -1230,7 +1589,7 @@ fn render_display_tab(
                             selected_accent[2],
                         );
                         egui::ComboBox::from_id_salt("theme_preset_select")
-                            .width((ui.available_width() - 6.0).max(160.0))
+                            .width((ui.available_width() - 6.0).clamp(120.0, 220.0))
                             .selected_text(
                                 RichText::new(format!("●  {selected_label}")).color(sel_sw),
                             )
@@ -1256,8 +1615,12 @@ fn render_display_tab(
                                 }
                             });
                     });
+                    setting_overview(
+                        ui,
+                        "Coordinated color presets updating background, accent, and typography together.",
+                    );
                     ui.add_space(4.0);
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label("BG:");
                         let mut bg_rgb =
                             [config.bg_color[0], config.bg_color[1], config.bg_color[2]];
@@ -1279,17 +1642,29 @@ fn render_display_tab(
                             changed = true;
                         }
                     });
+                    setting_overview(
+                        ui,
+                        "Customize base background tint, active highlight accent, and foreground text color.",
+                    );
                     changed |= ui
                         .add(
                             egui::Slider::new(&mut config.bg_color[3], 60..=255).text("BG Opacity"),
                         )
                         .changed();
+                    setting_overview(
+                        ui,
+                        "Opacity alpha (60-255) of the island pill surface fill.",
+                    );
                     changed |= ui
                         .add(
                             egui::Slider::new(&mut config.border_alpha, 0..=160)
                                 .text("Border Opacity"),
                         )
                         .changed();
+                    setting_overview(
+                        ui,
+                        "Brightness/alpha of the subtle luminous outer border stroke.",
+                    );
                 },
             );
         }
@@ -1297,13 +1672,13 @@ fn render_display_tab(
             bento_card(
                 ui,
                 col_w,
-                192.0,
+                210.0,
                 accent,
                 "Alignment & Font",
                 Some((config.text_align.label(), accent_col)),
                 |ui| {
-                    let btn_w = ((ui.available_width() - 12.0) / 3.0).max(52.0);
-                    ui.horizontal(|ui| {
+                    let btn_w = ((ui.available_width() - 12.0) / 3.0).clamp(48.0, 120.0);
+                    ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
                         for mode in [TextAlign::Left, TextAlign::Center, TextAlign::Right] {
                             let selected = config.text_align == mode;
@@ -1322,6 +1697,10 @@ fn render_display_tab(
                             }
                         }
                     });
+                    setting_overview(
+                        ui,
+                        "Horizontal justification for synced lyrics and multi-line cards (headers stay balanced).",
+                    );
                     ui.add_space(6.0);
                     ui.label(RichText::new("Device Font").size(11.0).color(Color32::GRAY));
                     ui.add(
@@ -1338,7 +1717,7 @@ fn render_display_tab(
                         config.font_name.as_str()
                     };
                     let query = font_search.trim().to_ascii_lowercase();
-                    let combo_w = (ui.available_width() - 8.0).clamp(130.0, 210.0);
+                    let combo_w = (ui.available_width() - 8.0).clamp(120.0, 220.0);
                     egui::ComboBox::from_id_salt("device_font_selector")
                         .selected_text(selected_font)
                         .width(combo_w)
@@ -1364,6 +1743,10 @@ fn render_display_tab(
                                 }
                             }
                         });
+                    setting_overview(
+                        ui,
+                        "Search and apply any font installed on your OS for both overlay and Settings.",
+                    );
                 },
             );
         }
@@ -1386,7 +1769,7 @@ fn render_lyrics_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
     bento_card(
         ui,
         ui.available_width(),
-        44.0,
+        60.0,
         accent,
         "Media & Synced Lyrics",
         Some(status_badge),
@@ -1394,6 +1777,10 @@ fn render_lyrics_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
             changed |= ui
                 .checkbox(&mut config.show_lyrics, "Show Music & Synced Lyrics")
                 .changed();
+            setting_overview(
+                ui,
+                "Show playing media info, album artwork, playback controls, and synced LRCLIB lyrics.",
+            );
         },
     );
 
@@ -1401,22 +1788,34 @@ fn render_lyrics_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
         ui.add_space(8.0);
         bento_2col(ui, 8.0, |ui, col_w, col| match col {
             0 => {
-                bento_card(ui, col_w, 148.0, accent, "Visuals & Karaoke", None, |ui| {
+                bento_card(ui, col_w, 178.0, accent, "Visuals & Karaoke", None, |ui| {
                     changed |= ui
                         .checkbox(
                             &mut config.dynamic_album_color,
                             "Dynamic accent from album art",
                         )
                         .changed();
+                    setting_overview(
+                        ui,
+                        "Extract dominant album artwork color to tint highlights and music widgets.",
+                    );
                     changed |= ui
                         .checkbox(
                             &mut config.compact_album_gradient,
                             "Album gradient in Compact/Idle pill",
                         )
                         .changed();
+                    setting_overview(
+                        ui,
+                        "Blend subtle artwork colors into the compact/idle pill backdrop while listening.",
+                    );
                     changed |= ui
                         .checkbox(&mut config.karaoke_lyrics, "Karaoke highlight")
                         .changed();
+                    setting_overview(
+                        ui,
+                        "Emphasize the active line synced with playback and soften upcoming lines.",
+                    );
                     ui.add_space(4.0);
                     ui.label(
                         RichText::new("Karaoke Mode")
@@ -1424,7 +1823,7 @@ fn render_lyrics_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
                             .color(Color32::GRAY),
                     );
                     ui.add_enabled_ui(config.karaoke_lyrics, |ui| {
-                        let combo_w = (ui.available_width() - 8.0).clamp(130.0, 210.0);
+                        let combo_w = (ui.available_width() - 8.0).clamp(120.0, 220.0);
                         egui::ComboBox::from_id_salt("karaoke_lyric_mode")
                             .width(combo_w)
                             .selected_text(config.karaoke_lyric_mode.label())
@@ -1447,29 +1846,47 @@ fn render_lyrics_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
                                 }
                             });
                     });
+                    setting_overview(
+                        ui,
+                        "Pick which line receives active karaoke glow: Original script, Romaji, or Translation.",
+                    );
                 });
             }
             _ => {
-                bento_card(ui, col_w, 148.0, accent, "Translation & Sync", None, |ui| {
+                bento_card(ui, col_w, 178.0, accent, "Translation & Sync", None, |ui| {
+                    ui.spacing_mut().slider_width =
+                        (ui.available_width() * 0.44).clamp(85.0, 175.0);
                     changed |= ui
                         .checkbox(&mut config.romaji_lyrics, "Romaji for non-Latin lyrics")
                         .changed();
+                    setting_overview(
+                        ui,
+                        "Display phonetic Romanization below Japanese, Korean, or Chinese lines.",
+                    );
                     changed |= ui
                         .add(
                             egui::Slider::new(&mut config.lyric_offset_ms, -5000..=5000)
                                 .text("Offset (ms)"),
                         )
                         .changed();
+                    setting_overview(
+                        ui,
+                        "Shift synced lyrics earlier (-) or later (+) in milliseconds to align with audio.",
+                    );
                     changed |= ui
                         .checkbox(&mut config.translate_lyrics, "Translate lyrics to:")
                         .changed();
+                    setting_overview(
+                        ui,
+                        "Translate non-native lyrics automatically into the selected target language.",
+                    );
                     ui.add_enabled_ui(config.translate_lyrics, |ui| {
                         let selected_lang = TRANSLATE_LANGUAGES
                             .iter()
                             .find(|(code, _)| *code == config.lyric_translate_lang)
                             .map(|(_, name)| *name)
                             .unwrap_or(config.lyric_translate_lang.as_str());
-                        let combo_w = (ui.available_width() - 8.0).clamp(130.0, 210.0);
+                        let combo_w = (ui.available_width() - 8.0).clamp(120.0, 220.0);
                         egui::ComboBox::from_id_salt("lyric_translate_lang")
                             .width(combo_w)
                             .selected_text(selected_lang)
@@ -1497,6 +1914,10 @@ fn render_lyrics_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
                             ),
                         )
                         .changed();
+                    setting_overview(
+                        ui,
+                        "Display the translated lyric line inside compact/idle lyric mode too.",
+                    );
                 });
             }
         });
@@ -1512,9 +1933,13 @@ fn render_features_tab(
     config: &mut Config,
     config_dirty: &mut bool,
     test_notification_requested: &mut bool,
+    check_update_requested: &mut bool,
+    install_update_requested: &mut bool,
+    update_ui: &UpdateUiState,
 ) {
     let mut changed = false;
     let accent = config.accent_color;
+    let accent_col = Color32::from_rgb(accent[0], accent[1], accent[2]);
     let gap = 8.0;
 
     bento_2col(ui, gap, |ui, col_w, col| match col {
@@ -1522,17 +1947,23 @@ fn render_features_tab(
             bento_card(
                 ui,
                 col_w,
-                148.0,
+                196.0,
                 accent,
                 "Visibility & Fullscreen",
                 None,
                 |ui| {
+                    ui.spacing_mut().slider_width =
+                        (ui.available_width() * 0.44).clamp(85.0, 175.0);
                     changed |= ui
                         .checkbox(
                             &mut config.auto_hide_when_idle,
                             "Auto-hide island when idle",
                         )
                         .changed();
+                    setting_overview(
+                        ui,
+                        "Conceal the pill after inactivity; move cursor to top-center edge to wake it.",
+                    );
                     changed |= ui
                         .add_enabled(
                             config.auto_hide_when_idle,
@@ -1540,16 +1971,17 @@ fn render_features_tab(
                                 .text("Hide delay (s)"),
                         )
                         .changed();
-                    if config.auto_hide_when_idle {
-                        ui.label(
-                            RichText::new("Hover top-center edge to reveal the notch.")
-                                .small()
-                                .color(Color32::GRAY),
-                        );
-                    }
+                    setting_overview(
+                        ui,
+                        "Delay in seconds before fading/hiding the idle pill when auto-hide is enabled.",
+                    );
                     changed |= ui
                         .checkbox(&mut config.hide_in_fullscreen, "Hide in fullscreen apps")
                         .changed();
+                    setting_overview(
+                        ui,
+                        "Automatically pause overlay rendering when games or videos run in fullscreen.",
+                    );
                     if config.hide_in_fullscreen {
                         changed |= ui
                             .checkbox(
@@ -1557,6 +1989,10 @@ fn render_features_tab(
                                 "Also hide on maximized apps",
                             )
                             .changed();
+                        setting_overview(
+                            ui,
+                            "Also conceal the pill over maximized borderless windows.",
+                        );
                     }
                 },
             );
@@ -1565,12 +2001,12 @@ fn render_features_tab(
             bento_card(
                 ui,
                 col_w,
-                148.0,
+                196.0,
                 accent,
                 "Notifications & Modules",
                 None,
                 |ui| {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         changed |= ui
                             .checkbox(&mut config.show_notifications, "Notification popups")
                             .changed();
@@ -1578,15 +2014,38 @@ fn render_features_tab(
                             *test_notification_requested = true;
                         }
                     });
+                    setting_overview(
+                        ui,
+                        "Show OS alerts inside the Dynamic Island with a gooey drop reveal animation.",
+                    );
+                    changed |= ui
+                        .checkbox(&mut config.notification_sound, "Notification chime sound")
+                        .changed();
+                    setting_overview(
+                        ui,
+                        "Play the built-in assets/notification.mp3 alert tone when a notification arrives.",
+                    );
                     changed |= ui
                         .checkbox(&mut config.show_todo, "Todo List tab")
                         .changed();
+                    setting_overview(
+                        ui,
+                        "Enable the checklist Todo tab inside the expanded island.",
+                    );
                     changed |= ui
                         .checkbox(&mut config.show_calendar, "Google Calendar tab")
                         .changed();
+                    setting_overview(
+                        ui,
+                        "Enable upcoming schedule cards and pre-meeting calendar alerts.",
+                    );
                     changed |= ui
                         .checkbox(&mut config.show_pomodoro, "Pomodoro Timer tab")
                         .changed();
+                    setting_overview(
+                        ui,
+                        "Enable the Focus / Break Pomodoro timer inside the expanded island.",
+                    );
                 },
             );
         }
@@ -1594,9 +2053,87 @@ fn render_features_tab(
 
     ui.add_space(gap);
 
+    let update_badge = if update_ui.available.is_some() {
+        ("Update Ready", Color32::from_rgb(96, 200, 150))
+    } else if update_ui.checking || update_ui.installing {
+        ("Working...", accent_col)
+    } else {
+        (
+            concat!("v", env!("CARGO_PKG_VERSION")),
+            Color32::from_gray(170),
+        )
+    };
+    bento_card(
+        ui,
+        ui.available_width(),
+        96.0,
+        accent,
+        "Updates & Auto Update",
+        Some(update_badge),
+        |ui| {
+            changed |= ui
+                .checkbox(
+                    &mut config.auto_update,
+                    "Auto-check GitHub Releases on startup",
+                )
+                .changed();
+            setting_overview(
+                ui,
+                "Check github.com/Zahwan316/liebert-dynamic-island/releases on startup and notify when a newer release exists.",
+            );
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(
+                        !update_ui.checking && !update_ui.installing,
+                        egui::Button::new("Check Updates"),
+                    )
+                    .clicked()
+                {
+                    *check_update_requested = true;
+                }
+                if let Some(info) = &update_ui.available
+                    && ui
+                        .add_enabled(
+                            !update_ui.installing,
+                            egui::Button::new(
+                                RichText::new(format!("Update to v{}", info.version))
+                                    .color(Color32::WHITE)
+                                    .strong(),
+                            )
+                            .fill(accent_col),
+                        )
+                        .clicked()
+                {
+                    *install_update_requested = true;
+                }
+                if ui.button("Releases Page").clicked() {
+                    let url = update_ui
+                        .available
+                        .as_ref()
+                        .map(|r| r.html_url.as_str())
+                        .unwrap_or(crate::updater::GITHUB_RELEASES_PAGE);
+                    open_release_url(url);
+                }
+            });
+            ui.add_space(3.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(&update_ui.status)
+                        .size(10.5)
+                        .color(Color32::from_rgb(198, 206, 222)),
+                )
+                .wrap(),
+            );
+        },
+    );
+
+    ui.add_space(gap);
+
     bento_2col(ui, gap, |ui, col_w, col| match col {
         0 => {
-            bento_card(ui, col_w, 108.0, accent, "Pomodoro Durations", None, |ui| {
+            bento_card(ui, col_w, 134.0, accent, "Pomodoro Durations", None, |ui| {
+                ui.spacing_mut().slider_width = (ui.available_width() * 0.44).clamp(85.0, 175.0);
                 ui.add_enabled_ui(config.show_pomodoro, |ui| {
                     changed |= ui
                         .add(
@@ -1604,18 +2141,27 @@ fn render_features_tab(
                                 .text("Focus (m)"),
                         )
                         .changed();
+                    setting_overview(ui, "Duration in minutes for each deep-focus work interval.");
                     changed |= ui
                         .add(
                             egui::Slider::new(&mut config.pomodoro_short_break_mins, 1..=60)
                                 .text("Short Break (m)"),
                         )
                         .changed();
+                    setting_overview(
+                        ui,
+                        "Short rest duration between consecutive focus sessions.",
+                    );
                     changed |= ui
                         .add(
                             egui::Slider::new(&mut config.pomodoro_long_break_mins, 1..=90)
                                 .text("Long Break (m)"),
                         )
                         .changed();
+                    setting_overview(
+                        ui,
+                        "Extended break duration after completing 4 focus rounds.",
+                    );
                 });
             });
         }
@@ -1623,15 +2169,14 @@ fn render_features_tab(
             bento_card(
                 ui,
                 col_w,
-                108.0,
+                134.0,
                 accent,
                 "Reset Configuration",
                 None,
                 |ui| {
-                    ui.label(
-                        RichText::new("Restore default visuals and modules (keeps Calendar URL).")
-                            .small()
-                            .color(Color32::GRAY),
+                    setting_overview(
+                        ui,
+                        "Restore default colors, delays, sounds, and module toggles (keeps your Calendar URL).",
                     );
                     ui.add_space(6.0);
                     if ui.button("Reset to Defaults").clicked() {
@@ -1667,16 +2212,21 @@ fn render_todo_tab(
     bento_card(
         ui,
         ui.available_width(),
-        68.0,
+        78.0,
         accent,
         "Quick Add Task",
         Some((&badge, Color32::from_rgb(accent[0], accent[1], accent[2]))),
         |ui| {
+            setting_overview(
+                ui,
+                "Add or toggle personal tasks synchronized live with the Dynamic Island Todo tab.",
+            );
+            ui.add_space(4.0);
             ui.horizontal(|ui| {
                 let resp = ui.add(
                     egui::TextEdit::singleline(new_todo_input)
                         .hint_text("Type a task and press Enter...")
-                        .desired_width((ui.available_width() - 62.0).max(160.0)),
+                        .desired_width((ui.available_width() - 62.0).max(110.0)),
                 );
                 let submit = (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
                     || ui.button("Add").clicked();
@@ -1864,17 +2414,14 @@ fn render_calendar_tab(ui: &mut egui::Ui, st: &mut SettingsBodyState<'_>) {
     bento_card(
         ui,
         ui.available_width(),
-        104.0,
+        120.0,
         accent,
         "Google Calendar Secret iCal URL (.ics)",
         Some((st.calendar_status, accent_col)),
         |ui| {
-            ui.label(
-                RichText::new(
-                    "Google Calendar > Settings > [Your Calendar] > Secret address in iCal format",
-                )
-                .small()
-                .color(Color32::GRAY),
+            setting_overview(
+                ui,
+                "Paste your private iCal feed URL from Google Calendar > Settings > Secret address in iCal format.",
             );
             ui.add_space(4.0);
             ui.add(
@@ -1883,7 +2430,7 @@ fn render_calendar_tab(ui: &mut egui::Ui, st: &mut SettingsBodyState<'_>) {
                     .desired_width(f32::INFINITY),
             );
             ui.add_space(6.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui.button("Save & Sync").clicked() {
                     st.config.google_calendar_ics_url = st.calendar_url_input.trim().to_owned();
                     *st.config_dirty = true;
@@ -1913,6 +2460,11 @@ fn render_calendar_tab(ui: &mut egui::Ui, st: &mut SettingsBodyState<'_>) {
                     ui.ctx().copy_text(st.calendar_url_input.trim().to_owned());
                 }
             });
+            ui.add_space(3.0);
+            setting_overview(
+                ui,
+                "Upcoming events also trigger reminder popups in the Dynamic Island ~15 minutes before start.",
+            );
         },
     );
 
@@ -1982,7 +2534,7 @@ fn render_system_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
             bento_card(
                 ui,
                 col_w,
-                92.0,
+                104.0,
                 accent,
                 "Startup",
                 Some(startup_badge),
@@ -1993,10 +2545,9 @@ fn render_system_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
                     {
                         *config_dirty = true;
                     }
-                    ui.label(
-                        RichText::new("User-level login item (no admin/root required).")
-                            .small()
-                            .color(Color32::GRAY),
+                    setting_overview(
+                        ui,
+                        "Register a user-level startup entry on login without administrator or root privileges.",
                     );
                 },
             );
@@ -2010,7 +2561,7 @@ fn render_system_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
             bento_card(
                 ui,
                 col_w,
-                92.0,
+                104.0,
                 accent,
                 "Taskbar Monitor",
                 Some(mon_badge),
@@ -2024,8 +2575,12 @@ fn render_system_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
                     {
                         *config_dirty = true;
                     }
+                    setting_overview(
+                        ui,
+                        "Show a tiny live hardware monitor widget beside your OS taskbar tray.",
+                    );
                     ui.add_enabled_ui(config.taskbar_monitor_enabled, |ui| {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             ui.label("Interval:");
                             for (ms, label) in [(500_u64, "500 ms"), (1000, "1 s"), (2000, "2 s")] {
                                 if ui
@@ -2036,6 +2591,10 @@ fn render_system_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
                                 }
                             }
                         });
+                        setting_overview(
+                            ui,
+                            "Refresh interval for CPU, RAM, disk, and network counters in the taskbar.",
+                        );
                     });
                 },
             );
@@ -2047,7 +2606,7 @@ fn render_system_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
     bento_card(
         ui,
         ui.available_width(),
-        142.0,
+        166.0,
         accent,
         "Taskbar Metrics & Placement",
         None,
@@ -2081,9 +2640,13 @@ fn render_system_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
                         *config_dirty = true;
                     }
                 });
+                setting_overview(
+                    ui,
+                    "Choose which live system telemetry counters remain visible on the taskbar.",
+                );
 
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label("Format:");
                     for fmt in [
                         TaskbarFormat::CompactText,
@@ -2098,9 +2661,13 @@ fn render_system_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
                         }
                     }
                 });
+                setting_overview(
+                    ui,
+                    "Switch between compact numeric text, icon badges, or miniature usage bars.",
+                );
 
                 ui.add_space(4.0);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label("Position:");
                     for pos in [
                         TaskbarPosition::LeftOfTray,
@@ -2115,6 +2682,10 @@ fn render_system_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
                         }
                     }
                 });
+                setting_overview(
+                    ui,
+                    "Dock position of the telemetry widget relative to the OS notification tray.",
+                );
             });
         },
     );
@@ -2132,7 +2703,7 @@ fn render_battery_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
             bento_card(
                 ui,
                 col_w,
-                108.0,
+                116.0,
                 accent,
                 "Device Battery",
                 status_badge,
@@ -2176,19 +2747,16 @@ fn render_battery_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
             );
         }
         _ => {
-            bento_card(ui, col_w, 108.0, accent, "Battery Tab", None, |ui| {
+            bento_card(ui, col_w, 116.0, accent, "Battery Tab", None, |ui| {
                 if ui
                     .checkbox(&mut config.show_battery, "Show Battery tab")
                     .changed()
                 {
                     *config_dirty = true;
                 }
-                ui.label(
-                    RichText::new(
-                        "Charging animates only while plugged in; idle while on battery.",
-                    )
-                    .small()
-                    .color(Color32::GRAY),
+                setting_overview(
+                    ui,
+                    "Show the dedicated Battery tab in Expanded mode (charging highlight runs only on AC power).",
                 );
             });
         }
@@ -2199,17 +2767,22 @@ fn render_battery_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
     bento_card(
         ui,
         ui.available_width(),
-        104.0,
+        128.0,
         accent,
         "Low Battery Alerts",
         None,
         |ui| {
+            ui.spacing_mut().slider_width = (ui.available_width() * 0.44).clamp(85.0, 175.0);
             if ui
                 .checkbox(&mut config.battery_low_alerts, "Low-battery notifications")
                 .changed()
             {
                 *config_dirty = true;
             }
+            setting_overview(
+                ui,
+                "Trigger warning and critical Dynamic Island alerts when unplugged power drops low.",
+            );
             ui.add_enabled_ui(config.battery_low_alerts, |ui| {
                 if ui
                     .add(
@@ -2223,6 +2796,10 @@ fn render_battery_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                     }
                     *config_dirty = true;
                 }
+                setting_overview(
+                    ui,
+                    "Battery percentage at which the caution alert is shown while discharging.",
+                );
                 if ui
                     .add(
                         egui::Slider::new(&mut config.battery_critical_pct, 3..=30)
@@ -2235,12 +2812,16 @@ fn render_battery_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                     }
                     *config_dirty = true;
                 }
+                setting_overview(
+                    ui,
+                    "Urgent battery threshold warning you to plug in power immediately.",
+                );
             });
         },
     );
 }
 
-fn render_about_tab(ui: &mut egui::Ui, config: &Config) {
+fn render_about_tab(ui: &mut egui::Ui, config: &Config, about_history: &mut AboutHistoryState) {
     let accent = config.accent_color;
     let accent_col = Color32::from_rgb(accent[0], accent[1], accent[2]);
     let version = concat!("v", env!("CARGO_PKG_VERSION"));
@@ -2255,7 +2836,7 @@ fn render_about_tab(ui: &mut egui::Ui, config: &Config) {
         "Liebert Dynamic Island",
         Some((version, Color32::from_rgb(96, 186, 150))),
         |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
                 let (m_rect, _) = ui.allocate_exact_size(Vec2::splat(46.0), Sense::hover());
                 ui.painter()
@@ -2284,14 +2865,17 @@ fn render_about_tab(ui: &mut egui::Ui, config: &Config) {
                             .size(13.0)
                             .color(Color32::WHITE),
                     );
-                    ui.label(
-                        RichText::new(format!(
-                            "Version {version}  •  Created by Zahwan316  •  License GPL-3.0-or-later"
-                        ))
-                        .size(11.5)
-                        .color(Color32::from_gray(195)),
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!(
+                                "Version {version}  •  Created by Zahwan316  •  License GPL-3.0-or-later"
+                            ))
+                            .size(11.5)
+                            .color(Color32::from_gray(195)),
+                        )
+                        .wrap(),
                     );
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(
                             RichText::new("Repository:")
                                 .size(11.0)
@@ -2313,47 +2897,235 @@ fn render_about_tab(ui: &mut egui::Ui, config: &Config) {
 
     ui.add_space(gap);
 
+    let syncing = about_history.syncing;
+    let sync_status = about_history.sync_status.clone();
+    let mut filter = about_history.filter;
+    let mut trigger_sync = false;
+    {
+        let history = about_history.ensure_loaded();
+        let hist_badge = format!(
+            "{} commits · {} branches",
+            history.total_commits, history.branch_count
+        );
+
+        bento_card(
+            ui,
+            ui.available_width(),
+            210.0,
+            accent,
+            "Owner & Contributors (All Branches)",
+            Some((&hist_badge, Color32::from_rgb(96, 186, 150))),
+            |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for contributor in &history.contributors {
+                        let role = if contributor.is_owner {
+                            "Owner"
+                        } else {
+                            "Contributor"
+                        };
+                        let role_col = if contributor.is_owner {
+                            Color32::from_rgb(245, 200, 108)
+                        } else {
+                            accent_col
+                        };
+                        egui::Frame::new()
+                            .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 12))
+                            .corner_radius(CornerRadius::same(8))
+                            .inner_margin(egui::Margin::symmetric(8, 4))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(role).size(10.0).strong().color(role_col),
+                                    );
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{} ({} commits)",
+                                            contributor.name,
+                                            contributor.commits.len()
+                                        ))
+                                        .size(11.0)
+                                        .strong()
+                                        .color(Color32::WHITE),
+                                    );
+                                });
+                            });
+                    }
+                });
+
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    if pill_toggle_chip(
+                        ui,
+                        &format!("All ({})", history.total_commits),
+                        filter == CommitAuthorFilter::All,
+                        accent,
+                        Vec2::new(64.0, 24.0),
+                    )
+                    .clicked()
+                    {
+                        filter = CommitAuthorFilter::All;
+                    }
+                    for (idx, contributor) in history.contributors.iter().enumerate() {
+                        let sel = filter == CommitAuthorFilter::Contributor(idx);
+                        if pill_toggle_chip(
+                            ui,
+                            &format!("{} ({})", contributor.name, contributor.commits.len()),
+                            sel,
+                            accent,
+                            Vec2::new(82.0, 24.0),
+                        )
+                        .clicked()
+                        {
+                            filter = CommitAuthorFilter::Contributor(idx);
+                        }
+                    }
+                    if ui
+                        .add_enabled(
+                            !syncing,
+                            egui::Button::new(
+                                RichText::new(if syncing { "Syncing..." } else { "Sync GitHub" })
+                                    .size(11.0)
+                                    .color(Color32::WHITE),
+                            )
+                            .fill(Color32::from_rgba_unmultiplied(
+                                accent[0], accent[1], accent[2], 42,
+                            ))
+                            .corner_radius(CornerRadius::same(8)),
+                        )
+                        .clicked()
+                    {
+                        trigger_sync = true;
+                    }
+                });
+
+                if let Some(status_msg) = &sync_status {
+                    ui.add_space(3.0);
+                    setting_overview(ui, status_msg);
+                }
+
+                ui.add_space(6.0);
+                let mut shown: Vec<(&str, bool, &crate::git_info::LiveCommit)> = Vec::new();
+                match filter {
+                    CommitAuthorFilter::All => {
+                        for contributor in &history.contributors {
+                            for commit in &contributor.commits {
+                                shown.push((
+                                    contributor.name.as_str(),
+                                    contributor.is_owner,
+                                    commit,
+                                ));
+                            }
+                        }
+                        shown.sort_by(|a, b| b.2.date.cmp(&a.2.date));
+                    }
+                    CommitAuthorFilter::Contributor(idx) => {
+                        if let Some(contributor) = history.contributors.get(idx) {
+                            for commit in &contributor.commits {
+                                shown.push((
+                                    contributor.name.as_str(),
+                                    contributor.is_owner,
+                                    commit,
+                                ));
+                            }
+                        }
+                    }
+                }
+
+                egui::ScrollArea::vertical()
+                    .id_salt("about_commits_scroll")
+                    .max_height(210.0)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        for (author_name, is_owner, commit) in shown {
+                            egui::Frame::new()
+                                .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 9))
+                                .stroke(Stroke::new(
+                                    1.0,
+                                    Color32::from_rgba_unmultiplied(255, 255, 255, 14),
+                                ))
+                                .corner_radius(CornerRadius::same(8))
+                                .inner_margin(egui::Margin::symmetric(8, 5))
+                                .show(ui, |ui| {
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 6.0;
+                                        ui.label(
+                                            RichText::new(&commit.hash)
+                                                .monospace()
+                                                .strong()
+                                                .size(10.5)
+                                                .color(accent_col),
+                                        );
+                                        ui.label(
+                                            RichText::new(&commit.date)
+                                                .size(10.0)
+                                                .color(Color32::from_gray(155)),
+                                        );
+                                        ui.label(
+                                            RichText::new(author_name).size(10.0).strong().color(
+                                                if is_owner {
+                                                    Color32::from_rgb(245, 200, 108)
+                                                } else {
+                                                    Color32::from_rgb(138, 204, 255)
+                                                },
+                                            ),
+                                        );
+                                        if !commit.branches.is_empty() {
+                                            ui.label(
+                                                RichText::new(format!("[{}]", commit.branches))
+                                                    .size(9.8)
+                                                    .color(Color32::from_rgb(126, 202, 162)),
+                                            );
+                                        }
+                                    });
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&commit.subject)
+                                                .size(11.0)
+                                                .color(Color32::from_rgb(235, 238, 245)),
+                                        )
+                                        .wrap(),
+                                    );
+                                });
+                            ui.add_space(4.0);
+                        }
+                    });
+            },
+        );
+    }
+    about_history.filter = filter;
+    if trigger_sync {
+        about_history.sync_github(ui.ctx());
+    }
+
+    ui.add_space(gap);
+
     bento_2col(ui, gap, |ui, col_w, col| match col {
         0 => {
-            bento_card(
-                ui,
-                col_w,
-                148.0,
-                accent,
-                "Contributors & Engine",
-                Some(("2 Contributors", Color32::from_rgb(96, 186, 150))),
-                |ui| {
-                    ui.label(
-                        RichText::new("Creator: Zahwan316 (GitHub · 34 commits)")
-                            .strong()
-                            .size(11.8)
-                            .color(Color32::WHITE),
-                    );
-                    ui.label(
-                        RichText::new("Contributor: Gjenius20 / Zjen (GitHub · 8 commits)")
-                            .strong()
-                            .size(11.5)
-                            .color(accent_col),
-                    );
-                    ui.add_space(2.0);
-                    ui.label(
+            bento_card(ui, col_w, 104.0, accent, "Engine & Backends", None, |ui| {
+                ui.add(
+                    egui::Label::new(
                         RichText::new("Engine: Rust 2024 · SoftCanvas CPU · egui 0.37")
                             .size(10.8)
-                            .color(Color32::from_gray(185)),
-                    );
-                    ui.label(
+                            .color(Color32::from_gray(205)),
+                    )
+                    .wrap(),
+                );
+                ui.add(
+                    egui::Label::new(
                         RichText::new("Backends: Wayland wl_shm/layer-shell · Win32 DIB/WinRT")
                             .size(10.8)
                             .color(Color32::from_gray(185)),
-                    );
-                },
-            );
+                    )
+                    .wrap(),
+                );
+            });
         }
         _ => {
             bento_card(
                 ui,
                 col_w,
-                148.0,
+                104.0,
                 accent,
                 "Active Session Profile",
                 None,
@@ -2367,7 +3139,7 @@ fn render_about_tab(ui: &mut egui::Ui, config: &Config) {
                     };
                     ui.label(
                         RichText::new(format!("Platform: {os_lbl}"))
-                            .size(11.5)
+                            .size(11.2)
                             .color(Color32::WHITE),
                     );
                     ui.label(
@@ -2375,25 +3147,28 @@ fn render_about_tab(ui: &mut egui::Ui, config: &Config) {
                             "Background: {}",
                             config.background_material.label()
                         ))
-                        .size(11.5)
+                        .size(11.2)
                         .color(accent_col),
                     );
-                    ui.label(
-                        RichText::new(format!(
-                            "Surface: {}  •  Mascot: {}",
-                            if config.notch_dock_mode {
-                                "Top Notch"
-                            } else {
-                                "Floating Island"
-                            },
-                            if config.show_idle_mascot {
-                                "On (Blink + Glow)"
-                            } else {
-                                "Off"
-                            }
-                        ))
-                        .size(11.0)
-                        .color(Color32::from_gray(180)),
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!(
+                                "Surface: {}  •  Mascot: {}",
+                                if config.notch_dock_mode {
+                                    "Top Notch"
+                                } else {
+                                    "Floating Island"
+                                },
+                                if config.show_idle_mascot {
+                                    "On (Blink + Glow)"
+                                } else {
+                                    "Off"
+                                }
+                            ))
+                            .size(10.8)
+                            .color(Color32::from_gray(180)),
+                        )
+                        .wrap(),
                     );
                 },
             );

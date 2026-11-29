@@ -13,10 +13,15 @@ use std::ffi::c_void;
 use std::ptr::{copy_nonoverlapping, null_mut};
 use std::time::Instant;
 use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{
+    DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    DwmSetWindowAttribute,
+};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CreateCompatibleDC, CreateDIBSection,
-    DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint, GetDC, GetDeviceCaps, HBITMAP, HDC, HGDIOBJ,
-    InvalidateRect, LOGPIXELSX, PAINTSTRUCT, ReleaseDC, SRCCOPY, SelectObject,
+    DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint, GetDC, GetDeviceCaps, GetMonitorInfoW,
+    HBITMAP, HDC, HGDIOBJ, InvalidateRect, LOGPIXELSX, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+    MonitorFromWindow, PAINTSTRUCT, ReleaseDC, SRCCOPY, SelectObject,
 };
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
@@ -28,22 +33,30 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CREATESTRUCTW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-    GWLP_USERDATA, GetClientRect, GetWindowLongPtrW, IDC_ARROW, IDC_HAND, IDC_IBEAM, KillTimer,
-    LoadCursorW, MINMAXINFO, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW,
-    PostQuitMessage, QS_ALLINPUT, RegisterClassExW, SW_SHOW, SetCursor, SetTimer,
-    SetWindowLongPtrW, ShowWindow, TranslateMessage, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
-    WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE,
-    WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WM_SYSKEYDOWN, WM_SYSKEYUP,
-    WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    CREATESTRUCTW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA,
+    GetClientRect, GetWindowLongPtrW, GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT,
+    HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IDC_ARROW, IDC_HAND,
+    IDC_IBEAM, IsZoomed, KillTimer, LoadCursorW, MINMAXINFO, MSG, MsgWaitForMultipleObjects,
+    NCCALCSIZE_PARAMS, PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage, QS_ALLINPUT,
+    RegisterClassExW, SPI_GETWORKAREA, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetCursor, SetTimer, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, SystemParametersInfoW, TranslateMessage, WM_CHAR, WM_CLOSE, WM_DESTROY,
+    WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCCREATE, WM_NCHITTEST, WM_PAINT, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSEXW,
+    WS_EX_APPWINDOW, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_THICKFRAME, WS_VISIBLE,
 };
 use windows::core::PCWSTR;
 
 const INITIAL_WIDTH_PT: i32 = 760;
 const INITIAL_HEIGHT_PT: i32 = 520;
-const MIN_WIDTH_PT: i32 = 520;
-const MIN_HEIGHT_PT: i32 = 400;
+const MIN_WIDTH_PT: i32 = 380;
+const MIN_HEIGHT_PT: i32 = 340;
+const CSD_BAR_HEIGHT_PT: f32 = 32.0;
+const CSD_CONTROLS_WIDTH_PT: f32 = 110.0;
+const RESIZE_BORDER_PT: f32 = 6.0;
 const MAX_DIB_TEXTURE_SIDE: usize = 1024;
 const REPAINT_TIMER_ID: usize = 1;
 const WM_MOUSELEAVE_MSG: u32 = 0x02A3;
@@ -81,8 +94,30 @@ pub fn run_windows_settings(app: StandaloneSettingsApp) -> Result<(), String> {
     let egui_ctx = egui::Context::default();
     crate::ui::apply_configured_fonts_light(&egui_ctx, &app.config.font_name);
 
-    let init_w = (INITIAL_WIDTH_PT as f32 * dpi_scale).round() as i32;
-    let init_h = (INITIAL_HEIGHT_PT as f32 * dpi_scale).round() as i32;
+    let min_w_px = (MIN_WIDTH_PT as f32 * dpi_scale).round() as i32;
+    let min_h_px = (MIN_HEIGHT_PT as f32 * dpi_scale).round() as i32;
+    let mut work = RECT {
+        left: 0,
+        top: 0,
+        right: (INITIAL_WIDTH_PT as f32 * dpi_scale).round() as i32 + 64,
+        bottom: (INITIAL_HEIGHT_PT as f32 * dpi_scale).round() as i32 + 64,
+    };
+    let _ = unsafe {
+        SystemParametersInfoW(
+            SPI_GETWORKAREA,
+            0,
+            Some((&mut work as *mut RECT).cast::<c_void>()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    let work_w = (work.right - work.left).max(min_w_px);
+    let work_h = (work.bottom - work.top).max(min_h_px);
+    let init_w =
+        ((INITIAL_WIDTH_PT as f32 * dpi_scale).round() as i32).min((work_w - 24).max(min_w_px));
+    let init_h =
+        ((INITIAL_HEIGHT_PT as f32 * dpi_scale).round() as i32).min((work_h - 24).max(min_h_px));
+    let init_x = work.left + ((work_w - init_w) / 2).max(0);
+    let init_y = work.top + ((work_h - init_h) / 2).max(0);
 
     let boxed_state = Box::new(WinSettingsState {
         hwnd: HWND::default(),
@@ -108,9 +143,9 @@ pub fn run_windows_settings(app: StandaloneSettingsApp) -> Result<(), String> {
             WS_EX_APPWINDOW,
             PCWSTR(class_name.as_ptr()),
             PCWSTR(title_wide.as_ptr()),
-            WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
+            WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_VISIBLE,
+            init_x,
+            init_y,
             init_w,
             init_h,
             None,
@@ -127,6 +162,16 @@ pub fn run_windows_settings(app: StandaloneSettingsApp) -> Result<(), String> {
     unsafe {
         let state = &mut *state_ptr;
         state.hwnd = hwnd;
+        apply_borderless_dwm_style(hwnd);
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
         let mut rc = RECT::default();
         if GetClientRect(hwnd, &mut rc).is_ok() {
             state.width_px = (rc.right - rc.left).max(1) as u32;
@@ -134,6 +179,7 @@ pub fn run_windows_settings(app: StandaloneSettingsApp) -> Result<(), String> {
         }
         let _ = ShowWindow(hwnd, SW_SHOW);
         render_and_present(state);
+        crate::platform::light::trim_heap();
     }
 
     let mut msg = MSG::default();
@@ -318,10 +364,103 @@ unsafe fn render_and_present(state: &mut WinSettingsState) {
         ..Default::default()
     };
 
+    enum HeaderAction {
+        None,
+        Minimize,
+        ToggleMaximize,
+        Close,
+    }
+    let is_zoomed = unsafe { IsZoomed(state.hwnd).as_bool() };
+    let mut header_action = HeaderAction::None;
     let app = &mut state.app;
     let full_output = state.egui_ctx.run_ui(raw_input, |ui| {
+        egui::Panel::top("win_borderless_bar")
+            .exact_size(CSD_BAR_HEIGHT_PT)
+            .show_separator_line(false)
+            .frame(
+                egui::Frame::NONE
+                    .fill(egui::Color32::from_rgb(16, 18, 24))
+                    .inner_margin(egui::Margin::symmetric(10, 4)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.label(
+                        egui::RichText::new(SETTINGS_WINDOW_TITLE)
+                            .size(12.0)
+                            .strong()
+                            .color(egui::Color32::from_rgb(212, 218, 228)),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        let close_btn = egui::Button::new(
+                            egui::RichText::new("X")
+                                .size(11.0)
+                                .strong()
+                                .color(egui::Color32::from_rgb(242, 244, 250)),
+                        )
+                        .fill(egui::Color32::from_rgb(66, 32, 38))
+                        .corner_radius(6.0);
+                        if ui.add_sized([28.0, 20.0], close_btn).clicked() {
+                            header_action = HeaderAction::Close;
+                        }
+
+                        let max_glyph = if is_zoomed { "[]" } else { "[ ]" };
+                        let max_btn = egui::Button::new(
+                            egui::RichText::new(max_glyph)
+                                .size(10.5)
+                                .strong()
+                                .color(egui::Color32::from_rgb(214, 220, 232)),
+                        )
+                        .fill(egui::Color32::from_rgb(30, 34, 44))
+                        .corner_radius(6.0);
+                        if ui.add_sized([28.0, 20.0], max_btn).clicked() {
+                            header_action = HeaderAction::ToggleMaximize;
+                        }
+
+                        let min_btn = egui::Button::new(
+                            egui::RichText::new("_")
+                                .size(11.0)
+                                .strong()
+                                .color(egui::Color32::from_rgb(214, 220, 232)),
+                        )
+                        .fill(egui::Color32::from_rgb(30, 34, 44))
+                        .corner_radius(6.0);
+                        if ui.add_sized([28.0, 20.0], min_btn).clicked() {
+                            header_action = HeaderAction::Minimize;
+                        }
+                    });
+                });
+            });
         app.render_ui(ui);
+        let fg = ui.ctx().layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::new("win_borderless_outline"),
+        ));
+        fg.rect_stroke(
+            Rect::from_min_size(Pos2::ZERO, Vec2::new(width_pt, height_pt)).shrink(0.5),
+            egui::CornerRadius::ZERO,
+            egui::Stroke::new(
+                1.0,
+                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 22),
+            ),
+            egui::StrokeKind::Inside,
+        );
     });
+
+    match header_action {
+        HeaderAction::None => {}
+        HeaderAction::Minimize => {
+            let _ = unsafe { ShowWindow(state.hwnd, SW_MINIMIZE) };
+        }
+        HeaderAction::ToggleMaximize => {
+            let cmd = if is_zoomed { SW_RESTORE } else { SW_MAXIMIZE };
+            let _ = unsafe { ShowWindow(state.hwnd, cmd) };
+        }
+        HeaderAction::Close => {
+            let _ = unsafe { PostMessageW(Some(state.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+            return;
+        }
+    }
 
     state.cursor_icon = full_output.platform_output.cursor_icon;
     for cmd in &full_output.platform_output.commands {
@@ -425,6 +564,70 @@ unsafe extern "system" fn settings_wnd_proc(
     let state = unsafe { &mut *ptr };
 
     match msg {
+        WM_NCCALCSIZE => {
+            if wparam.0 != 0 && unsafe { IsZoomed(hwnd).as_bool() } {
+                let ncp = unsafe { &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS) };
+                let mon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+                let mut mi = MONITORINFO {
+                    cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                    ..Default::default()
+                };
+                if unsafe { GetMonitorInfoW(mon, &mut mi).as_bool() } {
+                    ncp.rgrc[0] = mi.rcWork;
+                }
+            }
+            LRESULT(0)
+        }
+        WM_NCACTIVATE => LRESULT(1),
+        WM_NCHITTEST => {
+            let mut rc = RECT::default();
+            if unsafe { GetWindowRect(hwnd, &mut rc) }.is_err() {
+                return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+            }
+            let sx = ((lparam.0 & 0xFFFF) as u16) as i16 as i32;
+            let sy = (((lparam.0 >> 16) & 0xFFFF) as u16) as i16 as i32;
+            let scale = state.dpi_scale.max(1.0);
+            if !unsafe { IsZoomed(hwnd).as_bool() } {
+                let edge = (RESIZE_BORDER_PT * scale).round() as i32;
+                let left = sx < rc.left + edge;
+                let right = sx >= rc.right - edge;
+                let top = sy < rc.top + edge;
+                let bottom = sy >= rc.bottom - edge;
+                if top && left {
+                    return LRESULT(HTTOPLEFT as isize);
+                }
+                if top && right {
+                    return LRESULT(HTTOPRIGHT as isize);
+                }
+                if bottom && left {
+                    return LRESULT(HTBOTTOMLEFT as isize);
+                }
+                if bottom && right {
+                    return LRESULT(HTBOTTOMRIGHT as isize);
+                }
+                if left {
+                    return LRESULT(HTLEFT as isize);
+                }
+                if right {
+                    return LRESULT(HTRIGHT as isize);
+                }
+                if top {
+                    return LRESULT(HTTOP as isize);
+                }
+                if bottom {
+                    return LRESULT(HTBOTTOM as isize);
+                }
+            }
+            let title_h = (CSD_BAR_HEIGHT_PT * scale).round() as i32;
+            let controls_w = (CSD_CONTROLS_WIDTH_PT * scale).round() as i32;
+            let cx = sx - rc.left;
+            let cy = sy - rc.top;
+            let win_w = rc.right - rc.left;
+            if cy >= 0 && cy < title_h && cx >= 0 && cx < win_w - controls_w {
+                return LRESULT(HTCAPTION as isize);
+            }
+            LRESULT(HTCLIENT as isize)
+        }
         WM_GETMINMAXINFO => {
             let mmi = unsafe { &mut *(lparam.0 as *mut MINMAXINFO) };
             let scale = state.dpi_scale.max(1.0);
@@ -436,10 +639,14 @@ unsafe extern "system" fn settings_wnd_proc(
             let w = (lparam.0 & 0xFFFF) as u32;
             let h = ((lparam.0 >> 16) & 0xFFFF) as u32;
             if w > 0 && h > 0 {
+                let shrank = w * h < state.width_px * state.height_px;
                 state.width_px = w;
                 state.height_px = h;
                 state.needs_paint = true;
                 unsafe { render_and_present(state) };
+                if shrank {
+                    crate::platform::light::trim_heap();
+                }
             }
             LRESULT(0)
         }
@@ -447,6 +654,18 @@ unsafe extern "system" fn settings_wnd_proc(
             let new_dpi = (wparam.0 & 0xFFFF) as f32;
             if new_dpi > 0.0 {
                 state.dpi_scale = (new_dpi / 96.0).max(1.0);
+                let suggested = unsafe { &*(lparam.0 as *const RECT) };
+                let _ = unsafe {
+                    SetWindowPos(
+                        hwnd,
+                        None,
+                        suggested.left,
+                        suggested.top,
+                        suggested.right - suggested.left,
+                        suggested.bottom - suggested.top,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    )
+                };
                 state.needs_paint = true;
             }
             LRESULT(0)
@@ -637,6 +856,27 @@ unsafe extern "system" fn settings_wnd_proc(
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
+}
+
+fn apply_borderless_dwm_style(hwnd: HWND) {
+    let corner = DWMWCP_ROUND;
+    let _ = unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&corner as *const _).cast::<c_void>(),
+            std::mem::size_of_val(&corner) as u32,
+        )
+    };
+    let border = DWMWA_COLOR_NONE;
+    let _ = unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            (&border as *const u32).cast::<c_void>(),
+            std::mem::size_of::<u32>() as u32,
+        )
+    };
 }
 
 fn lparam_pos(lparam: LPARAM, dpi_scale: f32) -> Pos2 {

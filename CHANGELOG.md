@@ -5,6 +5,35 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.2.4] - 2026-11-29
+
+### Added
+- **Notification Sound (`assets/notification.mp3`, `src/sound.rs`, `src/config.rs`, `src/ui/mod.rs`)**: Embedded notification chime with `notification_sound` toggle (Windows via Win32 `mciSendStringW`, Linux via `pw-play`/`paplay`/`mpg123`/`ffplay`/`mpv`/`gst-play-1.0` fallback on a `128 KiB` stack thread).
+- **Auto-Update Checker & Installer via GitHub Releases (`src/updater.rs`, `src/ui/mod.rs`, `src/ui/settings.rs`, `src/platform/{wayland_layer,windows_overlay}.rs`)**: Startup/manual update check against `Zahwan316/liebert-dynamic-island` GitHub Releases, interactive update alert banner inside Compact & Expanded notification views (`Update` / release notes / `auto_update` toggle in Settings), and platform asset downloader/launcher (`.AppImage`/`.tar.gz` on Linux; `-setup.exe`/`.zip` on Windows).
+- **Gooey Drop Notification Animation (`src/ui/mod.rs`)**: Sculpted horizontal slice mesh (`build_gooey_drop_surface_mesh`) giving incoming notification popups a smooth liquid pinch-and-drop reveal inside the fixed surface bounds.
+- **Interactive Bottom Slider Dots (`src/ui/mod.rs`)**: Centered bottom pill dot bar (`draw_bottom_slider_dots`) in Expanded mode that smoothly expands on hover into clickable tab icons across all enabled tabs.
+- **Hover Dwell & Tab Switch Delays (`src/config.rs`, `src/state.rs`, `src/ui/mod.rs`)**: Configurable `hover_delay_ms` (default `200 ms`, `0..=3000 ms`) when dwelling on the pill and `tab_switch_delay_ms` (default `120 ms`, `0..=600 ms`) when switching expanded tabs.
+- **Settings Overviews & All-Branch Commit History (`src/ui/settings.rs`, `build.rs`, `src/git_info.rs`, `.github/workflows/release.yml`)**: Concise inline overview descriptions under every control across all Settings tabs; About tab embeds commit history for Owner (`Zahwan316`) and Contributor (`Gjenius20 / Zjen`) across all branches (`git log --all` with `fetch-depth: 0` in CI) plus optional live `"Sync GitHub"` multi-branch refresh.
+
+### Changed
+- **Mascot Play Animation (`src/ui/icons.rs`, `src/ui/mod.rs`)**: `mascot_music_motion` holds calmly (`1.25 s`) when music starts playing and between phrases before snapping left/right, and **only the eyes** rotate (`paint_mascot_inner` around `eye_pivot`) while equalizer bars remain upright and unrotated.
+- **Borderless Responsive Windows Settings & Cross-OS Responsive Layout (`src/platform/{windows_settings,wayland_settings}.rs`, `src/ui/{settings,settings_eframe}.rs`)**: Removed the native Windows titlebar and OS border (`WS_POPUP | WS_THICKFRAME`, `WM_NCCALCSIZE`, `WM_NCACTIVATE`, `WM_NCHITTEST` edges/drag, `DWMWA_WINDOW_CORNER_PREFERENCE`, `DWMWA_BORDER_COLOR = DWMWA_COLOR_NONE`, work-area centering, `WM_DPICHANGED`) with sleek custom Minimize/Maximize/Close controls (`32 pt` header), lowered minimum viewport to `380x340`, switched sidebar to a scrollable horizontal pill bar below `580 px`, wrapped bento columns below `480 px`, and constrained slider/button rows for narrow viewports.
+- **Release Metadata & Packaging**: Version bumped **`0.2.3 -> 0.2.4`** across `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}` (also synced AUR source tag to `v0.2.4`), `src/platform/linux.rs`, `src/lyrics.rs`, and `README.md`.
+
+### Fixed
+- **Center Alignment Between Headers & Content (`src/ui/mod.rs`)**: Centered Expanded headers across the full `content_rect` symmetric bounds, centered Home gallery grid slack (`grid_x_offset`), centered System donut row and bottom action buttons, centered Battery Settings button, and centered track Title/Artist beneath centered Album Art on the Music tab.
+- **Notification Readability & Card Layout (`src/ui/mod.rs`)**: Added luminance-lifted `readable_brand_color` badges and high-contrast `notif_body_color32` body text, enlarged compact notification bounds (`316*s` min width, `70*s` height, 2-line wrapped body), enlarged Notifications tab cards (`62*s` height), and improved swipe-to-dismiss spacing.
+
+### Measured
+- `cargo fmt --all -- --check`: clean (`exit 0`).
+- `cargo test --offline`: **90 passed, 0 failed**; `cargo clippy --all-targets -- -D warnings`: clean.
+- Live Wayland (`wayland-1`) `--release` RAM (`/proc/<pid>/smaps_rollup`):
+  - Overlay `--demo`: active `24,016 kB` RSS / `19,758 kB` PSS (`4,732 kB` Private_Dirty); settled idle `24,164 kB` RSS / `19,929 kB` PSS (`4,880 kB` Private_Dirty).
+  - Settings `--settings`: `19,504 kB` RSS / `14,906 kB` PSS (`3,872 kB` Private_Dirty).
+  - Target `< 10 MB` total RSS is **not yet met** on Linux total mapped RSS/PSS due to monolithic `Private_Clean` executable/font pages (`13.8 MB` overlay / `8.85 MB` settings), though `Private_Dirty` heap usage stays `< 5 MB`. Note: Windows `.exe`/NSIS installer and Windows runtime RAM were not built or measured locally because the Linux host lacks `makensis`, `x86_64-w64-mingw32-gcc`, and an active Docker daemon (built by `.github/workflows/release.yml` on tag push).
+
+---
+
 ## [0.2.3] - 2026-11-29
 
 ### Fixed

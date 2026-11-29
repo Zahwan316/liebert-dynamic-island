@@ -424,6 +424,7 @@ pub struct IslandState {
     pub hide_in_fullscreen: bool,
     pub fullscreen_active: bool,
     pub hovered: bool,
+    pub peeking: bool,
     idle_since: Instant,
     auto_hide_delay: Duration,
     collapse_deadline: Option<Instant>,
@@ -442,6 +443,7 @@ impl IslandState {
             hide_in_fullscreen: false,
             fullscreen_active: false,
             hovered: false,
+            peeking: false,
             idle_since: Instant::now(),
             auto_hide_delay: Duration::ZERO,
             collapse_deadline: None,
@@ -540,6 +542,17 @@ impl IslandState {
         true
     }
 
+    pub fn set_peeking(&mut self, peeking: bool) {
+        self.peeking = peeking;
+    }
+
+    /// Delays auto-dismiss while the user is dwelling over a compact notification prior to expand.
+    pub fn hold_collapse_during_hover(&mut self, now: Instant) {
+        if self.active.is_some() && !self.hovered {
+            self.collapse_deadline = Some(now + self.collapse_timeout);
+        }
+    }
+
     pub fn set_collapse_timeout(&mut self, timeout: Duration) {
         self.collapse_timeout = timeout;
     }
@@ -625,6 +638,7 @@ impl IslandState {
         if !self.auto_hide
             || self.active.is_some()
             || self.hovered
+            || self.peeking
             || matches!(self.listener_status, ListenerStatus::AccessDenied(_))
         {
             return true;
