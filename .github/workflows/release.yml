@@ -79,6 +79,7 @@ jobs:
 
           New-Item -ItemType Directory -Force -Path dist\staging | Out-Null
           Copy-Item target\release\liebert-dynamic-island.exe dist\staging\
+          Copy-Item assets\liebert-dynamic-island.ico dist\staging\
           Copy-Item LICENSE.md, README.md dist\staging\
 
           Compress-Archive -Path dist\staging\* `

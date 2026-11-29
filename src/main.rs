@@ -358,6 +358,7 @@ fn run_ui_client(ipc_addr: &str, demo_mode: bool) -> ExitCode {
             viewport: egui::ViewportBuilder::default()
                 .with_title(WINDOW_TITLE)
                 .with_app_id("liebert-dynamic-island")
+                .with_icon(crate::ui::app_icon_data())
                 .with_decorations(false)
                 .with_transparent(true)
                 .with_always_on_top()

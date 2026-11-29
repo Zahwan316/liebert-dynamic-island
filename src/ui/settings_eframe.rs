@@ -23,6 +23,7 @@ pub fn run_x11_settings(ipc_target: Option<SettingsIpcTarget>) -> Result<(), Str
         viewport: ViewportBuilder::default()
             .with_title(SETTINGS_WINDOW_TITLE)
             .with_app_id("liebert-dynamic-island-settings")
+            .with_icon(crate::ui::app_icon_data())
             .with_inner_size([760.0, 520.0])
             .with_min_inner_size([380.0, 340.0])
             .with_resizable(true),

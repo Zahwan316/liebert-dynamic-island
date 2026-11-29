@@ -5,6 +5,22 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.2.9] - 2026-11-29
+
+### Added
+- **Automatic Width:** New Settings → Display toggle animates the island width to follow changing music titles and lyrics on Windows and Linux, bounded to keep the card usable and the Windows transparent canvas large enough.
+
+### Changed
+- **App Icon:** The bundled mascot PNG is now the tray, viewport, AppImage, and AUR icon; Windows NSIS installer/uninstaller, shortcuts, installed icon, and native Settings window use a generated ICO from the same artwork.
+- **Album Art Scope:** Settings now offers a single "Album art as lyrics background" toggle for the expanded Music tab; compact/idle pill cover art and pill gradient options were removed.
+- **Release Metadata & Packaging:** Version bumped **`0.2.8 -> 0.2.9`** across `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, and `README.md`.
+
+### Fixed
+- **Recording in Fullscreen:** Active recording now bypasses the fullscreen auto-hide gate, so the island stays expandable while the recorded app is foregrounded on Windows and Linux.
+
+### Measured
+- `cargo test --offline` **98 passed**, `cargo fmt --all -- --check` and `cargo clippy --offline --all-targets -- -D warnings` clean. Wayland release measurements (`/proc/<pid>/smaps_rollup`): overlay `--demo` `25,204 kB` RSS / `20,386 kB` PSS (`18,844 kB` Private_Dirty), Settings `--settings` `17,664 kB` RSS / `13,634 kB` PSS (`3,968 kB` Private_Dirty). The `< 10 MB` total-RSS target remains unmet; Windows RSS/Pss cannot be measured from this Linux host.
+
 ## [0.2.8] - 2026-11-29
 
 ### Fixed

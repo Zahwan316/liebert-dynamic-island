@@ -1,15 +1,17 @@
 ; NSIS installer for Liebert Dynamic Island.
 ; Relative paths in NSIS are resolved from this script file, not the shell cwd.
 ; Build from the repository root (or pass absolute STAGING_DIR/OUT_FILE):
-;   makensis /DAPP_VERSION=0.2.8 installer\windows\installer.nsi
-; The staging directory must contain liebert-dynamic-island.exe, LICENSE.md and README.md.
+;   makensis /DAPP_VERSION=0.2.9 installer\windows\installer.nsi
+; The staging directory must contain liebert-dynamic-island.exe, liebert-dynamic-island.ico,
+; LICENSE.md and README.md.
 
 !define APP_NAME "Liebert Dynamic Island"
 !ifndef APP_VERSION
-!define APP_VERSION "0.2.8"
+!define APP_VERSION "0.2.9"
 !endif
 !define APP_PUBLISHER "Zahwan316"
 !define APP_EXE "liebert-dynamic-island.exe"
+!define APP_ICO "liebert-dynamic-island.ico"
 !define APP_KEY "Software\Liebert Dynamic Island"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Liebert Dynamic Island"
 
@@ -22,6 +24,8 @@
 
 Name "${APP_NAME} ${APP_VERSION}"
 OutFile "${OUT_FILE}"
+Icon "${STAGING_DIR}\${APP_ICO}"
+UninstallIcon "${STAGING_DIR}\${APP_ICO}"
 InstallDir "$LOCALAPPDATA\Programs\${APP_NAME}"
 InstallDirRegKey HKCU "${APP_KEY}" "InstallDir"
 RequestExecutionLevel user
@@ -36,12 +40,13 @@ UninstPage InstFiles
 Section "Install"
   SetOutPath "$INSTDIR"
   File "${STAGING_DIR}\${APP_EXE}"
+  File "${STAGING_DIR}\${APP_ICO}"
   File "${STAGING_DIR}\LICENSE.md"
   File "${STAGING_DIR}\README.md"
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateDirectory "$SMPROGRAMS\${APP_NAME}"
-  CreateShortcut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
+  CreateShortcut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_ICO}"
   CreateShortcut "$SMPROGRAMS\${APP_NAME}\Uninstall.lnk" "$INSTDIR\uninstall.exe"
 
   WriteRegStr HKCU "${APP_KEY}" "InstallDir" "$INSTDIR"
@@ -55,6 +60,7 @@ SectionEnd
 
 Section "Uninstall"
   Delete "$INSTDIR\${APP_EXE}"
+  Delete "$INSTDIR\${APP_ICO}"
   Delete "$INSTDIR\LICENSE.md"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\uninstall.exe"
