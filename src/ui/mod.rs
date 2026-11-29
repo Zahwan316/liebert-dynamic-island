@@ -313,6 +313,7 @@ pub struct IslandApp {
     tab_switch: Option<TabSwitch>,
     pending_tab_switch: Option<PendingTabSwitch>,
     slider_dock_hover: f32,
+    volume_popup_open: bool,
     show_settings: bool,
     settings_focus_requested: bool,
     settings_os_focus_pending: bool,
@@ -525,6 +526,7 @@ impl IslandApp {
             auto_update_started: false,
             controls: SystemControlsSnapshot::default(),
             controls_polling_active: false,
+            volume_popup_open: false,
             last_visual_state: IslandVisualState::Idle,
         }
     }
@@ -2615,7 +2617,29 @@ impl IslandApp {
                         };
                         let (fill, mat_border) =
                             material_surface_colors(raw_fill, surface_accent, material, docked);
-                        let grad_tex: Option<&TextureHandle> = None;
+                        let pill_album_gradient = self.config.expanded_lyrics_album_background
+                            && self.config.show_lyrics
+                            && self.state.visual == IslandVisualState::Idle
+                            && self.effective_idle_mode() == IdleDisplayMode::Lyrics
+                            && self.media.as_ref().is_some_and(|m| m.is_playing)
+                            && self.album_art_tex.is_some();
+                        let grad_tex = if pill_album_gradient {
+                            let album_rgb = self
+                                .media
+                                .as_ref()
+                                .and_then(|m| m.album_art.as_ref())
+                                .and_then(|a| a.dominant_rgb)
+                                .unwrap_or_else(|| self.effective_accent_rgb());
+                            self.ensure_gradient_texture(
+                                &ctx,
+                                [fill.r(), fill.g(), fill.b(), fill.a()],
+                                album_rgb,
+                                true,
+                            );
+                            self.gradient_tex.as_ref()
+                        } else {
+                            None
+                        };
 
                         paint_island_surface(
                             ui.painter(),
@@ -2792,36 +2816,84 @@ impl IslandApp {
                     let pos_ms = self.current_lyric_ms(now);
                     let active = active_karaoke(&self.lyrics, pos_ms);
 
-                    ui.horizontal_centered(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0 * s;
-                        // The pill uses a plain music badge; album artwork stays in the
-                        // expanded Music tab only.
-                        let badge_sz = 18.0 * s;
-                        let (badge_rect, _) =
+                    let music_mascot =
+                        track.is_playing && self.config.show_idle_mascot && !self.state.paused;
+                    let badge_sz = 18.0 * s;
+                    let bars_w = if music_mascot { 24.0 * s } else { 18.0 * s };
+                    let box_h = if music_mascot { 22.0 * s } else { 20.0 * s };
+                    let bars_reserve = if music_mascot { 28.0 * s } else { 22.0 * s };
+                    let swapped = self.config.swap_pill_mascot_cover;
+                    let play_secs = self.play_elapsed_secs(now);
+                    let paint_cover = |ui: &mut egui::Ui| {
+                        let (rect, _) =
                             ui.allocate_exact_size(Vec2::splat(badge_sz), Sense::hover());
-                        let badge_rad = CornerRadius::same((5.0 * s).round() as u8);
+                        let rad = CornerRadius::same((5.0 * s).round() as u8);
                         ui.painter().rect_filled(
-                            badge_rect,
-                            badge_rad,
+                            rect,
+                            rad,
                             Color32::from_rgba_unmultiplied(36, 36, 42, 235),
                         );
-                        ui.painter().circle_filled(
-                            badge_rect.center(),
-                            badge_sz * 0.34,
-                            Color32::from_rgba_unmultiplied(235, 235, 240, 225),
+                        if let Some(tex) = self.album_art_tex.as_ref() {
+                            let mut p = ui.painter().clone();
+                            p.set_clip_rect(rect);
+                            p.add(RectShape::filled(rect, rad, Color32::WHITE).with_texture(
+                                tex.id(),
+                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                            ));
+                        } else {
+                            ui.painter().circle_filled(
+                                rect.center(),
+                                badge_sz * 0.34,
+                                Color32::from_rgba_unmultiplied(235, 235, 240, 225),
+                            );
+                            paint_icon(
+                                ui.painter(),
+                                Rect::from_center_size(rect.center(), Vec2::splat(10.0 * s)),
+                                IconKind::MusicNote,
+                                Color32::from_rgb(20, 20, 24),
+                            );
+                        }
+                    };
+                    let paint_mascot = |ui: &mut egui::Ui| {
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(bars_w, box_h),
+                            egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+                            |ui| {
+                                let secs = ui.input(|i| i.time) as f32;
+                                if music_mascot {
+                                    let (m_rect, _) = ui.allocate_exact_size(
+                                        Vec2::new(bars_w, box_h),
+                                        Sense::hover(),
+                                    );
+                                    paint_mascot_music(
+                                        ui.painter(),
+                                        m_rect,
+                                        self.mascot_eye_offset,
+                                        self.mascot_eye_open,
+                                        Some(mascot_glow_color(accent, text_col)),
+                                        text_col,
+                                        mascot_music_motion(play_secs),
+                                    );
+                                } else {
+                                    render_audio_bars(
+                                        ui,
+                                        secs,
+                                        track.is_playing,
+                                        Color32::from_gray(225),
+                                        s,
+                                    );
+                                }
+                            },
                         );
-                        paint_icon(
-                            ui.painter(),
-                            Rect::from_center_size(badge_rect.center(), Vec2::splat(10.0 * s)),
-                            IconKind::MusicNote,
-                            Color32::from_rgb(20, 20, 24),
-                        );
-
+                    };
+                    ui.horizontal_centered(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0 * s;
+                        if swapped {
+                            paint_mascot(ui);
+                        } else {
+                            paint_cover(ui);
+                        }
                         ui.add_space(3.0 * s);
-                        let music_mascot =
-                            track.is_playing && self.config.show_idle_mascot && !self.state.paused;
-                        let bars_w = if music_mascot { 24.0 * s } else { 18.0 * s };
-                        let bars_reserve = if music_mascot { 28.0 * s } else { 22.0 * s };
                         let text_w = (ui.available_width() - bars_reserve).max(40.0);
                         let lyric_anim = lyric_transition_state(
                             self.pill_lyric_anim.started_at,
@@ -3005,48 +3077,12 @@ impl IslandApp {
                             },
                         );
 
-                        let box_h = if track.is_playing
-                            && self.config.show_idle_mascot
-                            && !self.state.paused
-                        {
-                            22.0 * s
+                        ui.add_space(3.0 * s);
+                        if swapped {
+                            paint_cover(ui);
                         } else {
-                            20.0 * s
-                        };
-                        let play_secs = self.play_elapsed_secs(now);
-                        ui.allocate_ui_with_layout(
-                            Vec2::new(bars_w, box_h),
-                            egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
-                            |ui| {
-                                let secs = ui.input(|i| i.time) as f32;
-                                if track.is_playing
-                                    && self.config.show_idle_mascot
-                                    && !self.state.paused
-                                {
-                                    let (m_rect, _) = ui.allocate_exact_size(
-                                        Vec2::new(bars_w, box_h),
-                                        Sense::hover(),
-                                    );
-                                    paint_mascot_music(
-                                        ui.painter(),
-                                        m_rect,
-                                        self.mascot_eye_offset,
-                                        self.mascot_eye_open,
-                                        Some(mascot_glow_color(accent, text_col)),
-                                        text_col,
-                                        mascot_music_motion(play_secs),
-                                    );
-                                } else {
-                                    render_audio_bars(
-                                        ui,
-                                        secs,
-                                        track.is_playing,
-                                        Color32::from_gray(225),
-                                        s,
-                                    );
-                                }
-                            },
-                        );
+                            paint_mascot(ui);
+                        }
                     });
                     return;
                 }
@@ -3531,6 +3567,7 @@ impl IslandApp {
         if next == effective_current {
             return;
         }
+        self.volume_popup_open = false;
         let dir = if direction < 0.0 { -1.0 } else { 1.0 };
         if self.config.tab_switch_delay_ms == 0 {
             if self.active_tab == IslandTab::Music || next == IslandTab::Music {
@@ -3938,17 +3975,14 @@ impl IslandApp {
             let p = ui.painter();
 
             if dot_alpha > 0.02 {
-                let shape_rect = Rect::from_center_size(
-                    slot_rect.center(),
-                    Vec2::new(slot_rect.width().min(18.0 * s), capsule_h - 4.0 * s),
-                );
+                let dot_r = ((capsule_h - 4.0 * s) * 0.5).clamp(2.5 * s, 7.0 * s);
                 let col = if is_active {
                     scale_color_alpha(accent, dot_alpha)
                 } else {
                     let alpha = if resp.hovered() { 190.0 } else { 92.0 };
                     Color32::from_rgba_unmultiplied(255, 255, 255, (alpha * dot_alpha) as u8)
                 };
-                Self::paint_slider_shape(p, shape_rect, self.config.slider_shape, col);
+                p.circle_filled(slot_rect.center(), dot_r, col);
             }
 
             if icon_alpha > 0.02 {
@@ -5436,86 +5470,293 @@ impl IslandApp {
         false
     }
 
+    fn vertical_slider(
+        ui: &mut egui::Ui,
+        rect: Rect,
+        value: &mut u8,
+        icon: IconKind,
+        accent: Color32,
+        s: f32,
+    ) -> bool {
+        let radius = CornerRadius::same((rect.width() * 0.5).round() as u8);
+        let painter = ui.painter();
+        painter.rect_filled(
+            rect,
+            radius,
+            Color32::from_rgba_unmultiplied(255, 255, 255, 20),
+        );
+        let knob_d = (24.0 * s).min(rect.height() * 0.32);
+        let usable = (rect.height() - knob_d).max(1.0);
+        let frac = (*value as f32 / 100.0).clamp(0.0, 1.0);
+        let knob_y = rect.bottom() - knob_d * 0.5 - usable * frac;
+        painter.rect_filled(
+            Rect::from_min_size(
+                Pos2::new(rect.left(), knob_y),
+                Vec2::new(rect.width(), rect.bottom() - knob_y),
+            ),
+            radius,
+            Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 150),
+        );
+        painter.circle_filled(
+            Pos2::new(rect.center().x, knob_y),
+            knob_d * 0.5,
+            Color32::WHITE,
+        );
+        paint_icon(
+            painter,
+            Rect::from_center_size(
+                Pos2::new(rect.center().x, rect.bottom() - knob_d * 0.5),
+                Vec2::splat(knob_d),
+            ),
+            icon,
+            Color32::from_gray(30),
+        );
+        let resp = ui.allocate_rect(rect, Sense::click_and_drag());
+        if (resp.dragged() || resp.clicked())
+            && let Some(pos) = ui.input(|i| i.pointer.interact_pos())
+        {
+            let next = (((rect.bottom() - knob_d * 0.5 - pos.y) / usable) * 100.0)
+                .round()
+                .clamp(0.0, 100.0) as u8;
+            if next != *value {
+                *value = next;
+                return true;
+            }
+        }
+        false
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn control_tile(
+        ui: &mut egui::Ui,
+        rect: Rect,
+        id: usize,
+        icon: IconKind,
+        label: &str,
+        active: bool,
+        accent: Color32,
+        s: f32,
+    ) -> bool {
+        let resp = ui.interact(
+            rect,
+            ui.scope_id().with(("control_tile", id)),
+            Sense::click(),
+        );
+        let radius = CornerRadius::same((12.0 * s).round() as u8);
+        let painter = ui.painter();
+        let bg = if resp.hovered() {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 26)
+        } else {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 13)
+        };
+        let border = if active {
+            accent
+        } else {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 22)
+        };
+        painter.rect_filled(rect, radius, bg);
+        painter.rect_stroke(rect, radius, Stroke::new(1.0, border), StrokeKind::Inside);
+        let col = if active { accent } else { Color32::WHITE };
+        let icon_size = (rect.height() * 0.40).min(30.0 * s);
+        paint_icon(
+            painter,
+            Rect::from_center_size(
+                Pos2::new(rect.center().x, rect.center().y - 5.0 * s),
+                Vec2::splat(icon_size),
+            ),
+            icon,
+            col,
+        );
+        painter.text(
+            Pos2::new(rect.center().x, rect.bottom() - 9.0 * s),
+            Align2::CENTER_CENTER,
+            label,
+            FontId::proportional(9.0 * s),
+            col,
+        );
+        resp.clicked()
+    }
+
     fn render_controls_tab(&mut self, ui: &mut egui::Ui) {
         let s = self.config.scale;
         let accent = self.effective_accent();
         let muted = self.muted_color32();
         let snap = self.controls.clone();
+        let tx = self.channels.controls_cmd_tx.clone().unwrap_or_else(|| {
+            let (tx, _rx) = mpsc::channel();
+            tx
+        });
 
         egui::ScrollArea::vertical()
             .max_height(ui.available_height())
             .show(ui, |ui| {
-                let mut volume = snap.volume_pct;
-                if Self::pill_slider(ui, &mut volume, "Volume", IconKind::MusicNote, accent, s) {
-                    self.controls.volume_pct = volume;
-                    if let Some(tx) = self.channels.controls_cmd_tx.as_ref() {
-                        let _ = tx.send(ControlsCommand::SetVolume(volume));
+                let avail = ui.available_size();
+                let gap = 6.0 * s;
+                let left_w = (avail.x * 0.40).max(140.0 * s);
+                let right_w = (avail.x - left_w - gap).max(120.0 * s);
+                let grid_h = (avail.y * 0.72).max(116.0 * s);
+                let (grid, _) = ui.allocate_exact_size(Vec2::new(avail.x, grid_h), Sense::hover());
+                let left = Rect::from_min_size(grid.min, Vec2::new(left_w, grid_h));
+                let right = Rect::from_min_size(
+                    Pos2::new(grid.min.x + left_w + gap, grid.min.y),
+                    Vec2::new(right_w, grid_h),
+                );
+                let radius = CornerRadius::same((14.0 * s).round() as u8);
+                ui.painter().rect_filled(
+                    left,
+                    radius,
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 11),
+                );
+                ui.painter().rect_filled(
+                    right,
+                    radius,
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 11),
+                );
+                ui.painter().rect_stroke(
+                    left,
+                    radius,
+                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 22)),
+                    StrokeKind::Inside,
+                );
+                ui.painter().rect_stroke(
+                    right,
+                    radius,
+                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 22)),
+                    StrokeKind::Inside,
+                );
+
+                let vol_icon = Rect::from_center_size(
+                    Pos2::new(left.center().x, left.top() + 22.0 * s),
+                    Vec2::splat(34.0 * s),
+                );
+                if ui
+                    .interact(vol_icon, ui.scope_id().with("volume_icon"), Sense::click())
+                    .clicked()
+                {
+                    self.volume_popup_open = !self.volume_popup_open;
+                }
+                paint_icon(
+                    ui.painter(),
+                    vol_icon.shrink(7.0 * s),
+                    if snap.muted {
+                        IconKind::Muted
+                    } else {
+                        IconKind::Volume
+                    },
+                    Color32::WHITE,
+                );
+                ui.painter().text(
+                    Pos2::new(left.center().x, left.top() + 42.0 * s),
+                    Align2::CENTER_CENTER,
+                    format!("{}%", snap.volume_pct),
+                    FontId::proportional(9.0 * s),
+                    muted,
+                );
+
+                let bar = Rect::from_min_size(
+                    Pos2::new(left.center().x - 9.0 * s, left.top() + 52.0 * s),
+                    Vec2::new(18.0 * s, (grid_h - 62.0 * s).max(24.0 * s)),
+                );
+                if !self.volume_popup_open && snap.brightness_available {
+                    let mut brightness = snap.brightness_pct.unwrap_or(100);
+                    if Self::vertical_slider(ui, bar, &mut brightness, IconKind::Sun, accent, s) {
+                        self.controls.brightness_pct = Some(brightness);
+                        let _ = tx.send(ControlsCommand::SetBrightness(brightness));
                     }
                 }
-                ui.add_space(3.0 * s);
-                ui.horizontal(|ui| {
-                    let label = if snap.muted { "Unmute" } else { "Mute" };
-                    if ui.button(label).clicked()
-                        && let Some(tx) = self.channels.controls_cmd_tx.as_ref()
-                    {
-                        let _ = tx.send(ControlsCommand::ToggleMute);
-                    }
-                    ui.label(
-                        RichText::new(format!(
-                            "Wi-Fi: {}",
-                            snap.wifi_active_ssid.as_deref().unwrap_or("—")
-                        ))
-                        .color(muted)
-                        .size(10.5 * s),
-                    );
-                });
 
-                if snap.brightness_available {
-                    let mut brightness = snap.brightness_pct.unwrap_or(100);
-                    if Self::pill_slider(
-                        ui,
-                        &mut brightness,
-                        "Brightness",
-                        IconKind::Cpu,
-                        accent,
-                        s,
-                    ) {
-                        self.controls.brightness_pct = Some(brightness);
-                        if let Some(tx) = self.channels.controls_cmd_tx.as_ref() {
-                            let _ = tx.send(ControlsCommand::SetBrightness(brightness));
+                let inner = right.shrink2(Vec2::new(8.0 * s, 8.0 * s));
+                let mut items: Vec<(IconKind, &str, bool)> = vec![
+                    (
+                        IconKind::Muted,
+                        if snap.muted { "Unmute" } else { "Mute" },
+                        snap.muted,
+                    ),
+                    (IconKind::Wifi, "Wi-Fi", snap.wifi_enabled),
+                    (IconKind::Bluetooth, "Bluetooth", snap.bt_enabled),
+                ];
+                if snap.night_light_available {
+                    items.push((IconKind::Moon, "Night", false));
+                }
+                if !snap.audio_outputs.is_empty() {
+                    items.push((IconKind::MusicNote, "Output", false));
+                }
+                let placements =
+                    gallery_grid_layout(items.len(), inner.width(), inner.height(), 6.0 * s, s);
+                for (idx, (icon, label, active)) in items.iter().enumerate() {
+                    let rect = placements[idx].1.translate(inner.min.to_vec2());
+                    if Self::control_tile(ui, rect, idx, *icon, label, *active, accent, s) {
+                        match idx {
+                            0 => {
+                                let _ = tx.send(ControlsCommand::ToggleMute);
+                            }
+                            1 => {
+                                let _ = tx.send(ControlsCommand::ToggleWifi);
+                            }
+                            2 => {
+                                let _ = tx.send(ControlsCommand::ToggleBluetooth);
+                            }
+                            3 if snap.night_light_available => {
+                                let _ = tx.send(ControlsCommand::ToggleNightLight);
+                            }
+                            _ => {
+                                if let Some(dev) = snap
+                                    .audio_outputs
+                                    .iter()
+                                    .find(|d| !d.is_default)
+                                    .or_else(|| snap.audio_outputs.first())
+                                {
+                                    let _ =
+                                        tx.send(ControlsCommand::SelectAudioOutput(dev.id.clone()));
+                                }
+                            }
                         }
                     }
                 }
 
-                ui.add_space(2.0 * s);
-                ui.horizontal(|ui| {
-                    let wifi_label = if snap.wifi_enabled {
-                        "Wi-Fi on"
-                    } else {
-                        "Wi-Fi off"
-                    };
-                    if ui.button(wifi_label).clicked()
-                        && let Some(tx) = self.channels.controls_cmd_tx.as_ref()
-                    {
-                        let _ = tx.send(ControlsCommand::ToggleWifi);
+                if self.volume_popup_open {
+                    let pop = Rect::from_center_size(
+                        left.center(),
+                        Vec2::new(left_w * 0.78, grid_h * 0.86),
+                    );
+                    ui.painter().rect_filled(
+                        pop,
+                        radius,
+                        Color32::from_rgba_unmultiplied(24, 26, 32, 244),
+                    );
+                    ui.painter().rect_stroke(
+                        pop,
+                        radius,
+                        Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 48)),
+                        StrokeKind::Inside,
+                    );
+                    let slider = Rect::from_min_size(
+                        Pos2::new(pop.center().x - 13.0 * s, pop.top() + 26.0 * s),
+                        Vec2::new(26.0 * s, (pop.height() - 50.0 * s).max(30.0 * s)),
+                    );
+                    let mut volume = snap.volume_pct;
+                    if Self::vertical_slider(ui, slider, &mut volume, IconKind::Volume, accent, s) {
+                        self.controls.volume_pct = volume;
+                        let _ = tx.send(ControlsCommand::SetVolume(volume));
                     }
-                    let bt_label = if snap.bt_enabled {
-                        "Bluetooth on"
-                    } else {
-                        "Bluetooth off"
-                    };
-                    if ui.button(bt_label).clicked()
-                        && let Some(tx) = self.channels.controls_cmd_tx.as_ref()
-                    {
-                        let _ = tx.send(ControlsCommand::ToggleBluetooth);
-                    }
-                    if snap.night_light_available
-                        && ui.button("Night light").clicked()
-                        && let Some(tx) = self.channels.controls_cmd_tx.as_ref()
-                    {
-                        let _ = tx.send(ControlsCommand::ToggleNightLight);
-                    }
-                });
+                    ui.painter().text(
+                        Pos2::new(pop.center().x, pop.bottom() - 11.0 * s),
+                        Align2::CENTER_CENTER,
+                        format!("Volume {volume}%"),
+                        FontId::proportional(10.0 * s),
+                        Color32::WHITE,
+                    );
+                }
+
+                ui.add_space(4.0 * s);
+                ui.label(
+                    RichText::new(format!(
+                        "Wi-Fi: {}",
+                        snap.wifi_active_ssid.as_deref().unwrap_or("—")
+                    ))
+                    .color(muted)
+                    .size(10.5 * s),
+                );
 
                 if !snap.wifi_networks.is_empty() {
                     ui.collapsing(
@@ -5603,76 +5844,75 @@ impl IslandApp {
 
     fn render_screenshot_tab(&mut self, ui: &mut egui::Ui) {
         let s = self.config.scale;
+        let accent = self.effective_accent();
         let muted = self.muted_color32();
         let snap = self.controls.clone();
-        let send = |cmd: ControlsCommand, tx: &Option<mpsc::Sender<ControlsCommand>>| {
-            if let Some(tx) = tx.as_ref() {
-                let _ = tx.send(cmd);
-            }
-        };
+        let tx = self.channels.controls_cmd_tx.clone().unwrap_or_else(|| {
+            let (tx, _rx) = mpsc::channel();
+            tx
+        });
 
         egui::ScrollArea::vertical()
             .max_height(ui.available_height())
             .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button("Area").clicked() {
-                        send(ControlsCommand::CaptureArea, &self.channels.controls_cmd_tx);
+                let avail = ui.available_size();
+                let grid_h = (avail.y * 0.78).max(104.0 * s);
+                let (grid, _) = ui.allocate_exact_size(Vec2::new(avail.x, grid_h), Sense::hover());
+                let mut tiles: Vec<(IconKind, &str, ControlsCommand, bool)> = vec![
+                    (IconKind::Crop, "Area", ControlsCommand::CaptureArea, false),
+                    (
+                        IconKind::Monitor,
+                        "Fullscreen",
+                        ControlsCommand::CaptureFullscreen,
+                        false,
+                    ),
+                    (
+                        IconKind::Record,
+                        "Rec area",
+                        ControlsCommand::StartRecording { area: true },
+                        snap.recording,
+                    ),
+                    (
+                        IconKind::Record,
+                        "Rec full",
+                        ControlsCommand::StartRecording { area: false },
+                        snap.recording,
+                    ),
+                    (
+                        IconKind::Microphone,
+                        if snap.record_mic { "Mic on" } else { "Mic off" },
+                        ControlsCommand::SetRecordMic(!snap.record_mic),
+                        snap.record_mic,
+                    ),
+                    (
+                        IconKind::MusicNote,
+                        if snap.record_output {
+                            "Audio on"
+                        } else {
+                            "Audio off"
+                        },
+                        ControlsCommand::SetRecordOutput(!snap.record_output),
+                        snap.record_output,
+                    ),
+                ];
+                if snap.recording {
+                    tiles.push((
+                        IconKind::Stop,
+                        "Stop",
+                        ControlsCommand::StopRecording,
+                        false,
+                    ));
+                }
+                let placements =
+                    gallery_grid_layout(tiles.len(), grid.width(), grid.height(), 6.0 * s, s);
+                for (idx, (icon, label, cmd, active)) in tiles.iter().enumerate() {
+                    let rect = placements[idx].1.translate(grid.min.to_vec2());
+                    if Self::control_tile(ui, rect, idx, *icon, label, *active, accent, s) {
+                        let _ = tx.send(cmd.clone());
                     }
-                    if ui.button("Fullscreen").clicked() {
-                        send(
-                            ControlsCommand::CaptureFullscreen,
-                            &self.channels.controls_cmd_tx,
-                        );
-                    }
-                });
-                ui.add_space(3.0 * s);
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button("Record area").clicked() {
-                        send(
-                            ControlsCommand::StartRecording { area: true },
-                            &self.channels.controls_cmd_tx,
-                        );
-                    }
-                    if ui.button("Record fullscreen").clicked() {
-                        send(
-                            ControlsCommand::StartRecording { area: false },
-                            &self.channels.controls_cmd_tx,
-                        );
-                    }
-                    if snap.recording && ui.button("Stop").clicked() {
-                        send(
-                            ControlsCommand::StopRecording,
-                            &self.channels.controls_cmd_tx,
-                        );
-                    }
-                });
-                ui.add_space(3.0 * s);
-                ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .button(format!(
-                            "Mic {}",
-                            if snap.record_mic { "on" } else { "off" }
-                        ))
-                        .clicked()
-                    {
-                        send(
-                            ControlsCommand::SetRecordMic(!snap.record_mic),
-                            &self.channels.controls_cmd_tx,
-                        );
-                    }
-                    if ui
-                        .button(format!(
-                            "Output audio {}",
-                            if snap.record_output { "on" } else { "off" }
-                        ))
-                        .clicked()
-                    {
-                        send(
-                            ControlsCommand::SetRecordOutput(!snap.record_output),
-                            &self.channels.controls_cmd_tx,
-                        );
-                    }
-                });
+                }
+
+                ui.add_space(4.0 * s);
                 ui.label(
                     RichText::new("Screenshots and recordings are saved to Pictures/Screenshots.")
                         .color(muted)
@@ -6330,9 +6570,15 @@ impl IslandApp {
                     }
 
                     ui.add_space(6.0 * s);
-                    if let Some(seek_ms) =
-                        render_playbar(ui, pos_ms, track.duration_ms, accent, muted, s)
-                    {
+                    if let Some(seek_ms) = render_playbar(
+                        ui,
+                        pos_ms,
+                        track.duration_ms,
+                        accent,
+                        muted,
+                        s,
+                        self.config.slider_shape,
+                    ) {
                         let _ = self
                             .channels
                             .media_cmd_tx
@@ -7719,9 +7965,9 @@ fn estimate_clock_pill_width(
 }
 
 fn estimate_pill_lyric_width(lyric: &str, scale: f32, has_translation: bool, floor: f32) -> f32 {
-    let text_w = (lyric.chars().count() as f32) * 7.8;
-    let chrome = 62.0 + if has_translation { 18.0 } else { 0.0 };
-    (text_w + chrome).ceil().clamp(floor.max(255.0), 340.0) * scale
+    let text_w = (lyric.chars().count() as f32) * 8.2;
+    let chrome = 58.0 + if has_translation { 20.0 } else { 0.0 };
+    (text_w + chrome).ceil().clamp(floor.max(180.0), 420.0) * scale
 }
 
 fn estimate_music_content_width(title: &str, artist: &str, lyric: &str, scale: f32) -> f32 {
@@ -9391,6 +9637,7 @@ fn render_playbar(
     accent: Color32,
     muted: Color32,
     scale: f32,
+    shape: SliderShape,
 ) -> Option<u64> {
     let mut seek_target = None;
     let clamped_pos = if duration_ms > 0 {
@@ -9446,7 +9693,15 @@ fn render_playbar(
                 painter.rect_filled(fill_rect, CornerRadius::same(2), accent);
             }
             if duration_ms > 0 && (resp.hovered() || resp.dragged()) {
-                painter.circle_filled(Pos2::new(rect.left() + fill_w, cy), 4.5 * scale, accent);
+                paint_slider_shape(
+                    painter,
+                    Rect::from_center_size(
+                        Pos2::new(rect.left() + fill_w, cy),
+                        Vec2::splat(9.0 * scale),
+                    ),
+                    shape,
+                    accent,
+                );
             }
 
             if duration_ms > 0
@@ -9695,11 +9950,12 @@ mod tests {
             468.0,
             "clamp keeps the expanded card wide enough"
         );
-        assert!(estimate_pill_lyric_width("short", 1.0, false, 140.0) >= 255.0);
+        assert!(estimate_pill_lyric_width("short", 1.0, false, 140.0) >= 180.0);
         assert!(
             estimate_pill_lyric_width("a much longer lyric line here", 1.0, true, 140.0)
                 > estimate_pill_lyric_width("short", 1.0, true, 140.0)
         );
+        assert!(estimate_pill_lyric_width(&"lyric ".repeat(80), 1.0, false, 140.0) <= 420.0);
     }
 
     #[test]

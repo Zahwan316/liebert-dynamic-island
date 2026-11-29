@@ -207,6 +207,7 @@ pub struct Config {
     pub hide_in_windowed_fullscreen: bool,
     pub idle_display: IdleDisplayMode,
     pub show_idle_mascot: bool,
+    pub swap_pill_mascot_cover: bool,
     pub clock_timezone: String,
     pub clock_24h: bool,
     pub clock_show_seconds: bool,
@@ -274,6 +275,7 @@ impl Default for Config {
             hide_in_windowed_fullscreen: true,
             idle_display: IdleDisplayMode::Auto,
             show_idle_mascot: true,
+            swap_pill_mascot_cover: false,
             clock_timezone: "Local".to_owned(),
             clock_24h: true,
             clock_show_seconds: false,
@@ -545,6 +547,7 @@ mod tests {
         assert!(cfg.hide_in_fullscreen);
         assert_eq!(cfg.idle_display, IdleDisplayMode::Auto);
         assert!(cfg.show_idle_mascot);
+        assert!(!cfg.swap_pill_mascot_cover);
         assert_eq!(cfg.background_material, BackgroundMaterial::Solid);
         assert_eq!(cfg.clock_timezone, "Local");
         assert!(cfg.show_notifications && cfg.show_lyrics && cfg.show_todo && cfg.show_calendar);
@@ -582,6 +585,7 @@ mod tests {
             lyric_offset_ms: -450,
             idle_display: IdleDisplayMode::Mascot,
             show_idle_mascot: false,
+            swap_pill_mascot_cover: true,
             background_material: BackgroundMaterial::Glassmorphism,
             clock_timezone: "Asia/Jakarta".to_owned(),
             clock_24h: false,

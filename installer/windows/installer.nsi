@@ -1,17 +1,22 @@
 ; NSIS installer for Liebert Dynamic Island.
 ; Relative paths in NSIS are resolved from this script file, not the shell cwd.
 ; Build from the repository root (or pass absolute STAGING_DIR/OUT_FILE):
-;   makensis /DAPP_VERSION=0.2.9 installer\windows\installer.nsi
+;   makensis /DAPP_VERSION=0.3.0 installer\windows\installer.nsi
 ; The staging directory must contain liebert-dynamic-island.exe, liebert-dynamic-island.ico,
 ; LICENSE.md and README.md.
 
+!include MUI2.nsh
+
 !define APP_NAME "Liebert Dynamic Island"
 !ifndef APP_VERSION
-!define APP_VERSION "0.2.9"
+!define APP_VERSION "0.3.0"
 !endif
 !define APP_PUBLISHER "Zahwan316"
 !define APP_EXE "liebert-dynamic-island.exe"
 !define APP_ICO "liebert-dynamic-island.ico"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"
+!define MUI_FINISHPAGE_RUN_TEXT "Launch LIDI"
+!define MUI_FINISHPAGE_RUN_NOTCHECKED
 !define APP_KEY "Software\Liebert Dynamic Island"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Liebert Dynamic Island"
 
@@ -31,8 +36,10 @@ InstallDirRegKey HKCU "${APP_KEY}" "InstallDir"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
-Page Directory
-Page InstFiles
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_LANGUAGE "English"
 
 UninstPage UninstConfirm
 UninstPage InstFiles
