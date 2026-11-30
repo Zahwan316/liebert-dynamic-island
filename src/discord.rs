@@ -96,7 +96,11 @@ fn open_discord_ipc() -> Option<Box<dyn IpcStream>> {
     {
         for i in 0..10 {
             let path = format!(r"\\.\pipe\discord-ipc-{i}");
-            if let Ok(file) = std::fs::OpenOptions::new().read(true).write(true).open(&path) {
+            if let Ok(file) = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&path)
+            {
                 return Some(Box::new(file));
             }
         }

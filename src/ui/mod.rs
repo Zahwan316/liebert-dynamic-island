@@ -326,9 +326,11 @@ pub struct IslandApp {
     lyrics_volume_popup_open: bool,
     screenshot_hide_until: Option<Instant>,
     controls_modal: Option<ControlsModal>,
+    controls_modal_at: Option<Instant>,
     sys_selected_metric: usize,
     discord: Option<crate::discord::DiscordHandle>,
     discord_snap: crate::discord::DiscordSnapshot,
+    discord_config: Option<(String, String)>,
     show_settings: bool,
     settings_focus_requested: bool,
     settings_os_focus_pending: bool,
@@ -545,9 +547,11 @@ impl IslandApp {
             lyrics_volume_popup_open: false,
             screenshot_hide_until: None,
             controls_modal: None,
+            controls_modal_at: None,
             sys_selected_metric: 2,
             discord: None,
             discord_snap: crate::discord::DiscordSnapshot::default(),
+            discord_config: None,
             last_visual_state: IslandVisualState::Idle,
         }
     }
@@ -2590,22 +2594,34 @@ impl IslandApp {
                             );
                             let mut painter = ui.painter().clone();
                             painter.set_clip_rect(lyric_rect.intersect(card_rect));
+                            let radius = CornerRadius {
+                                nw: 0,
+                                ne: bot_radius,
+                                sw: 0,
+                                se: bot_radius,
+                            };
                             painter.add(
                                 RectShape::filled(
                                     lyric_rect,
-                                    CornerRadius::same(bot_radius),
+                                    radius,
                                     Color32::from_rgba_unmultiplied(
                                         255,
                                         255,
                                         255,
-                                        (36.0 * vis) as u8,
+                                        (190.0 * vis) as u8,
                                     ),
                                 )
                                 .with_texture(
                                     tex.id(),
-                                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                    cover_fill_uv(tex.size_vec2(), lyric_rect.size()),
                                 ),
                             );
+                            // Scrim keeps white lyrics readable over bright cover art.
+                            painter.add(RectShape::filled(
+                                lyric_rect,
+                                radius,
+                                Color32::from_rgba_unmultiplied(8, 9, 13, (150.0 * vis) as u8),
+                            ));
                         }
                         (16.0 + ear_w, 2.0 * self.config.scale)
                     } else {
@@ -3581,6 +3597,8 @@ impl IslandApp {
         }
         self.volume_popup_open = false;
         self.lyrics_volume_popup_open = false;
+        self.controls_modal = None;
+        self.controls_modal_at = None;
         let dir = if direction < 0.0 { -1.0 } else { 1.0 };
         if self.config.tab_switch_delay_ms == 0 {
             if self.active_tab == IslandTab::Music || next == IslandTab::Music {
@@ -5683,7 +5701,15 @@ impl IslandApp {
         } else {
             IconKind::Volume
         };
-        if Self::tall_pill_slider(ui, "ctrl_vol_pill", vol_rect, &mut vol_val, vol_icon, true, s) {
+        if Self::tall_pill_slider(
+            ui,
+            "ctrl_vol_pill",
+            vol_rect,
+            &mut vol_val,
+            vol_icon,
+            true,
+            s,
+        ) {
             self.controls.volume_pct = vol_val;
             let _ = tx.send(ControlsCommand::SetVolume(vol_val));
         }
@@ -5812,37 +5838,66 @@ impl IslandApp {
             }
         }
 
+        if self.controls_modal.is_none() {
+            self.controls_modal_at = None;
+        }
         if let Some(modal) = self.controls_modal {
+            let started = *self.controls_modal_at.get_or_insert_with(Instant::now);
+            let t = (started.elapsed().as_secs_f32() / 0.16).clamp(0.0, 1.0);
+            let ease = smoothstep01(t);
+            if t < 1.0 {
+                ui.ctx().request_repaint();
+            }
             let modal_rect = row_rect.shrink(4.0 * s);
+            let pop = Rect::from_center_size(
+                modal_rect.center(),
+                modal_rect.size() * (0.94 + 0.06 * ease),
+            )
+            .translate(Vec2::new(0.0, (1.0 - ease) * 6.0 * s));
             let rad = CornerRadius::same((14.0 * s).round() as u8);
             ui.painter().rect_filled(
-                modal_rect,
+                pop.expand(2.0 * s),
                 rad,
-                Color32::from_rgba_unmultiplied(18, 20, 27, 248),
+                Color32::from_black_alpha((70.0 * ease) as u8),
+            );
+            ui.painter().rect_filled(
+                pop,
+                rad,
+                Color32::from_rgba_unmultiplied(18, 20, 27, (248.0 * ease) as u8),
             );
             ui.painter().rect_stroke(
-                modal_rect,
+                pop,
                 rad,
-                Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 42)),
+                Stroke::new(
+                    1.0,
+                    Color32::from_rgba_unmultiplied(255, 255, 255, (42.0 * ease) as u8),
+                ),
                 StrokeKind::Inside,
             );
+            let inner = pop.shrink(10.0 * s);
             let mut m_ui = ui.new_child(
                 egui::UiBuilder::new()
                     .id_salt("controls_device_modal")
-                    .max_rect(modal_rect.shrink(10.0 * s))
+                    .max_rect(inner)
                     .layout(egui::Layout::top_down(egui::Align::Min)),
             );
+            m_ui.set_clip_rect(pop);
+            m_ui.set_opacity(ease);
+            m_ui.set_max_width(inner.width());
             m_ui.horizontal(|ui| {
                 let heading = match modal {
                     ControlsModal::Wifi => "Wi-Fi Networks",
                     ControlsModal::Bluetooth => "Bluetooth Devices",
                     ControlsModal::Output => "Audio Output Devices",
                 };
-                ui.label(
-                    RichText::new(heading)
-                        .strong()
-                        .size(12.0 * s)
-                        .color(Color32::WHITE),
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(heading)
+                            .strong()
+                            .size(12.0 * s)
+                            .color(Color32::WHITE),
+                    )
+                    .truncate(),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.small_button("Close").clicked() {
@@ -5850,7 +5905,11 @@ impl IslandApp {
                     }
                     match modal {
                         ControlsModal::Wifi => {
-                            let lbl = if snap.wifi_enabled { "Turn Off" } else { "Turn On" };
+                            let lbl = if snap.wifi_enabled {
+                                "Turn Off"
+                            } else {
+                                "Turn On"
+                            };
                             if ui.small_button(lbl).clicked() {
                                 let _ = tx.send(ControlsCommand::ToggleWifi);
                             }
@@ -5859,7 +5918,11 @@ impl IslandApp {
                             }
                         }
                         ControlsModal::Bluetooth => {
-                            let lbl = if snap.bt_enabled { "Turn Off" } else { "Turn On" };
+                            let lbl = if snap.bt_enabled {
+                                "Turn Off"
+                            } else {
+                                "Turn On"
+                            };
                             if ui.small_button(lbl).clicked() {
                                 let _ = tx.send(ControlsCommand::ToggleBluetooth);
                             }
@@ -5878,7 +5941,8 @@ impl IslandApp {
             m_ui.add_space(4.0 * s);
             egui::ScrollArea::vertical()
                 .id_salt("controls_modal_list")
-                .max_height((modal_rect.height() - 44.0 * s).max(40.0))
+                .max_height((pop.height() - 44.0 * s).max(30.0))
+                .auto_shrink([false, false])
                 .show(&mut m_ui, |ui| match modal {
                     ControlsModal::Wifi => {
                         if snap.wifi_networks.is_empty() {
@@ -5890,10 +5954,17 @@ impl IslandApp {
                         }
                         for net in &snap.wifi_networks {
                             ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(format!("{} ({}%)", net.ssid, net.signal))
-                                        .color(if net.connected { Color32::WHITE } else { muted })
-                                        .size(10.5 * s),
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(format!("{} ({}%)", net.ssid, net.signal))
+                                            .color(if net.connected {
+                                                Color32::WHITE
+                                            } else {
+                                                muted
+                                            })
+                                            .size(10.5 * s),
+                                    )
+                                    .truncate(),
                                 );
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
@@ -5926,10 +5997,17 @@ impl IslandApp {
                         }
                         for dev in &snap.bt_devices {
                             ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(&dev.name)
-                                        .color(if dev.connected { Color32::WHITE } else { muted })
-                                        .size(10.5 * s),
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&dev.name)
+                                            .color(if dev.connected {
+                                                Color32::WHITE
+                                            } else {
+                                                muted
+                                            })
+                                            .size(10.5 * s),
+                                    )
+                                    .truncate(),
                                 );
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
@@ -5962,10 +6040,17 @@ impl IslandApp {
                         }
                         for dev in &snap.audio_outputs {
                             ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(&dev.name)
-                                        .color(if dev.is_default { Color32::WHITE } else { muted })
-                                        .size(10.5 * s),
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&dev.name)
+                                            .color(if dev.is_default {
+                                                Color32::WHITE
+                                            } else {
+                                                muted
+                                            })
+                                            .size(10.5 * s),
+                                    )
+                                    .truncate(),
                                 );
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
@@ -6019,14 +6104,20 @@ impl IslandApp {
             }
         }
         let rad = CornerRadius::same((16.0 * s).round() as u8);
-        ui.painter()
-            .rect_filled(rect, rad, Color32::from_rgba_unmultiplied(255, 255, 255, 22));
+        ui.painter().rect_filled(
+            rect,
+            rad,
+            Color32::from_rgba_unmultiplied(255, 255, 255, 22),
+        );
         let frac = (*value as f32 / 100.0).clamp(0.0, 1.0);
         let fill_h = (rect.height() * frac).max(24.0 * s);
-        let fill_rect = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - fill_h), rect.max);
-        ui.painter()
-            .with_clip_rect(rect)
-            .rect_filled(fill_rect, rad, Color32::from_rgb(242, 240, 236));
+        let fill_rect =
+            Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - fill_h), rect.max);
+        ui.painter().with_clip_rect(rect).rect_filled(
+            fill_rect,
+            rad,
+            Color32::from_rgb(242, 240, 236),
+        );
         ui.painter().text(
             Pos2::new(rect.center().x, rect.top() + 14.0 * s),
             Align2::CENTER_CENTER,
@@ -6202,7 +6293,26 @@ impl IslandApp {
     fn render_discord_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let s = self.config.scale;
         let muted = self.muted_color32();
-        if self.discord.is_none() {
+        let client_id = self.config.discord_client_id.trim().to_owned();
+        let configured = !client_id.is_empty();
+        let want_cfg = (client_id, self.config.discord_client_secret.clone());
+        if self.discord_config.as_ref() != Some(&want_cfg) {
+            if let Some(handle) = &self.discord {
+                let _ = handle
+                    .cmd_tx
+                    .send(crate::discord::DiscordCommand::UpdateConfig {
+                        client_id: want_cfg.0.clone(),
+                        client_secret: want_cfg.1.clone(),
+                    });
+                if !configured {
+                    let _ = handle
+                        .cmd_tx
+                        .send(crate::discord::DiscordCommand::Disconnect);
+                }
+            }
+            self.discord_config = Some(want_cfg);
+        }
+        if configured && self.discord.is_none() {
             let wake_ctx = ctx.clone();
             let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || wake_ctx.request_repaint());
             self.discord = Some(crate::discord::DiscordHandle::spawn(
@@ -6266,7 +6376,8 @@ impl IslandApp {
                     self.show_settings = true;
                     self.settings_tab = SettingsTab::Features;
                 }
-                if !snap.connected
+                if configured
+                    && !snap.connected
                     && ui.small_button("Connect").clicked()
                     && let Some(tx) = &dtx
                 {
@@ -6274,6 +6385,36 @@ impl IslandApp {
                 }
             });
         });
+
+        if !configured {
+            ui.add_space(10.0 * s);
+            egui::Frame::new()
+                .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 12))
+                .corner_radius(CornerRadius::same(10))
+                .inner_margin(egui::Margin::symmetric(12, 10))
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.label(
+                        RichText::new("Discord Client ID not set")
+                            .strong()
+                            .size(11.0 * s)
+                            .color(Color32::WHITE),
+                    );
+                    ui.label(
+                        RichText::new(
+                            "Add your Discord application Client ID in Settings to enable mic, audio, screen share and camera controls.",
+                        )
+                        .size(9.5 * s)
+                        .color(muted),
+                    );
+                    ui.add_space(6.0 * s);
+                    if ui.small_button("Open Settings").clicked() {
+                        self.show_settings = true;
+                        self.settings_tab = SettingsTab::Features;
+                    }
+                });
+            return;
+        }
 
         ui.add_space(6.0 * s);
         let ch_name = snap
@@ -6292,8 +6433,7 @@ impl IslandApp {
                 ui.set_min_width(ui.available_width());
                 ui.horizontal(|ui| {
                     let (ir, _) = ui.allocate_exact_size(Vec2::splat(24.0 * s), Sense::hover());
-                    ui.painter()
-                        .rect_filled(ir, CornerRadius::same(7), blurple);
+                    ui.painter().rect_filled(ir, CornerRadius::same(7), blurple);
                     paint_icon(
                         ui.painter(),
                         ir.shrink(5.0 * s),
@@ -6339,9 +6479,13 @@ impl IslandApp {
                 .add_sized(
                     [btn_w3, 28.0 * s],
                     egui::Button::new(
-                        RichText::new(if snap.audio_on { "Audio on" } else { "Deafened" })
-                            .size(10.0 * s)
-                            .color(Color32::WHITE),
+                        RichText::new(if snap.audio_on {
+                            "Audio on"
+                        } else {
+                            "Deafened"
+                        })
+                        .size(10.0 * s)
+                        .color(Color32::WHITE),
                     )
                     .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 16))
                     .corner_radius(CornerRadius::same(8)),
@@ -6603,12 +6747,7 @@ impl IslandApp {
                 ui.painter().rect_filled(
                     rect,
                     rad,
-                    Color32::from_rgba_unmultiplied(
-                        255,
-                        255,
-                        255,
-                        if selected { 22 } else { 12 },
-                    ),
+                    Color32::from_rgba_unmultiplied(255, 255, 255, if selected { 22 } else { 12 }),
                 );
                 if selected {
                     ui.painter().rect_stroke(
@@ -9163,6 +9302,25 @@ fn build_notch_surface_mesh(
     mesh
 }
 
+/// UV rect that center-crops a texture to fill `dest` without stretching it.
+fn cover_fill_uv(tex: Vec2, dest: Vec2) -> Rect {
+    let full = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+    if tex.x <= 0.0 || tex.y <= 0.0 || dest.x <= 0.0 || dest.y <= 0.0 {
+        return full;
+    }
+    let tex_aspect = tex.x / tex.y;
+    let dest_aspect = dest.x / dest.y;
+    if tex_aspect > dest_aspect {
+        let w = dest_aspect / tex_aspect;
+        let x0 = (1.0 - w) * 0.5;
+        Rect::from_min_max(Pos2::new(x0, 0.0), Pos2::new(x0 + w, 1.0))
+    } else {
+        let h = tex_aspect / dest_aspect;
+        let y0 = (1.0 - h) * 0.5;
+        Rect::from_min_max(Pos2::new(0.0, y0), Pos2::new(1.0, y0 + h))
+    }
+}
+
 fn smoothstep01(x: f32) -> f32 {
     let t = x.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -10422,6 +10580,22 @@ mod tests {
         assert_eq!(progress_cell_count(111.0, 1.0), 11);
         assert_eq!(progress_cell_count(220.0, 2.0), 10);
         assert_eq!(progress_cell_count(0.0, 1.0), 1);
+    }
+
+    #[test]
+    fn album_background_uv_center_crops_without_stretching() {
+        let wide = cover_fill_uv(Vec2::new(200.0, 100.0), Vec2::new(100.0, 100.0));
+        assert!((wide.width() - 0.5).abs() < 1e-4);
+        assert_eq!(wide.min.y, 0.0);
+        assert!((wide.center().x - 0.5).abs() < 1e-4);
+
+        let tall = cover_fill_uv(Vec2::new(100.0, 200.0), Vec2::new(100.0, 100.0));
+        assert!((tall.height() - 0.5).abs() < 1e-4);
+        assert_eq!(tall.min.x, 0.0);
+        assert!((tall.center().y - 0.5).abs() < 1e-4);
+
+        let empty = cover_fill_uv(Vec2::ZERO, Vec2::new(100.0, 100.0));
+        assert_eq!(empty, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)));
     }
 
     #[test]

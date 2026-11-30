@@ -75,8 +75,13 @@ pub enum ControlsCommand {
     TriggerScreenshot,
     CaptureArea,
     CaptureFullscreen,
-    StartRecording { area: bool },
-    RecorderDownloadFinished { area: bool, result: Result<String, String> },
+    StartRecording {
+        area: bool,
+    },
+    RecorderDownloadFinished {
+        area: bool,
+        result: Result<String, String>,
+    },
     StopRecording,
     SetRecordMic(bool),
     SetRecordOutput(bool),
@@ -259,7 +264,8 @@ fn controls_worker_loop(
                             }
                         }
                         Err(err) => {
-                            snapshot.status_message = Some(format!("Recorder download failed: {err}"));
+                            snapshot.status_message =
+                                Some(format!("Recorder download failed: {err}"));
                         }
                     }
                 }
@@ -341,7 +347,10 @@ fn download_ffmpeg_backend() -> Result<String, String> {
         let extract_dir = bin_dir.join("ffmpeg-extract");
         let mut resp = agent
             .get(url)
-            .header("User-Agent", concat!("LiebertDynamicIsland/", env!("CARGO_PKG_VERSION")))
+            .header(
+                "User-Agent",
+                concat!("LiebertDynamicIsland/", env!("CARGO_PKG_VERSION")),
+            )
             .call()
             .map_err(|e| format!("GET ffmpeg: {e}"))?;
         let mut reader = resp.body_mut().as_reader();
@@ -381,7 +390,10 @@ fn download_ffmpeg_backend() -> Result<String, String> {
         let extract_dir = bin_dir.join("ffmpeg-extract");
         let mut resp = agent
             .get(url)
-            .header("User-Agent", concat!("LiebertDynamicIsland/", env!("CARGO_PKG_VERSION")))
+            .header(
+                "User-Agent",
+                concat!("LiebertDynamicIsland/", env!("CARGO_PKG_VERSION")),
+            )
             .call()
             .map_err(|e| format!("GET ffmpeg: {e}"))?;
         let mut reader = resp.body_mut().as_reader();

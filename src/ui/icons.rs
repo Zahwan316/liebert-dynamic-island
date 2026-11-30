@@ -12,6 +12,7 @@ pub enum SettingsTab {
     Appearance,
     Lyrics,
     Features,
+    Updates,
     System,
     Battery,
     Todo,
@@ -26,6 +27,7 @@ impl SettingsTab {
             Self::Appearance => "Display",
             Self::Lyrics => "Lyrics",
             Self::Features => "Features",
+            Self::Updates => "Updates",
             Self::System => "System",
             Self::Battery => "Battery",
             Self::Todo => "Tasks",
@@ -38,7 +40,8 @@ impl SettingsTab {
         match self {
             Self::Appearance => "Island surface, glass material, mascot, clock & typography",
             Self::Lyrics => "Media sync, karaoke highlight, romaji & translation",
-            Self::Features => "Auto-hide, fullscreen rules, notifications & Pomodoro",
+            Self::Features => "Auto-hide, fullscreen rules, notifications, Discord & Pomodoro",
+            Self::Updates => "GitHub Releases checks, auto-update & install",
             Self::System => "OS startup & taskbar system monitor layout",
             Self::Battery => "Device power telemetry & low-battery alerts",
             Self::Todo => "Local quick checklist stored in todos.toml",
@@ -52,6 +55,7 @@ impl SettingsTab {
             Self::Appearance => IconKind::Settings,
             Self::Lyrics => IconKind::MusicNote,
             Self::Features => IconKind::Timer,
+            Self::Updates => IconKind::ArrowDown,
             Self::System => IconKind::Cpu,
             Self::Battery => IconKind::Battery,
             Self::Todo => IconKind::TodoCheck,
@@ -60,11 +64,12 @@ impl SettingsTab {
         }
     }
 
-    pub fn all() -> [Self; 8] {
+    pub fn all() -> [Self; 9] {
         [
             Self::Appearance,
             Self::Lyrics,
             Self::Features,
+            Self::Updates,
             Self::System,
             Self::Battery,
             Self::Todo,
