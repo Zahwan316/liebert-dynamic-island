@@ -5,6 +5,17 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.3.3] - 2026-11-30
+
+### Added & Changed
+- **Windows Settings Fullscreen/Maximize & Responsive Sidebar** (`src/platform/windows_settings.rs`, `src/ui/settings.rs`): Fixed maximize glitch (`HeaderAction` handled in event loop, `WM_SIZE` invalidates only, `WM_GETMINMAXINFO` respects monitor work area), raised initial size to `860x580`, added vertical sidebar menu scroll, and placed setting titles above each control (`setting_field_header`).
+- **Screenshot Island Hide & Auto-Download Recorder** (`src/ui/mod.rs`, `src/controls.rs`): Hides Dynamic Island during screenshots (`screenshot_hide_until` + `180 ms` delay) and auto-downloads static `ffmpeg` when no recorder backend is found.
+- **Redesigned Controls, System & Discord Tabs** (`src/ui/mod.rs`, `src/sysmon.rs`, `src/discord.rs`, `src/ui/icons.rs`): Tall vertical Brightness/Volume pill sliders + 2×3 quick tiles + Wi-Fi/Bluetooth/Output device modals; 5-card System monitor + summary + info rows; new Discord tab with local IPC voice controls.
+- **Lyrics Volume Buttons & Shaped Progress Bar** (`src/ui/mod.rs`): Replaced Lyrics volume slider with `[-]` `[Vol %]` `[+]` buttons and aligned the Lyrics playbar with `Progress Slider Shape`.
+- **GitHub Release Listener & Google Calendar OAuth 2.0** (`src/updater.rs`, `src/calendar.rs`, `src/calendar_types.rs`, `src/config.rs`, `src/ui/settings.rs`): Added periodic ETag-cached GitHub Release polling (`spawn_release_listener`) and Google OAuth 2.0 loopback sign-in for Calendar.
+
+---
+
 ## [0.3.2] - 2026-11-30
 
 ### Changed

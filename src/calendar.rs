@@ -411,9 +411,16 @@ pub fn spawn_calendar_worker(
                 .build();
             let agent: Agent = config.into();
             let mut url = initial_url.trim().to_owned();
+            let mut oauth_cfg = crate::config::Config::load();
 
             loop {
-                if !url.is_empty() {
+                if !oauth_cfg.google_oauth_refresh_token.trim().is_empty()
+                    && !oauth_cfg.google_oauth_client_id.trim().is_empty()
+                {
+                    let res = fetch_google_oauth_events(&agent, &oauth_cfg);
+                    let _ = event_tx.send(PlatformEvent::CalendarUpdated(res));
+                    on_wake();
+                } else if !url.is_empty() {
                     let res = fetch_ics(&agent, &url);
                     let _ = event_tx.send(PlatformEvent::CalendarUpdated(res));
                     on_wake();
@@ -426,13 +433,233 @@ pub fn spawn_calendar_worker(
                     Ok(CalendarCommand::SetUrl(next)) => {
                         url = next.trim().to_owned();
                     }
-                    Ok(CalendarCommand::Refresh) => {}
+                    Ok(CalendarCommand::Refresh) => {
+                        oauth_cfg = crate::config::Config::load();
+                    }
+                    Ok(CalendarCommand::StartGoogleOAuth {
+                        client_id,
+                        client_secret,
+                    }) => {
+                        match run_google_oauth_loopback(&agent, client_id.trim(), client_secret.trim()) {
+                            Ok(refresh_token) => {
+                                oauth_cfg = crate::config::Config::load();
+                                oauth_cfg.google_oauth_client_id = client_id.trim().to_owned();
+                                oauth_cfg.google_oauth_client_secret =
+                                    client_secret.trim().to_owned();
+                                oauth_cfg.google_oauth_refresh_token = refresh_token;
+                                let _ = oauth_cfg.save();
+                            }
+                            Err(err) => {
+                                let _ = event_tx.send(PlatformEvent::CalendarUpdated(Err(err)));
+                                on_wake();
+                            }
+                        }
+                    }
+                    Ok(CalendarCommand::DisconnectGoogleOAuth) => {
+                        oauth_cfg = crate::config::Config::load();
+                        oauth_cfg.google_oauth_refresh_token.clear();
+                        oauth_cfg.google_oauth_email.clear();
+                        let _ = oauth_cfg.save();
+                    }
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
             }
         })
         .expect("spawn calendar worker thread");
+}
+
+fn run_google_oauth_loopback(
+    agent: &Agent,
+    client_id: &str,
+    client_secret: &str,
+) -> Result<String, String> {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    if client_id.is_empty() {
+        return Err("Enter Google OAuth Client ID first".to_owned());
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("OAuth bind: {e}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|e| format!("OAuth addr: {e}"))?
+        .port();
+    let redirect_uri = format!("http://127.0.0.1:{port}");
+    let auth_url = format!(
+        "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}&response_type=code&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcalendar.readonly&access_type=offline&prompt=consent",
+        url_encode(client_id),
+        url_encode(&redirect_uri),
+    );
+    crate::updater::open_release_url(&auth_url);
+
+    let (mut stream, _) = listener
+        .accept()
+        .map_err(|e| format!("OAuth callback failed: {e}"))?;
+    let mut buf = [0u8; 2048];
+    let n = stream.read(&mut buf).unwrap_or(0);
+    let req = String::from_utf8_lossy(&buf[..n]);
+    let code = req
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|path| path.split('?').nth(1))
+        .and_then(|qs| qs.split('&').find_map(|kv| kv.strip_prefix("code=")).map(url_decode));
+    let html = if code.is_some() {
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<html><body><h3>Google Calendar connected!</h3><p>You can close this tab and return to Liebert Dynamic Island.</p></body></html>"
+    } else {
+        "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html\r\n\r\n<html><body><h3>Authorization cancelled.</h3></body></html>"
+    };
+    let _ = stream.write_all(html.as_bytes());
+    let code = code.ok_or_else(|| "Google OAuth cancelled or missing code".to_owned())?;
+
+    let mut form = format!(
+        "code={}&client_id={}&redirect_uri={}&grant_type=authorization_code",
+        url_encode(&code),
+        url_encode(client_id),
+        url_encode(&redirect_uri),
+    );
+    if !client_secret.is_empty() {
+        form.push_str("&client_secret=");
+        form.push_str(&url_encode(client_secret));
+    }
+    let mut resp = agent
+        .post("https://oauth2.googleapis.com/token")
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .send(form.as_str())
+        .map_err(|e| format!("Token exchange failed: {e}"))?;
+    let body = resp
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| format!("Token read failed: {e}"))?;
+    let val: serde_json::Value =
+        serde_json::from_str(&body).map_err(|_| "Invalid token JSON".to_owned())?;
+    val.get("refresh_token")
+        .and_then(|v| v.as_str())
+        .map(str::to_owned)
+        .ok_or_else(|| "Google did not return a refresh_token".to_owned())
+}
+
+fn fetch_google_oauth_events(
+    agent: &Agent,
+    cfg: &crate::config::Config,
+) -> Result<Vec<CalendarEvent>, String> {
+    let mut form = format!(
+        "client_id={}&refresh_token={}&grant_type=refresh_token",
+        url_encode(cfg.google_oauth_client_id.trim()),
+        url_encode(cfg.google_oauth_refresh_token.trim()),
+    );
+    if !cfg.google_oauth_client_secret.trim().is_empty() {
+        form.push_str("&client_secret=");
+        form.push_str(&url_encode(cfg.google_oauth_client_secret.trim()));
+    }
+    let mut tok_resp = agent
+        .post("https://oauth2.googleapis.com/token")
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .send(form.as_str())
+        .map_err(|e| format!("Google Auth refresh failed: {e}"))?;
+    let tok_body = tok_resp.body_mut().read_to_string().unwrap_or_default();
+    let tok_json: serde_json::Value =
+        serde_json::from_str(&tok_body).map_err(|_| "Invalid Google token response".to_owned())?;
+    let access_token = tok_json
+        .get("access_token")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "Google Auth expired — please sign in again".to_owned())?;
+
+    let now = chrono::Utc::now();
+    let time_min = (now - chrono::Duration::days(1)).to_rfc3339();
+    let time_max = (now + chrono::Duration::days(14)).to_rfc3339();
+    let api_url = format!(
+        "https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&orderBy=startTime&timeMin={}&timeMax={}",
+        url_encode(&time_min),
+        url_encode(&time_max),
+    );
+    let mut ev_resp = agent
+        .get(&api_url)
+        .header("Authorization", &format!("Bearer {access_token}"))
+        .call()
+        .map_err(|e| format!("Google Calendar API failed: {e}"))?;
+    let body = ev_resp.body_mut().read_to_string().unwrap_or_default();
+    Ok(parse_google_calendar_events_json(&body))
+}
+
+pub fn parse_google_calendar_events_json(raw: &str) -> Vec<CalendarEvent> {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return Vec::new();
+    };
+    let Some(items) = val.get("items").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let title = item
+            .get("summary")
+            .and_then(|v| v.as_str())
+            .unwrap_or("(No title)")
+            .to_owned();
+        let location = item
+            .get("location")
+            .and_then(|v| v.as_str())
+            .map(str::to_owned);
+        let parse_dt = |obj: Option<&serde_json::Value>| -> Option<i64> {
+            let o = obj?;
+            if let Some(dt) = o.get("dateTime").and_then(|v| v.as_str()) {
+                return DateTime::parse_from_rfc3339(dt)
+                    .ok()
+                    .map(|d| d.timestamp());
+            }
+            if let Some(d) = o.get("date").and_then(|v| v.as_str()) {
+                return NaiveDate::parse_from_str(d, "%Y-%m-%d")
+                    .ok()
+                    .and_then(|nd| nd.and_hms_opt(0, 0, 0))
+                    .and_then(|ndt| Local.from_local_datetime(&ndt).single().map(|l| l.timestamp()));
+            }
+            None
+        };
+        let Some(start_utc) = parse_dt(item.get("start")) else {
+            continue;
+        };
+        let end_utc = parse_dt(item.get("end")).unwrap_or(start_utc);
+        out.push(CalendarEvent {
+            summary: title,
+            start_utc,
+            end_utc,
+            location,
+        });
+    }
+    out.sort_by_key(|e| e.start_utc);
+    out
+}
+
+fn url_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn url_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Ok(v) =
+                u8::from_str_radix(std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or(""), 16)
+        {
+            out.push(v);
+            i += 3;
+            continue;
+        }
+        out.push(if bytes[i] == b'+' { b' ' } else { bytes[i] });
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 fn fetch_ics(agent: &Agent, url: &str) -> Result<Vec<CalendarEvent>, String> {

@@ -51,9 +51,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
-const INITIAL_WIDTH_PT: i32 = 600;
-const INITIAL_HEIGHT_PT: i32 = 400;
-const MIN_WIDTH_PT: i32 = 380;
+const INITIAL_WIDTH_PT: i32 = 860;
+const INITIAL_HEIGHT_PT: i32 = 580;
+const MIN_WIDTH_PT: i32 = 420;
 const MIN_HEIGHT_PT: i32 = 340;
 const CSD_BAR_HEIGHT_PT: f32 = 32.0;
 const CSD_CONTROLS_WIDTH_PT: f32 = 110.0;
@@ -203,8 +203,25 @@ pub fn run_windows_settings(app: StandaloneSettingsApp) -> Result<(), String> {
                 continue;
             }
             if state.needs_paint {
-                render_and_present(state);
+                let action = render_and_present(state);
                 let _ = InvalidateRect(Some(hwnd), None, false);
+                match action {
+                    HeaderAction::None => {}
+                    HeaderAction::Minimize => {
+                        let _ = ShowWindow(state.hwnd, SW_MINIMIZE);
+                    }
+                    HeaderAction::ToggleMaximize => {
+                        let cmd = if IsZoomed(state.hwnd).as_bool() {
+                            SW_RESTORE
+                        } else {
+                            SW_MAXIMIZE
+                        };
+                        let _ = ShowWindow(state.hwnd, cmd);
+                    }
+                    HeaderAction::Close => {
+                        let _ = PostMessageW(Some(state.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+                    }
+                }
             }
 
             let wait_ms = if let Some(deadline) = state.next_repaint {
@@ -340,7 +357,14 @@ struct WinSettingsState {
     next_repaint: Option<Instant>,
 }
 
-unsafe fn render_and_present(state: &mut WinSettingsState) {
+enum HeaderAction {
+    None,
+    Minimize,
+    ToggleMaximize,
+    Close,
+}
+
+unsafe fn render_and_present(state: &mut WinSettingsState) -> HeaderAction {
     let width_px = state.width_px.max(1);
     let height_px = state.height_px.max(1);
     let scale = state.dpi_scale.max(1.0);
@@ -368,12 +392,6 @@ unsafe fn render_and_present(state: &mut WinSettingsState) {
         ..Default::default()
     };
 
-    enum HeaderAction {
-        None,
-        Minimize,
-        ToggleMaximize,
-        Close,
-    }
     let is_zoomed = unsafe { IsZoomed(state.hwnd).as_bool() };
     let mut header_action = HeaderAction::None;
     let app = &mut state.app;
@@ -450,21 +468,6 @@ unsafe fn render_and_present(state: &mut WinSettingsState) {
             egui::StrokeKind::Inside,
         );
     });
-
-    match header_action {
-        HeaderAction::None => {}
-        HeaderAction::Minimize => {
-            let _ = unsafe { ShowWindow(state.hwnd, SW_MINIMIZE) };
-        }
-        HeaderAction::ToggleMaximize => {
-            let cmd = if is_zoomed { SW_RESTORE } else { SW_MAXIMIZE };
-            let _ = unsafe { ShowWindow(state.hwnd, cmd) };
-        }
-        HeaderAction::Close => {
-            let _ = unsafe { PostMessageW(Some(state.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
-            return;
-        }
-    }
 
     state.cursor_icon = full_output.platform_output.cursor_icon;
     for cmd in &full_output.platform_output.commands {
@@ -543,6 +546,7 @@ unsafe fn render_and_present(state: &mut WinSettingsState) {
             }
         }
     }
+    header_action
 }
 
 unsafe extern "system" fn settings_wnd_proc(
@@ -637,20 +641,28 @@ unsafe extern "system" fn settings_wnd_proc(
             let scale = state.dpi_scale.max(1.0);
             mmi.ptMinTrackSize.x = (MIN_WIDTH_PT as f32 * scale).round() as i32;
             mmi.ptMinTrackSize.y = (MIN_HEIGHT_PT as f32 * scale).round() as i32;
+            let mon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+            let mut mi = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if unsafe { GetMonitorInfoW(mon, &mut mi).as_bool() } {
+                mmi.ptMaxPosition.x = mi.rcWork.left - mi.rcMonitor.left;
+                mmi.ptMaxPosition.y = mi.rcWork.top - mi.rcMonitor.top;
+                mmi.ptMaxSize.x = mi.rcWork.right - mi.rcWork.left;
+                mmi.ptMaxSize.y = mi.rcWork.bottom - mi.rcWork.top;
+            }
             LRESULT(0)
         }
         WM_SIZE => {
             let w = (lparam.0 & 0xFFFF) as u32;
             let h = ((lparam.0 >> 16) & 0xFFFF) as u32;
             if w > 0 && h > 0 {
-                let shrank = u64::from(w) * u64::from(h)
-                    < u64::from(state.width_px) * u64::from(state.height_px);
                 state.width_px = w;
                 state.height_px = h;
                 state.needs_paint = true;
-                unsafe { render_and_present(state) };
-                if shrank {
-                    crate::platform::light::trim_heap();
+                unsafe {
+                    let _ = InvalidateRect(Some(hwnd), None, false);
                 }
             }
             LRESULT(0)

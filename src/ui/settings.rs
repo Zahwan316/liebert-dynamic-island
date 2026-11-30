@@ -54,6 +54,19 @@ fn setting_overview(ui: &mut egui::Ui, text: &str) {
     );
 }
 
+fn setting_field_header(ui: &mut egui::Ui, title: &str, desc: &str) {
+    ui.add_space(4.0);
+    ui.label(
+        RichText::new(title)
+            .size(11.5)
+            .strong()
+            .color(Color32::from_rgb(232, 236, 244)),
+    );
+    if !desc.is_empty() {
+        setting_overview(ui, desc);
+    }
+}
+
 fn setting_new_badge(ui: &mut egui::Ui, text: &str, color: Color32) {
     egui::Frame::new()
         .fill(Color32::from_rgba_unmultiplied(
@@ -890,55 +903,64 @@ pub(crate) fn render_settings_tabs_body(ui: &mut egui::Ui, st: &mut SettingsBody
                     });
 
                     ui.add_space(8.0);
-                    ui.spacing_mut().item_spacing.y = 3.0;
-                    for tab in SettingsTab::all() {
-                        let selected = *st.tab == tab;
-                        let row_w = sidebar_w - 18.0;
-                        let (rect, resp) =
-                            ui.allocate_exact_size(Vec2::new(row_w, 29.0), Sense::click());
-                        let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-                        let fill = if selected {
-                            Color32::from_rgba_unmultiplied(ar, ag, ab, 48)
-                        } else if resp.hovered() {
-                            Color32::from_rgba_unmultiplied(255, 255, 255, 14)
-                        } else {
-                            Color32::TRANSPARENT
-                        };
-                        ui.painter().rect_filled(rect, CornerRadius::same(9), fill);
-                        if selected {
-                            let pill = Rect::from_min_size(
-                                Pos2::new(rect.left() + 3.0, rect.center().y - 7.0),
-                                Vec2::new(3.0, 14.0),
-                            );
-                            ui.painter()
-                                .rect_filled(pill, CornerRadius::same(2), accent_col);
-                        }
-                        let icon_col = if selected {
-                            accent_col
-                        } else {
-                            Color32::from_gray(150)
-                        };
-                        let icon_rect = Rect::from_center_size(
-                            Pos2::new(rect.left() + 18.0, rect.center().y),
-                            Vec2::splat(12.0),
-                        );
-                        paint_icon(ui.painter(), icon_rect, tab.icon(), icon_col);
-                        let text_col = if selected {
-                            Color32::WHITE
-                        } else {
-                            Color32::from_gray(185)
-                        };
-                        ui.painter().text(
-                            Pos2::new(rect.left() + 32.0, rect.center().y),
-                            egui::Align2::LEFT_CENTER,
-                            tab.label(),
-                            FontId::proportional(11.5),
-                            text_col,
-                        );
-                        if resp.clicked() {
-                            *st.tab = tab;
-                        }
-                    }
+                    egui::ScrollArea::vertical()
+                        .id_salt("settings_sidebar_scroll")
+                        .max_height((total_h - 150.0).max(80.0))
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 3.0;
+                            for tab in SettingsTab::all() {
+                                let selected = *st.tab == tab;
+                                let row_w = sidebar_w - 18.0;
+                                let (rect, resp) =
+                                    ui.allocate_exact_size(Vec2::new(row_w, 29.0), Sense::click());
+                                let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+                                let fill = if selected {
+                                    Color32::from_rgba_unmultiplied(ar, ag, ab, 48)
+                                } else if resp.hovered() {
+                                    Color32::from_rgba_unmultiplied(255, 255, 255, 14)
+                                } else {
+                                    Color32::TRANSPARENT
+                                };
+                                ui.painter().rect_filled(rect, CornerRadius::same(9), fill);
+                                if selected {
+                                    let pill = Rect::from_min_size(
+                                        Pos2::new(rect.left() + 3.0, rect.center().y - 7.0),
+                                        Vec2::new(3.0, 14.0),
+                                    );
+                                    ui.painter().rect_filled(
+                                        pill,
+                                        CornerRadius::same(2),
+                                        accent_col,
+                                    );
+                                }
+                                let icon_col = if selected {
+                                    accent_col
+                                } else {
+                                    Color32::from_gray(150)
+                                };
+                                let icon_rect = Rect::from_center_size(
+                                    Pos2::new(rect.left() + 18.0, rect.center().y),
+                                    Vec2::splat(12.0),
+                                );
+                                paint_icon(ui.painter(), icon_rect, tab.icon(), icon_col);
+                                let text_col = if selected {
+                                    Color32::WHITE
+                                } else {
+                                    Color32::from_gray(185)
+                                };
+                                ui.painter().text(
+                                    Pos2::new(rect.left() + 32.0, rect.center().y),
+                                    egui::Align2::LEFT_CENTER,
+                                    tab.label(),
+                                    FontId::proportional(11.5),
+                                    text_col,
+                                );
+                                if resp.clicked() {
+                                    *st.tab = tab;
+                                }
+                            }
+                        });
 
                     ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                         let mode_str = if st.config.notch_dock_mode {
@@ -1416,25 +1438,25 @@ fn render_display_tab(
                         ui,
                         "Pin the pill flush against the top display edge (Top Notch) or float it slightly below (Floating).",
                     );
-                    ui.add_space(4.0);
-                    changed |= ui
-                        .add_enabled(
-                            !config.notch_dock_mode,
-                            egui::Slider::new(&mut config.top_offset_px, 0.0..=60.0)
-                                .text("Top Offset"),
-                        )
-                        .changed();
-                    setting_overview(
+                    setting_field_header(
                         ui,
+                        "Top Offset (px)",
                         "Vertical margin in pixels below the top screen edge when Floating.",
                     );
                     changed |= ui
-                        .add(egui::Slider::new(&mut config.scale, 0.75..=1.5).text("UI Scale"))
+                        .add_enabled(
+                            !config.notch_dock_mode,
+                            egui::Slider::new(&mut config.top_offset_px, 0.0..=60.0),
+                        )
                         .changed();
-                    setting_overview(
+                    setting_field_header(
                         ui,
+                        "UI Scale",
                         "Global scale multiplier for overlay icons, cards, and text.",
                     );
+                    changed |= ui
+                        .add(egui::Slider::new(&mut config.scale, 0.75..=1.5))
+                        .changed();
                     changed |= ui
                         .checkbox(&mut config.auto_width, "Automatic width")
                         .changed();
@@ -1442,60 +1464,53 @@ fn render_display_tab(
                         ui,
                         "Animate the idle lyrics pill width to follow changing lyric lines. Expanded cards keep a fixed width.",
                     );
-                    changed |= ui
-                        .add(
-                            egui::Slider::new(&mut config.idle_width, 110.0..=240.0)
-                                .text("Idle Width"),
-                        )
-                        .changed();
-                    setting_overview(ui, "Base width of the pill in logical pixels while idle.");
-                    changed |= ui
-                        .add(
-                            egui::Slider::new(&mut config.expanded_width, 320.0..=520.0)
-                                .text("Expanded Width"),
-                        )
-                        .changed();
-                    setting_overview(
+                    setting_field_header(
                         ui,
+                        "Idle Width (px)",
+                        "Base width of the pill in logical pixels while idle.",
+                    );
+                    changed |= ui
+                        .add(egui::Slider::new(&mut config.idle_width, 110.0..=240.0))
+                        .changed();
+                    setting_field_header(
+                        ui,
+                        "Expanded Width (px)",
                         "Card width in logical pixels when expanded into dashboard tabs.",
                     );
                     changed |= ui
-                        .add(
-                            egui::Slider::new(&mut config.corner_radius, 8..=28)
-                                .text("Corner Radius"),
-                        )
+                        .add(egui::Slider::new(&mut config.expanded_width, 320.0..=520.0))
                         .changed();
-                    setting_overview(
+                    setting_field_header(
                         ui,
+                        "Corner Radius (px)",
                         "Corner roundness in pixels for idle pill and expanded views.",
                     );
                     changed |= ui
-                        .add(
-                            egui::Slider::new(&mut config.collapse_timeout_secs, 2..=15)
-                                .text("Auto-collapse (s)"),
-                        )
+                        .add(egui::Slider::new(&mut config.corner_radius, 8..=28))
                         .changed();
-                    setting_overview(
+                    setting_field_header(
                         ui,
+                        "Auto-collapse (s)",
                         "Seconds after cursor leaves before an expanded card collapses.",
                     );
                     changed |= ui
-                        .add(
-                            egui::Slider::new(&mut config.hover_delay_ms, 0..=3000)
-                                .step_by(20.0)
-                                .text("Hover Delay (ms)"),
-                        )
+                        .add(egui::Slider::new(&mut config.collapse_timeout_secs, 2..=15))
                         .changed();
-                    setting_overview(
+                    setting_field_header(
                         ui,
+                        "Hover Delay (ms)",
                         "Dwell wait time (ms) while hovering the Dynamic Island before auto-expanding (0 = instant).",
                     );
                     changed |= ui
-                        .add(
-                            egui::Slider::new(&mut config.tab_switch_delay_ms, 0..=600)
-                                .step_by(10.0)
-                                .text("Tab Delay (ms)"),
-                        )
+                        .add(egui::Slider::new(&mut config.hover_delay_ms, 0..=3000).step_by(20.0))
+                        .changed();
+                    setting_field_header(
+                        ui,
+                        "Tab Delay (ms)",
+                        "Dwell wait time (ms) before switching tabs on hover.",
+                    );
+                    changed |= ui
+                        .add(egui::Slider::new(&mut config.tab_switch_delay_ms, 0..=600).step_by(10.0))
                         .changed();
                     setting_overview(
                         ui,
@@ -1753,20 +1768,25 @@ fn render_display_tab(
                         ui,
                         "Customize base background tint, active highlight accent, and foreground text color.",
                     );
+                    setting_field_header(
+                        ui,
+                        "Background Opacity",
+                        "Transparency of the island background surface.",
+                    );
                     changed |= ui
-                        .add(
-                            egui::Slider::new(&mut config.bg_color[3], 60..=255).text("BG Opacity"),
-                        )
+                        .add(egui::Slider::new(&mut config.bg_color[3], 60..=255))
                         .changed();
                     setting_overview(
                         ui,
                         "Opacity alpha (60-255) of the island pill surface fill.",
                     );
+                    setting_field_header(
+                        ui,
+                        "Border Opacity",
+                        "Subtlety of the outer glass rim stroke.",
+                    );
                     changed |= ui
-                        .add(
-                            egui::Slider::new(&mut config.border_alpha, 0..=160)
-                                .text("Border Opacity"),
-                        )
+                        .add(egui::Slider::new(&mut config.border_alpha, 0..=160))
                         .changed();
                     setting_overview(
                         ui,
@@ -2043,11 +2063,13 @@ fn render_lyrics_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
                         ui,
                         "Display phonetic Romanization below Japanese, Korean, or Chinese lines.",
                     );
+                    setting_field_header(
+                        ui,
+                        "Lyric Timing Offset (ms)",
+                        "Shift synced lyrics earlier (-) or later (+) in milliseconds.",
+                    );
                     changed |= ui
-                        .add(
-                            egui::Slider::new(&mut config.lyric_offset_ms, -5000..=5000)
-                                .text("Offset (ms)"),
-                        )
+                        .add(egui::Slider::new(&mut config.lyric_offset_ms, -5000..=5000))
                         .changed();
                     setting_overview(
                         ui,
@@ -2596,6 +2618,77 @@ fn render_calendar_tab(ui: &mut egui::Ui, st: &mut SettingsBodyState<'_>) {
         ui.available_width(),
         120.0,
         accent,
+        "Google Calendar Auth (OAuth 2.0)",
+        Some((
+            if st.config.google_oauth_refresh_token.is_empty() {
+                "Not signed in"
+            } else {
+                "Connected via Google Auth"
+            },
+            accent_col,
+        )),
+        |ui| {
+            setting_field_header(
+                ui,
+                "Google OAuth Client ID",
+                "Desktop App Client ID from Google Cloud Console.",
+            );
+            if ui
+                .add(
+                    egui::TextEdit::singleline(&mut st.config.google_oauth_client_id)
+                        .hint_text("xxxx.apps.googleusercontent.com")
+                        .desired_width(f32::INFINITY),
+                )
+                .changed()
+            {
+                *st.config_dirty = true;
+            }
+            setting_field_header(
+                ui,
+                "Google OAuth Client Secret",
+                "Optional for Desktop PKCE, required if your OAuth client uses a secret.",
+            );
+            if ui
+                .add(
+                    egui::TextEdit::singleline(&mut st.config.google_oauth_client_secret)
+                        .password(true)
+                        .hint_text("GOCSPX-...")
+                        .desired_width(f32::INFINITY),
+                )
+                .changed()
+            {
+                *st.config_dirty = true;
+            }
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Sign in with Google").clicked() {
+                    if let Some(tx) = st.calendar_cmd_tx {
+                        let _ = tx.send(CalendarCommand::StartGoogleOAuth {
+                            client_id: st.config.google_oauth_client_id.clone(),
+                            client_secret: st.config.google_oauth_client_secret.clone(),
+                        });
+                    }
+                    *st.config_dirty = true;
+                }
+                if !st.config.google_oauth_refresh_token.is_empty()
+                    && ui.button("Disconnect").clicked()
+                {
+                    st.config.google_oauth_refresh_token.clear();
+                    st.config.google_oauth_email.clear();
+                    *st.config_dirty = true;
+                    if let Some(tx) = st.calendar_cmd_tx {
+                        let _ = tx.send(CalendarCommand::DisconnectGoogleOAuth);
+                    }
+                }
+            });
+        },
+    );
+    ui.add_space(8.0);
+    bento_card(
+        ui,
+        ui.available_width(),
+        120.0,
+        accent,
         "Google Calendar Secret iCal URL (.ics)",
         Some((st.calendar_status, accent_col)),
         |ui| {
@@ -2964,11 +3057,9 @@ fn render_battery_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 "Trigger warning and critical Dynamic Island alerts when unplugged power drops low.",
             );
             ui.add_enabled_ui(config.battery_low_alerts, |ui| {
+                setting_field_header(ui, "Warning Threshold (%)", "");
                 if ui
-                    .add(
-                        egui::Slider::new(&mut config.battery_warn_pct, 5..=50)
-                            .text("Warning threshold (%)"),
-                    )
+                    .add(egui::Slider::new(&mut config.battery_warn_pct, 5..=50))
                     .changed()
                 {
                     if config.battery_critical_pct > config.battery_warn_pct {
@@ -2980,11 +3071,9 @@ fn render_battery_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                     ui,
                     "Battery percentage at which the caution alert is shown while discharging.",
                 );
+                setting_field_header(ui, "Critical Threshold (%)", "");
                 if ui
-                    .add(
-                        egui::Slider::new(&mut config.battery_critical_pct, 3..=30)
-                            .text("Critical threshold (%)"),
-                    )
+                    .add(egui::Slider::new(&mut config.battery_critical_pct, 3..=30))
                     .changed()
                 {
                     if config.battery_critical_pct > config.battery_warn_pct {

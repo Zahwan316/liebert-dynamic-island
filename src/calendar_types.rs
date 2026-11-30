@@ -13,6 +13,11 @@ pub struct CalendarEvent {
 pub enum CalendarCommand {
     SetUrl(String),
     Refresh,
+    StartGoogleOAuth {
+        client_id: String,
+        client_secret: String,
+    },
+    DisconnectGoogleOAuth,
 }
 
 pub const UPCOMING_HORIZON_SECS: i64 = 7 * 86_400;

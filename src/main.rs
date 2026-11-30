@@ -8,6 +8,7 @@ mod clock_light;
 mod config;
 mod controls;
 mod daemon;
+mod discord;
 mod ipc;
 mod lyrics;
 mod platform;

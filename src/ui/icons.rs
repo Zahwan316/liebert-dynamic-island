@@ -117,6 +117,8 @@ pub enum IconKind {
     Monitor,
     Record,
     Stop,
+    Discord,
+    Headphones,
 }
 
 pub fn icon_button(
@@ -1250,6 +1252,36 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, kind: IconKind, color: Co
                     color,
                 );
             }
+        }
+        IconKind::Discord => {
+            let body = Rect::from_center_size(c, Vec2::new(s * 0.78, s * 0.58));
+            painter.rect_filled(body, CornerRadius::same((s * 0.22).round() as u8), color);
+            let eye_bg = Color32::from_rgb(20, 22, 32);
+            painter.circle_filled(Pos2::new(c.x - s * 0.16, c.y + s * 0.02), s * 0.09, eye_bg);
+            painter.circle_filled(Pos2::new(c.x + s * 0.16, c.y + s * 0.02), s * 0.09, eye_bg);
+        }
+        IconKind::Headphones => {
+            painter.circle_stroke(
+                Pos2::new(c.x, c.y - s * 0.04),
+                s * 0.32,
+                Stroke::new(stroke_w, color),
+            );
+            painter.rect_filled(
+                Rect::from_center_size(
+                    Pos2::new(c.x - s * 0.30, c.y + s * 0.12),
+                    Vec2::new(s * 0.16, s * 0.30),
+                ),
+                CornerRadius::same(2),
+                color,
+            );
+            painter.rect_filled(
+                Rect::from_center_size(
+                    Pos2::new(c.x + s * 0.30, c.y + s * 0.12),
+                    Vec2::new(s * 0.16, s * 0.30),
+                ),
+                CornerRadius::same(2),
+                color,
+            );
         }
     }
 }
