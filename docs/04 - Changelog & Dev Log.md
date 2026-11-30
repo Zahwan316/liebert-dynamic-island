@@ -10,6 +10,33 @@ tags:
 
 ## 2026-11-30
 
+### Added (v0.3.4)
+
+- `src/ui/settings.rs`: **Setting Discord Client ID** — kartu `Discord Integration` di tab Features memuat field `Client ID` dan toggle `Show Discord voice tab`; nilainya disimpan ke `config.discord_client_id` dan dipakai worker `src/discord.rs`.
+- `src/ui/icons.rs`, `src/ui/settings.rs`: **Tab `Updates` terpisah** — kartu `Updates & Auto Update` dipindah dari Features ke tab Settings baru (`SettingsTab::Updates`) beserta tombol `Check Updates`, `Update to vX`, `Releases Page`, dan kartu `Manual Install`. Lihat [[03 - Catatan Rapat & Keputusan]] (ADR-042).
+
+### Fixed (v0.3.4)
+
+- `src/ui/mod.rs`: **Discord kosong** — tombol mic/audio/screen/camera/leave tidak dirender sebelum Client ID diisi; ditampilkan empty state + tombol `Open Settings`, dan worker disinkronkan lewat `UpdateConfig` saat ID berubah.
+- `src/ui/mod.rs`: **Latar cover di tab Lyrics** — cover di-center-crop sesuai rasio (tidak lagi melar), opacity dinaikkan, dan diberi scrim gelap agar teks lirik putih tetap terbaca di atas cover terang.
+- `src/platform/light.rs`: **Font emoji/Thai** — fallback dasar kini mendaftarkan Segoe UI Emoji/Symbol + Leelawadee UI (Windows) dan Noto Color Emoji + Noto Sans Symbols2 + Noto Sans Thai (Linux); sebelumnya `FontDefinitions::empty()` menghapus coverage emoji bawaan egui sehingga muncul kotak-kotak.
+
+### Changed (v0.3.4)
+
+- `src/ui/mod.rs`: **Animasi popup Controls** — modal Wi-Fi/Bluetooth/Output muncul dengan fade + scale + lift, clip ke permukaannya, nama perangkat panjang di-truncate, dan state modal direset saat pindah tab agar konten tidak keluar dari kartu.
+- `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`, `CHANGELOG.md`: Versi dinaikkan **`0.3.3 → 0.3.4`**; AppImage, tar.gz, dan bundel AUR dibangun ulang.
+
+### Changed (v0.3.3)
+
+- `src/platform/windows_settings.rs`, `src/ui/settings.rs`: Settings Windows maximize/fullscreen fix, ukuran awal `860×580`, sidebar scroll vertikal, dan judul di atas tiap kontrol.
+- `src/ui/mod.rs`, `src/controls.rs`, `src/sysmon.rs`, `src/discord.rs`, `src/ui/icons.rs`: Redesign Controls/System/Discord, screenshot auto-hide + auto-download recorder, kartu System 5-card, dan Discord voice tab berbasis IPC lokal.
+- `src/ui/mod.rs`: Tombol volume lirik `[-]` / `[Vol %]` / `[+]` sejajar dengan `Progress Slider Shape`.
+- `src/updater.rs`, `src/calendar.rs`, `src/calendar_types.rs`, `src/config.rs`, `src/ui/settings.rs`: GitHub Release listener periodik (ETag) dan Google Calendar OAuth 2.0 loopback.
+
+### Measured (v0.3.4)
+
+- `cargo test --offline` **103 passed**; `cargo fmt --all` dan `cargo clippy --offline --all-targets -- -D warnings` bersih. Wayland `--release` (6s settle, 4 sampel): overlay `--demo` **`22,82–23,19 MB` RSS / `17,15–17,58 MB` PSS**, Settings `--settings` **`19,77–19,86 MB` RSS / `14,17–14,24 MB` PSS**. Target total `< 10 MB` masih belum tercapai (halaman executable/rodata mmap tetap dominan); RSS Windows dan NSIS tidak terukur dari host Linux. Lihat [[01 - Arsitektur & Spesifikasi]] dan [[02 - Daftar Tugas & Backlog]].
+
 ### Changed (v0.3.2)
 
 - `src/sound.rs`, `assets/new-notification.mp3`, `src/ui/settings.rs`: **Suara notifikasi baru** — bunyi bawaan kini memakai `assets/new-notification.mp3` di Windows (`mciSendStringW`) dan Linux (`pw-play`/`paplay`/fallback). Cache runtime otomatis diganti karena ukuran aset berbeda; teks Settings mengikuti path baru.

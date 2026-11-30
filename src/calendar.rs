@@ -440,7 +440,11 @@ pub fn spawn_calendar_worker(
                         client_id,
                         client_secret,
                     }) => {
-                        match run_google_oauth_loopback(&agent, client_id.trim(), client_secret.trim()) {
+                        match run_google_oauth_loopback(
+                            &agent,
+                            client_id.trim(),
+                            client_secret.trim(),
+                        ) {
                             Ok(refresh_token) => {
                                 oauth_cfg = crate::config::Config::load();
                                 oauth_cfg.google_oauth_client_id = client_id.trim().to_owned();
@@ -503,7 +507,11 @@ fn run_google_oauth_loopback(
         .next()
         .and_then(|line| line.split_whitespace().nth(1))
         .and_then(|path| path.split('?').nth(1))
-        .and_then(|qs| qs.split('&').find_map(|kv| kv.strip_prefix("code=")).map(url_decode));
+        .and_then(|qs| {
+            qs.split('&')
+                .find_map(|kv| kv.strip_prefix("code="))
+                .map(url_decode)
+        });
     let html = if code.is_some() {
         "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<html><body><h3>Google Calendar connected!</h3><p>You can close this tab and return to Liebert Dynamic Island.</p></body></html>"
     } else {
@@ -603,15 +611,18 @@ pub fn parse_google_calendar_events_json(raw: &str) -> Vec<CalendarEvent> {
         let parse_dt = |obj: Option<&serde_json::Value>| -> Option<i64> {
             let o = obj?;
             if let Some(dt) = o.get("dateTime").and_then(|v| v.as_str()) {
-                return DateTime::parse_from_rfc3339(dt)
-                    .ok()
-                    .map(|d| d.timestamp());
+                return DateTime::parse_from_rfc3339(dt).ok().map(|d| d.timestamp());
             }
             if let Some(d) = o.get("date").and_then(|v| v.as_str()) {
                 return NaiveDate::parse_from_str(d, "%Y-%m-%d")
                     .ok()
                     .and_then(|nd| nd.and_hms_opt(0, 0, 0))
-                    .and_then(|ndt| Local.from_local_datetime(&ndt).single().map(|l| l.timestamp()));
+                    .and_then(|ndt| {
+                        Local
+                            .from_local_datetime(&ndt)
+                            .single()
+                            .map(|l| l.timestamp())
+                    });
             }
             None
         };

@@ -185,6 +185,34 @@ pub fn base_fallback_fonts() -> Vec<FontFileSpec> {
         } else {
             specs[0].family = FontFamilyTarget::Both;
         }
+        // Emoji/symbol/Thai coverage: Segoe UI lacks these, so without an explicit fallback
+        // they render as tofu boxes in notifications, lyrics, and Settings.
+        for (name, path, family) in [
+            (
+                "win_segoe_ui_emoji",
+                "C:\\Windows\\Fonts\\seguiemj.ttf",
+                FontFamilyTarget::Proportional,
+            ),
+            (
+                "win_segoe_ui_symbol",
+                "C:\\Windows\\Fonts\\seguisym.ttf",
+                FontFamilyTarget::Proportional,
+            ),
+            (
+                "win_leelawadee_ui",
+                "C:\\Windows\\Fonts\\LeelawUI.ttf",
+                FontFamilyTarget::Proportional,
+            ),
+        ] {
+            if Path::new(path).is_file() {
+                specs.push(FontFileSpec {
+                    name: name.to_owned(),
+                    path: path.to_owned(),
+                    family,
+                    face_indices: &[0],
+                });
+            }
+        }
         specs
     }
 
@@ -221,6 +249,48 @@ pub fn base_fallback_fonts() -> Vec<FontFileSpec> {
                 family: FontFamilyTarget::Monospace,
                 face_indices: &[0],
             });
+        }
+        // Color emoji, extra symbols and Thai are separate fonts on most distros; without
+        // these fallbacks they render as tofu boxes in notifications, lyrics, and Settings.
+        for (name, candidates, pattern) in [
+            (
+                "linux_emoji",
+                &[
+                    "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+                    "/usr/share/fonts/noto/NotoColorEmoji.ttf",
+                    "/usr/share/fonts/noto-emoji/NotoColorEmoji.ttf",
+                    "/usr/share/fonts/google-noto-emoji/NotoColorEmoji.ttf",
+                ][..],
+                "emoji",
+            ),
+            (
+                "linux_symbols",
+                &[
+                    "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
+                    "/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf",
+                    "/usr/share/fonts/truetype/noto/NotoSansSymbols-Regular.ttf",
+                ][..],
+                "Noto Sans Symbols2",
+            ),
+            (
+                "linux_thai",
+                &[
+                    "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf",
+                    "/usr/share/fonts/noto/NotoSansThai-Regular.ttf",
+                    "/usr/share/fonts/google-noto/NotoSansThai-Regular.ttf",
+                    "/usr/share/fonts/truetype/tlwg/Loma.ttf",
+                ][..],
+                "Noto Sans Thai",
+            ),
+        ] {
+            if let Some(path) = first_existing_path(candidates).or_else(|| fc_match_file(pattern)) {
+                specs.push(FontFileSpec {
+                    name: name.to_owned(),
+                    path,
+                    family: FontFamilyTarget::Proportional,
+                    face_indices: &[0],
+                });
+            }
         }
         specs
     }

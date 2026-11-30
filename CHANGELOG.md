@@ -5,6 +5,24 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.3.4] - 2026-11-30
+
+### Added
+- **Discord Client ID Setting** (`src/ui/settings.rs`, `src/ui/mod.rs`): Settings → Features now has a Discord Integration card with a Client ID field and the voice-tab toggle. The island re-syncs the running Discord worker when the ID changes.
+- **Separate Updates Tab** (`src/ui/icons.rs`, `src/ui/settings.rs`): Auto Update moved out of Features into its own Settings → Updates tab with the manual releases-page card.
+
+### Fixed
+- **Discord Empty State** (`src/ui/mod.rs`): Mic/audio/screen/camera/leave controls are no longer rendered until a Client ID is set; an inline prompt with an Open Settings button is shown instead.
+- **Lyrics Album Background** (`src/ui/mod.rs`): The cover image is now center-cropped (no stretching), brighter, and topped with a dark scrim so white lyrics stay readable over any artwork.
+- **Emoji & Thai Tofu** (`src/platform/light.rs`): Base fallbacks now register Segoe UI Emoji/Symbol and Leelawadee UI on Windows, plus Noto Color Emoji, Noto Sans Symbols2 and Noto Sans Thai on Linux. Previously `FontDefinitions::empty()` dropped egui's built-in emoji coverage.
+
+### Changed
+- **Controls Device Popup** (`src/ui/mod.rs`): The Wi-Fi/Bluetooth/Output modal now animates in (fade + scale + slight lift), clips to its surface, truncates long device names, and resets when switching tabs so content cannot spill outside the card.
+- **Release Metadata & Packaging:** Version bumped **`0.3.3 -> 0.3.4`** across `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, and `README.md`.
+
+### Measured
+- `cargo test --offline` **103 passed**, `cargo fmt --all` and `cargo clippy --offline --all-targets -- -D warnings` clean. Wayland release measurements (`/proc/<pid>/smaps_rollup`, 6s settle, 4 samples): overlay `--demo` `22,816–23,192 kB` RSS / `17,148–17,583 kB` PSS, Settings `--settings` `19,768–19,860 kB` RSS / `14,170–14,243 kB` PSS. The `< 10 MB` target remains unmet; mapped executable/rodata pages still dominate. Windows RSS and NSIS output cannot be validated from this Linux host.
+
 ## [0.3.3] - 2026-11-30
 
 ### Added & Changed

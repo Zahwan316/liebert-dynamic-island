@@ -35,6 +35,7 @@ fn tab_overview_image(tab: SettingsTab) -> (&'static str, &'static [u8]) {
         SettingsTab::Appearance => ("overview-home", mascot),
         SettingsTab::Lyrics => ("overview-lyrics", mascot),
         SettingsTab::Features => ("overview-timer", mascot),
+        SettingsTab::Updates => ("overview-updates", mascot),
         SettingsTab::System => ("overview-settings", mascot),
         SettingsTab::Battery => ("overview-battery", mascot),
         SettingsTab::Todo => ("overview-todo", mascot),
@@ -744,6 +745,11 @@ fn render_active_settings_tab_scroll(ui: &mut egui::Ui, st: &mut SettingsBodySta
                 st.config,
                 st.config_dirty,
                 st.test_notification_requested,
+            ),
+            SettingsTab::Updates => render_updates_tab(
+                ui,
+                st.config,
+                st.config_dirty,
                 st.check_update_requested,
                 st.install_update_requested,
                 st.update_ui,
@@ -1510,7 +1516,10 @@ fn render_display_tab(
                         "Dwell wait time (ms) before switching tabs on hover.",
                     );
                     changed |= ui
-                        .add(egui::Slider::new(&mut config.tab_switch_delay_ms, 0..=600).step_by(10.0))
+                        .add(
+                            egui::Slider::new(&mut config.tab_switch_delay_ms, 0..=600)
+                                .step_by(10.0),
+                        )
                         .changed();
                     setting_overview(
                         ui,
@@ -2135,13 +2144,9 @@ fn render_features_tab(
     config: &mut Config,
     config_dirty: &mut bool,
     test_notification_requested: &mut bool,
-    check_update_requested: &mut bool,
-    install_update_requested: &mut bool,
-    update_ui: &UpdateUiState,
 ) {
     let mut changed = false;
     let accent = config.accent_color;
-    let accent_col = Color32::from_rgb(accent[0], accent[1], accent[2]);
     let gap = 8.0;
 
     bento_2col(ui, gap, |ui, col_w, col| match col {
@@ -2255,77 +2260,36 @@ fn render_features_tab(
 
     ui.add_space(gap);
 
-    let update_badge = if update_ui.available.is_some() {
-        ("Update Ready", Color32::from_rgb(96, 200, 150))
-    } else if update_ui.checking || update_ui.installing {
-        ("Working...", accent_col)
-    } else {
-        (
-            concat!("v", env!("CARGO_PKG_VERSION")),
-            Color32::from_gray(170),
-        )
-    };
     bento_card(
         ui,
         ui.available_width(),
-        96.0,
+        152.0,
         accent,
-        "Updates & Auto Update",
-        Some(update_badge),
+        "Discord Integration",
+        None,
         |ui| {
             changed |= ui
-                .checkbox(
-                    &mut config.auto_update,
-                    "Auto-check GitHub Releases on startup",
-                )
+                .checkbox(&mut config.show_discord_tab, "Show Discord voice tab")
                 .changed();
             setting_overview(
                 ui,
-                "Check github.com/Zahwan316/liebert-dynamic-island/releases on startup and notify when a newer release exists.",
+                "Voice channel controls inside the expanded island. Controls stay hidden until a Client ID is set.",
             );
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add_enabled(
-                        !update_ui.checking && !update_ui.installing,
-                        egui::Button::new("Check Updates"),
+            ui.add_space(5.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Client ID").size(11.0).strong());
+                let w = ui.available_width();
+                changed |= ui
+                    .add(
+                        egui::TextEdit::singleline(&mut config.discord_client_id)
+                            .hint_text("Discord application Client ID")
+                            .desired_width(w),
                     )
-                    .clicked()
-                {
-                    *check_update_requested = true;
-                }
-                if let Some(info) = &update_ui.available
-                    && ui
-                        .add_enabled(
-                            !update_ui.installing,
-                            egui::Button::new(
-                                RichText::new(format!("Update to v{}", info.version))
-                                    .color(Color32::WHITE)
-                                    .strong(),
-                            )
-                            .fill(accent_col),
-                        )
-                        .clicked()
-                {
-                    *install_update_requested = true;
-                }
-                if ui.button("Releases Page").clicked() {
-                    let url = update_ui
-                        .available
-                        .as_ref()
-                        .map(|r| r.html_url.as_str())
-                        .unwrap_or(crate::updater::GITHUB_RELEASES_PAGE);
-                    open_release_url(url);
-                }
+                    .changed();
             });
-            ui.add_space(3.0);
-            ui.add(
-                egui::Label::new(
-                    RichText::new(&update_ui.status)
-                        .size(10.5)
-                        .color(Color32::from_rgb(198, 206, 222)),
-                )
-                .wrap(),
+            setting_overview(
+                ui,
+                "Create an app at discord.com/developers/applications, enable Rich Presence, then paste its Application ID here.",
             );
         },
     );
@@ -2393,6 +2357,118 @@ fn render_features_tab(
             );
         }
     });
+
+    if changed {
+        *config_dirty = true;
+    }
+}
+
+fn render_updates_tab(
+    ui: &mut egui::Ui,
+    config: &mut Config,
+    config_dirty: &mut bool,
+    check_update_requested: &mut bool,
+    install_update_requested: &mut bool,
+    update_ui: &UpdateUiState,
+) {
+    let mut changed = false;
+    let accent = config.accent_color;
+    let accent_col = Color32::from_rgb(accent[0], accent[1], accent[2]);
+
+    let update_badge = if update_ui.available.is_some() {
+        ("Update Ready", Color32::from_rgb(96, 200, 150))
+    } else if update_ui.checking || update_ui.installing {
+        ("Working...", accent_col)
+    } else {
+        (
+            concat!("v", env!("CARGO_PKG_VERSION")),
+            Color32::from_gray(170),
+        )
+    };
+    bento_card(
+        ui,
+        ui.available_width(),
+        150.0,
+        accent,
+        "Auto Update",
+        Some(update_badge),
+        |ui| {
+            changed |= ui
+                .checkbox(
+                    &mut config.auto_update,
+                    "Auto-check GitHub Releases on startup",
+                )
+                .changed();
+            setting_overview(
+                ui,
+                "Check github.com/Zahwan316/liebert-dynamic-island/releases on startup and notify when a newer release exists.",
+            );
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(
+                        !update_ui.checking && !update_ui.installing,
+                        egui::Button::new("Check Updates"),
+                    )
+                    .clicked()
+                {
+                    *check_update_requested = true;
+                }
+                if let Some(info) = &update_ui.available
+                    && ui
+                        .add_enabled(
+                            !update_ui.installing,
+                            egui::Button::new(
+                                RichText::new(format!("Update to v{}", info.version))
+                                    .color(Color32::WHITE)
+                                    .strong(),
+                            )
+                            .fill(accent_col),
+                        )
+                        .clicked()
+                {
+                    *install_update_requested = true;
+                }
+                if ui.button("Releases Page").clicked() {
+                    let url = update_ui
+                        .available
+                        .as_ref()
+                        .map(|r| r.html_url.as_str())
+                        .unwrap_or(crate::updater::GITHUB_RELEASES_PAGE);
+                    open_release_url(url);
+                }
+            });
+            ui.add_space(3.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(&update_ui.status)
+                        .size(10.5)
+                        .color(Color32::from_rgb(198, 206, 222)),
+                )
+                .wrap(),
+            );
+        },
+    );
+
+    ui.add_space(8.0);
+    bento_card(
+        ui,
+        ui.available_width(),
+        78.0,
+        accent,
+        "Manual Install",
+        None,
+        |ui| {
+            setting_overview(
+                ui,
+                "Prefer the release page? Download the AppImage/tar.gz (Linux), the -setup.exe installer (Windows), or the AUR tarball, then relaunch LIDI.",
+            );
+            ui.add_space(4.0);
+            if ui.button("Open Releases Page").clicked() {
+                open_release_url(crate::updater::GITHUB_RELEASES_PAGE);
+            }
+        },
+    );
 
     if changed {
         *config_dirty = true;
