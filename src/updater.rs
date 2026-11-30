@@ -264,6 +264,59 @@ pub fn spawn_update_check(
         });
 }
 
+/// Polls GitHub Releases on startup and every 10 minutes using `If-None-Match` ETag caching.
+pub fn spawn_release_listener(
+    current_version: &'static str,
+    initial_delay: Duration,
+    tx: mpsc::Sender<UpdateWorkerMsg>,
+    wake: std::sync::Arc<dyn Fn() + Send + Sync>,
+) {
+    let _ = std::thread::Builder::new()
+        .name("liebert-release-listener".to_owned())
+        .stack_size(256 * 1024)
+        .spawn(move || {
+            if !initial_delay.is_zero() {
+                std::thread::sleep(initial_delay);
+            }
+            let agent: ureq::Agent = ureq::Agent::config_builder()
+                .timeout_global(Some(Duration::from_secs(10)))
+                .http_status_as_error(false)
+                .build()
+                .into();
+            let mut etag: Option<String> = None;
+            loop {
+                let mut req = agent
+                    .get(GITHUB_RELEASES_API)
+                    .header(
+                        "User-Agent",
+                        &format!("LiebertDynamicIsland/{current_version}"),
+                    )
+                    .header("Accept", "application/vnd.github+json");
+                if let Some(tag) = &etag {
+                    req = req.header("If-None-Match", tag);
+                }
+                if let Ok(mut resp) = req.call() {
+                    let status = resp.status().as_u16();
+                    if status == 200 {
+                        if let Some(new_etag) =
+                            resp.headers().get("etag").and_then(|v| v.to_str().ok())
+                        {
+                            etag = Some(new_etag.to_owned());
+                        }
+                        if let Ok(body) = resp.body_mut().read_to_string() {
+                            let outcome = parse_release_json(&body, current_version);
+                            if tx.send(UpdateWorkerMsg::Checked(outcome)).is_err() {
+                                return;
+                            }
+                            wake();
+                        }
+                    }
+                }
+                std::thread::sleep(Duration::from_secs(600));
+            }
+        });
+}
+
 pub fn spawn_update_install(
     info: UpdateReleaseInfo,
     tx: mpsc::Sender<UpdateWorkerMsg>,

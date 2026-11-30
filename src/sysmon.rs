@@ -30,6 +30,10 @@ pub struct SystemMetrics {
     pub net_down_bps: u64,
     pub net_up_bps: u64,
     pub battery: Option<BatteryInfo>,
+    pub os_name: String,
+    pub cpu_cores: u16,
+    pub cpu_threads: u16,
+    pub uptime_secs: u64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -50,6 +54,19 @@ pub fn format_speed_bps(bps: u64) -> String {
         format!("{}K", bps / 1024)
     } else {
         format!("{bps}B")
+    }
+}
+
+pub fn format_uptime(secs: u64) -> String {
+    let days = secs / 86_400;
+    let hours = (secs % 86_400) / 3600;
+    let mins = (secs % 3600) / 60;
+    if days > 0 {
+        format!("{days}d {hours}h {mins}m")
+    } else if hours > 0 {
+        format!("{hours}h {mins}m")
+    } else {
+        format!("{mins}m")
     }
 }
 
@@ -606,6 +623,15 @@ mod imp {
                 net_down_bps,
                 net_up_bps,
                 battery: read_battery(),
+                os_name: "Windows".to_owned(),
+                cpu_cores: std::thread::available_parallelism()
+                    .map(|n| n.get() as u16)
+                    .unwrap_or(0),
+                cpu_threads: std::thread::available_parallelism()
+                    .map(|n| n.get() as u16)
+                    .unwrap_or(0),
+                uptime_secs: unsafe { windows::Win32::System::SystemInformation::GetTickCount64() }
+                    / 1000,
             }
         }
     }
@@ -646,6 +672,18 @@ mod imp {
         pub fn sample(&mut self, collect_disk: bool, collect_net: bool) -> SystemMetrics {
             let mut out = SystemMetrics {
                 battery: read_battery(),
+                os_name: "Linux".to_owned(),
+                cpu_cores: std::thread::available_parallelism()
+                    .map(|n| n.get() as u16)
+                    .unwrap_or(0),
+                cpu_threads: std::thread::available_parallelism()
+                    .map(|n| n.get() as u16)
+                    .unwrap_or(0),
+                uptime_secs: std::fs::read_to_string("/proc/uptime")
+                    .ok()
+                    .and_then(|s| s.split_whitespace().next()?.parse::<f64>().ok())
+                    .map(|v| v as u64)
+                    .unwrap_or(0),
                 ..Default::default()
             };
 

@@ -76,6 +76,7 @@ pub enum ControlsCommand {
     CaptureArea,
     CaptureFullscreen,
     StartRecording { area: bool },
+    RecorderDownloadFinished { area: bool, result: Result<String, String> },
     StopRecording,
     SetRecordMic(bool),
     SetRecordOutput(bool),
@@ -91,17 +92,19 @@ impl ControlsHandle {
     pub fn spawn(on_wake: Arc<dyn Fn() + Send + Sync>) -> Self {
         let (cmd_tx, cmd_rx) = mpsc::channel::<ControlsCommand>();
         let (snap_tx, snap_rx) = mpsc::channel::<SystemControlsSnapshot>();
+        let worker_cmd_tx = cmd_tx.clone();
 
         let _ = std::thread::Builder::new()
             .name("os-controls".to_owned())
             .stack_size(256 * 1024)
-            .spawn(move || controls_worker_loop(cmd_rx, snap_tx, on_wake));
+            .spawn(move || controls_worker_loop(worker_cmd_tx, cmd_rx, snap_tx, on_wake));
 
         Self { cmd_tx, snap_rx }
     }
 }
 
 fn controls_worker_loop(
+    cmd_tx: mpsc::Sender<ControlsCommand>,
     cmd_rx: mpsc::Receiver<ControlsCommand>,
     snap_tx: mpsc::Sender<SystemControlsSnapshot>,
     on_wake: Arc<dyn Fn() + Send + Sync>,
@@ -113,6 +116,7 @@ fn controls_worker_loop(
     let mut snapshot = SystemControlsSnapshot::default();
     let mut backend = PlatformControlsState::new();
     let mut recording_child: Option<std::process::Child> = None;
+    let mut downloading_recorder = false;
 
     refresh_all(&mut backend, &mut snapshot, false);
     let _ = snap_tx.send(snapshot.clone());
@@ -217,8 +221,46 @@ fn controls_worker_loop(
                         } else {
                             "Recording started".to_owned()
                         });
+                    } else if !downloading_recorder {
+                        downloading_recorder = true;
+                        snapshot.status_message =
+                            Some("No recorder found — downloading ffmpeg...".to_owned());
+                        let _ = snap_tx.send(snapshot.clone());
+                        on_wake();
+                        let tx_dl = cmd_tx.clone();
+                        let _ = std::thread::Builder::new()
+                            .name("ffmpeg-download".to_owned())
+                            .stack_size(256 * 1024)
+                            .spawn(move || {
+                                let res = download_ffmpeg_backend();
+                                let _ = tx_dl.send(ControlsCommand::RecorderDownloadFinished {
+                                    area,
+                                    result: res,
+                                });
+                            });
                     } else {
-                        snapshot.status_message = Some("No recorder backend found".to_owned());
+                        snapshot.status_message =
+                            Some("Still downloading ffmpeg recorder backend...".to_owned());
+                    }
+                }
+                ControlsCommand::RecorderDownloadFinished { area, result } => {
+                    downloading_recorder = false;
+                    match result {
+                        Ok(path) => {
+                            if let Some(child) = start_recording(&snapshot, area) {
+                                recording_child = Some(child);
+                                snapshot.recording = true;
+                                snapshot.recording_area = area;
+                                snapshot.status_message =
+                                    Some(format!("Recorder ready ({path}), recording started"));
+                            } else {
+                                snapshot.status_message =
+                                    Some(format!("Downloaded {path}, click Record to start"));
+                            }
+                        }
+                        Err(err) => {
+                            snapshot.status_message = Some(format!("Recorder download failed: {err}"));
+                        }
                     }
                 }
                 ControlsCommand::StopRecording => {
@@ -272,6 +314,111 @@ fn controls_worker_loop(
             let _ = snap_tx.send(snapshot.clone());
             on_wake();
         }
+    }
+}
+
+fn app_bin_dir() -> std::path::PathBuf {
+    directories::ProjectDirs::from("com", "liebert", "dynamic-island")
+        .map(|d| d.data_local_dir().join("bin"))
+        .unwrap_or_else(|| std::path::PathBuf::from("bin"))
+}
+
+fn download_ffmpeg_backend() -> Result<String, String> {
+    let bin_dir = app_bin_dir();
+    std::fs::create_dir_all(&bin_dir).map_err(|e| format!("create bin dir: {e}"))?;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(180)))
+        .build()
+        .into();
+
+    #[cfg(windows)]
+    {
+        use std::io::Write;
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let url = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
+        let zip_path = bin_dir.join("ffmpeg-download.zip");
+        let extract_dir = bin_dir.join("ffmpeg-extract");
+        let mut resp = agent
+            .get(url)
+            .header("User-Agent", concat!("LiebertDynamicIsland/", env!("CARGO_PKG_VERSION")))
+            .call()
+            .map_err(|e| format!("GET ffmpeg: {e}"))?;
+        let mut reader = resp.body_mut().as_reader();
+        let mut file = std::fs::File::create(&zip_path).map_err(|e| format!("create zip: {e}"))?;
+        std::io::copy(&mut reader, &mut file).map_err(|e| format!("write zip: {e}"))?;
+        file.flush().map_err(|e| format!("flush zip: {e}"))?;
+        drop(file);
+
+        let _ = std::fs::remove_dir_all(&extract_dir);
+        let script = format!(
+            "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force; $exe = Get-ChildItem -Path '{}' -Filter 'ffmpeg.exe' -Recurse | Select-Object -First 1; if ($exe) {{ Copy-Item $exe.FullName '{}' -Force }}",
+            zip_path.display(),
+            extract_dir.display(),
+            extract_dir.display(),
+            bin_dir.join("ffmpeg.exe").display(),
+        );
+        let status = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .map_err(|e| format!("extract ffmpeg: {e}"))?;
+        let _ = std::fs::remove_file(&zip_path);
+        let _ = std::fs::remove_dir_all(&extract_dir);
+        let dest = bin_dir.join("ffmpeg.exe");
+        if status.success() && dest.is_file() {
+            return Ok(dest.to_string_lossy().into_owned());
+        }
+        Err("ffmpeg.exe not found in archive".to_owned())
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::PermissionsExt;
+        let url = "https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz";
+        let tar_path = bin_dir.join("ffmpeg-download.tar.xz");
+        let extract_dir = bin_dir.join("ffmpeg-extract");
+        let mut resp = agent
+            .get(url)
+            .header("User-Agent", concat!("LiebertDynamicIsland/", env!("CARGO_PKG_VERSION")))
+            .call()
+            .map_err(|e| format!("GET ffmpeg: {e}"))?;
+        let mut reader = resp.body_mut().as_reader();
+        let mut file = std::fs::File::create(&tar_path).map_err(|e| format!("create tar: {e}"))?;
+        std::io::copy(&mut reader, &mut file).map_err(|e| format!("write tar: {e}"))?;
+        file.flush().map_err(|e| format!("flush tar: {e}"))?;
+        drop(file);
+
+        let _ = std::fs::remove_dir_all(&extract_dir);
+        std::fs::create_dir_all(&extract_dir).map_err(|e| format!("mkdir extract: {e}"))?;
+        let status = std::process::Command::new("tar")
+            .args([
+                "-xJf",
+                &tar_path.to_string_lossy(),
+                "-C",
+                &extract_dir.to_string_lossy(),
+                "--strip-components=1",
+            ])
+            .status()
+            .map_err(|e| format!("tar extract: {e}"))?;
+        let _ = std::fs::remove_file(&tar_path);
+        let extracted = extract_dir.join("ffmpeg");
+        let dest = bin_dir.join("ffmpeg");
+        if status.success() && extracted.is_file() {
+            std::fs::rename(&extracted, &dest).map_err(|e| format!("move ffmpeg: {e}"))?;
+            let _ = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755));
+            let _ = std::fs::remove_dir_all(&extract_dir);
+            return Ok(dest.to_string_lossy().into_owned());
+        }
+        let _ = std::fs::remove_dir_all(&extract_dir);
+        Err("ffmpeg binary not found in archive".to_owned())
+    }
+
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = (bin_dir, agent);
+        Err("Auto-download is only supported on Windows and Linux".to_owned())
     }
 }
 
@@ -1032,6 +1179,7 @@ mod linux_ctrl {
     }
 
     pub fn capture_area(snap: &mut SystemControlsSnapshot) {
+        std::thread::sleep(Duration::from_millis(180));
         let dir = std::env::var_os("XDG_PICTURES_DIR")
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Pictures")))
@@ -1154,6 +1302,7 @@ mod linux_ctrl {
     }
 
     pub fn capture_fullscreen(snap: &mut SystemControlsSnapshot) {
+        std::thread::sleep(Duration::from_millis(180));
         let path = stamp_file("Screenshot", "png");
         let path_s = path.to_string_lossy().into_owned();
         if std::env::var_os("WAYLAND_DISPLAY").is_some()
@@ -2103,6 +2252,7 @@ mod windows_ctrl {
     }
 
     pub fn capture_area(snap: &mut SystemControlsSnapshot) {
+        std::thread::sleep(Duration::from_millis(180));
         let rc = unsafe {
             ShellExecuteW(
                 Some(HWND::default()),
@@ -2120,9 +2270,16 @@ mod windows_ctrl {
         }
     }
 
-    fn has_cmd(bin: &str) -> bool {
-        std::env::var_os("PATH")
-            .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(bin).is_file()))
+    fn find_ffmpeg() -> Option<std::path::PathBuf> {
+        let local = super::app_bin_dir().join("ffmpeg.exe");
+        if local.is_file() {
+            return Some(local);
+        }
+        std::env::var_os("PATH").and_then(|paths| {
+            std::env::split_paths(&paths)
+                .map(|dir| dir.join("ffmpeg.exe"))
+                .find(|p| p.is_file())
+        })
     }
 
     fn recording_path() -> String {
@@ -2141,6 +2298,7 @@ mod windows_ctrl {
     }
 
     pub fn capture_fullscreen(snap: &mut SystemControlsSnapshot) {
+        std::thread::sleep(Duration::from_millis(180));
         let dir = std::env::var_os("USERPROFILE")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| std::path::PathBuf::from("."))
@@ -2173,9 +2331,7 @@ mod windows_ctrl {
     }
 
     pub fn start_recording(snap: &SystemControlsSnapshot, _area: bool) -> Option<Child> {
-        if !has_cmd("ffmpeg") {
-            return None;
-        }
+        let ffmpeg_bin = find_ffmpeg()?;
         // shortcut: Windows area recording uses fullscreen gdigrab, upgrade when Graphics Capture is available.
         let path = recording_path();
         let mut args = vec![
@@ -2211,7 +2367,7 @@ mod windows_ctrl {
             "ultrafast".to_owned(),
             path,
         ]);
-        let mut command = Command::new("ffmpeg");
+        let mut command = Command::new(ffmpeg_bin);
         command
             .args(&args)
             .stdin(Stdio::null())

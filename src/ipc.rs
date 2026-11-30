@@ -137,6 +137,7 @@ pub struct DaemonSnapshot {
     pub test_notification: bool,
 }
 
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum DaemonToUi {
     Snapshot(Box<DaemonSnapshot>),
@@ -158,6 +159,7 @@ pub enum DaemonToUi {
     Shutdown,
 }
 
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum UiToDaemon {
     MediaCommand(MediaCommand),
