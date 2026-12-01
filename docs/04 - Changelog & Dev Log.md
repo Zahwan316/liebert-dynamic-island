@@ -8,6 +8,19 @@ tags:
 
 # 04 - Changelog & Dev Log
 
+## 2026-12-02
+
+### Changed (v0.3.7)
+
+- `src/ui/icons.rs`, `src/platform/{windows_settings,wayland_settings}.rs`: **Unified Token & Icon Family** — menambah konstanta ritme spasial 4px (`SP_1..SP_6`), `NeutralRamp::of(is_light)`, serta varian `IconKind::{Sliders, Clock, Minimize, Maximize, Restore}` dengan bobot stroke seragam (`clamp(1.35, 1.75)`) dan perbaikan pasangan ikon (`SettingsTab::Appearance -> Monitor`, `SettingsTab::Features -> Sliders`); tombol CSD Windows (`"_"`, `"[ ]"`, `"X"`) dan Wayland (`"X"`) diganti tombol vektor `icon_button`.
+- `src/ui/settings.rs`: **Redesign UI Settings Penuh** — mengganti grid kartu bento tinggi-tetap, kartu header ganda, jam pojok sidebar, efek stipple/blob kaca `paint_settings_material_backdrop`, chip `"NEW"`, serta lencana `"DONE"`/`"ACTIVE"` dengan rel kiri `164 px`, komponen `settings_section`, `setting_row`, `settings_switch`, slider matte kustom + readout tabular `monospace`, serta `segmented_bar` left-to-right di seluruh 9 tab Settings sambil menjaga UI 100% borderless (`Stroke::NONE`) serta mode Light/Dark + 50 preset + Custom Presets.
+- `src/ui/mod.rs`, `src/config.rs`: **Redesign Notifikasi Pill/Expanded, Tabs Non-Excluded & Ease-Out Motion** — merapikan popup notifikasi `render_compact`, `render_expanded`, dan `render_notifications_tab` (menghapus pill badge warna aplikasi `app_brand_color` dan frame bertingkat agar tipografi pesan bersih); menata ulang tab `Overview` (hero Clock + Media/Jadwal asimetris + strip utilitas bawah bebas ALL-CAPS), `Todo`, `Calendar`, `Controls` (satu aksen tema aktif), `Screenshot`, `Discord` (`Voice members` + dot vektor pengganti `"●"`), dan `Battery`; serta menyetel transisi `step_spring` (`zeta = 1.0`) tanpa overshoot bounce dan menghapus glow idle maskot di luar pemutaran media. Tab overlay **`Music` (Lyric)**, **`Pomodoro` (Timer)**, dan **`System`** (+ `src/ui/taskbar.rs`) dibiarkan utuh sesuai permintaan.
+- `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`, `CHANGELOG.md`: Versi dinaikkan **`0.3.6 → 0.3.7`**; AppImage, tar.gz, dan bundel AUR dibangun ulang. Lihat [[03 - Catatan Rapat & Keputusan]] (ADR-044).
+
+### Measured (v0.3.7)
+
+- `cargo test` **103 passed** (`cargo fmt --all` dan `cargo clippy --all-targets -- -D warnings` bersih; inspeksi visual screenshot `--settings` dan `--demo` di `wayland-1` tanpa overflow/pembalikan RTL). Pengukuran RAM Wayland `--release` (`/proc/<pid>/smaps_rollup`, 4 sampel): Settings `--settings` **`19,020 kB` RSS / `13,800 kB` PSS** (`11,548 kB` Private_Dirty — turun dari `19,940 kB` RSS / `14,775 kB` PSS pada `v0.3.5`), overlay `--demo` **`19,504 kB` RSS / `15,237 kB` PSS** (`14,280 kB` Private_Dirty). Target `< 10 MB` tetap belum tercapai (halaman biner + `Private_Dirty`) dan tercatat sebagai utang teknis; build & installer Windows diverifikasi oleh GitHub Actions. Lihat [[01 - Arsitektur & Spesifikasi]] dan [[02 - Daftar Tugas & Backlog]].
+
 ## 2026-12-01
 
 ### Fixed (v0.3.6)

@@ -6,6 +6,69 @@ use egui::{
 
 pub const SETTINGS_WINDOW_TITLE: &str = "Liebert Dynamic Island — Settings";
 
+/// Strict 4px spatial rhythm tokens shared across overlay tabs, popups, and Settings.
+#[allow(dead_code)]
+pub const SP_1: f32 = 4.0;
+#[allow(dead_code)]
+pub const SP_2: f32 = 8.0;
+#[allow(dead_code)]
+pub const SP_3: f32 = 12.0;
+#[allow(dead_code)]
+pub const SP_4: f32 = 16.0;
+#[allow(dead_code)]
+pub const SP_5: f32 = 20.0;
+#[allow(dead_code)]
+pub const SP_6: f32 = 24.0;
+
+#[derive(Debug, Clone, Copy)]
+pub struct NeutralRamp {
+    pub base: Color32,
+    pub rail_rgb: [u8; 3],
+    pub surface: Color32,
+    pub surface_2: Color32,
+    pub surface_hover: Color32,
+    pub window: Color32,
+    pub text_strong: Color32,
+    pub text: Color32,
+    pub text_muted: Color32,
+    pub text_subtle: Color32,
+    pub tint_rgb: [u8; 3],
+}
+
+impl NeutralRamp {
+    pub const fn of(is_light: bool) -> Self {
+        if is_light {
+            Self {
+                base: Color32::from_rgb(245, 246, 248),
+                rail_rgb: [237, 239, 243],
+                surface: Color32::WHITE,
+                surface_2: Color32::from_rgb(236, 239, 244),
+                surface_hover: Color32::from_rgb(224, 228, 236),
+                window: Color32::from_rgb(252, 253, 255),
+                text_strong: Color32::from_rgb(17, 19, 24),
+                text: Color32::from_rgb(34, 38, 46),
+                text_muted: Color32::from_rgb(100, 107, 120),
+                text_subtle: Color32::from_rgb(138, 145, 158),
+                tint_rgb: [17, 19, 24],
+            }
+        } else {
+            Self {
+                base: Color32::from_rgb(13, 14, 16),
+                rail_rgb: [19, 20, 24],
+                surface: Color32::from_rgb(20, 21, 26),
+                surface_2: Color32::from_rgb(28, 30, 36),
+                surface_hover: Color32::from_rgb(38, 41, 49),
+                window: Color32::from_rgb(24, 26, 32),
+                text_strong: Color32::from_rgb(244, 245, 247),
+                text: Color32::from_rgb(218, 222, 230),
+                text_muted: Color32::from_rgb(142, 148, 160),
+                text_subtle: Color32::from_rgb(104, 110, 122),
+                tint_rgb: [255, 255, 255],
+            }
+        }
+    }
+}
+
 #[allow(dead_code)] // Subset used by overlay; full enum used by Settings UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsTab {
@@ -38,23 +101,23 @@ impl SettingsTab {
 
     pub fn subtitle(self) -> &'static str {
         match self {
-            Self::Appearance => "Island surface, glass material, mascot, clock & typography",
-            Self::Lyrics => "Media sync, karaoke highlight, romaji & translation",
-            Self::Features => "Auto-hide, fullscreen rules, notifications, Discord & Pomodoro",
-            Self::Updates => "GitHub Releases checks, auto-update & install",
-            Self::System => "OS startup & taskbar system monitor layout",
-            Self::Battery => "Device power telemetry & low-battery alerts",
-            Self::Todo => "Local quick checklist stored in todos.toml",
-            Self::Calendar => "Google Calendar secret .ics sync & upcoming schedule",
-            Self::About => "Version info, release changelogs, license & runtime profile",
+            Self::Appearance => "Layout, theme presets, mascot, clock",
+            Self::Lyrics => "Media sync, karaoke styling, translation",
+            Self::Features => "Notifications, fullscreen hiding, Discord, timer",
+            Self::Updates => "GitHub release checks and automatic installs",
+            Self::System => "OS startup and taskbar resource monitors",
+            Self::Battery => "Power status and low-battery alerts",
+            Self::Todo => "Local checklist stored in todos.toml",
+            Self::Calendar => "Secret .ics feed sync and upcoming schedule",
+            Self::About => "Version info, release notes, runtime profile",
         }
     }
 
     pub fn icon(self) -> IconKind {
         match self {
-            Self::Appearance => IconKind::Settings,
+            Self::Appearance => IconKind::Monitor,
             Self::Lyrics => IconKind::MusicNote,
-            Self::Features => IconKind::Timer,
+            Self::Features => IconKind::Sliders,
             Self::Updates => IconKind::ArrowDown,
             Self::System => IconKind::Cpu,
             Self::Battery => IconKind::Battery,
@@ -88,6 +151,8 @@ pub enum IconKind {
     TodoCheck,
     Calendar,
     Timer,
+    Clock,
+    Sliders,
     Battery,
     Bell,
     Controls,
@@ -108,6 +173,9 @@ pub enum IconKind {
     Repeat,
     RepeatOne,
     Close,
+    Minimize,
+    Maximize,
+    Restore,
     Dot,
     ChevronLeft,
     ChevronRight,
@@ -138,10 +206,26 @@ pub fn icon_button(
     let (rect, resp) = ui.allocate_exact_size(hit_size, Sense::click());
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
     if ui.is_rect_visible(rect) {
+        let dark_fg = color.r() < 120 && color.g() < 120 && color.b() < 120;
+        let tint_base = if dark_fg {
+            Color32::from_rgb(17, 19, 24)
+        } else {
+            Color32::WHITE
+        };
         let bg = if resp.is_pointer_button_down_on() {
-            Color32::from_rgba_unmultiplied(255, 255, 255, fill.a().saturating_add(28))
+            Color32::from_rgba_unmultiplied(
+                tint_base.r(),
+                tint_base.g(),
+                tint_base.b(),
+                fill.a().saturating_add(28),
+            )
         } else if resp.hovered() {
-            Color32::from_rgba_unmultiplied(255, 255, 255, fill.a().saturating_add(18))
+            Color32::from_rgba_unmultiplied(
+                tint_base.r(),
+                tint_base.g(),
+                tint_base.b(),
+                fill.a().saturating_add(16),
+            )
         } else {
             fill
         };
@@ -584,7 +668,8 @@ fn paint_mascot_inner(
 pub fn paint_icon(painter: &egui::Painter, rect: Rect, kind: IconKind, color: Color32) {
     let c = rect.center();
     let s = rect.width().min(rect.height());
-    let stroke_w = (s * 0.13).clamp(1.2, 2.4);
+    // Unified single-weight optical stroke across overlay controls, Settings nav, and window chrome.
+    let stroke_w = (s * 0.095).clamp(1.35, 1.75);
     let stroke = Stroke::new(stroke_w, color);
 
     match kind {
@@ -877,6 +962,39 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, kind: IconKind, color: Co
                 stroke,
             );
         }
+        IconKind::Minimize => {
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - s * 0.28, c.y + s * 0.08),
+                    Pos2::new(c.x + s * 0.28, c.y + s * 0.08),
+                ],
+                stroke,
+            );
+        }
+        IconKind::Maximize => {
+            let box_rect = Rect::from_center_size(c, Vec2::splat(s * 0.54));
+            painter.rect_stroke(
+                box_rect,
+                CornerRadius::same(1),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+        }
+        IconKind::Restore => {
+            let front = Rect::from_center_size(
+                Pos2::new(c.x - s * 0.07, c.y + s * 0.07),
+                Vec2::splat(s * 0.44),
+            );
+            let back_r = front.translate(Vec2::new(s * 0.14, -s * 0.14));
+            painter.line_segment([back_r.left_top(), back_r.right_top()], stroke);
+            painter.line_segment([back_r.right_top(), back_r.right_bottom()], stroke);
+            painter.rect_stroke(
+                front,
+                CornerRadius::same(1),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+        }
         IconKind::Settings => {
             let outer_r = s * 0.38;
             let inner_r = s * 0.17;
@@ -951,9 +1069,36 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, kind: IconKind, color: Co
             );
         }
         IconKind::Timer => {
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - s * 0.12, c.y - s * 0.42),
+                    Pos2::new(c.x + s * 0.12, c.y - s * 0.42),
+                ],
+                stroke,
+            );
+            painter.circle_stroke(Pos2::new(c.x, c.y + s * 0.04), s * 0.33, stroke);
+            painter.line_segment(
+                [
+                    Pos2::new(c.x, c.y + s * 0.04),
+                    Pos2::new(c.x + s * 0.16, c.y - s * 0.10),
+                ],
+                stroke,
+            );
+        }
+        IconKind::Clock => {
             painter.circle_stroke(c, s * 0.36, stroke);
-            painter.line_segment([c, Pos2::new(c.x, c.y - s * 0.22)], stroke);
-            painter.line_segment([c, Pos2::new(c.x + s * 0.16, c.y + s * 0.08)], stroke);
+            painter.line_segment([c, Pos2::new(c.x, c.y - s * 0.20)], stroke);
+            painter.line_segment([c, Pos2::new(c.x + s * 0.16, c.y + s * 0.04)], stroke);
+        }
+        IconKind::Sliders => {
+            let lx = c.x - s * 0.34;
+            let rx = c.x + s * 0.34;
+            for (dy, knob_t) in [(-0.24_f32, 0.32_f32), (0.0, 0.70), (0.24, 0.44)] {
+                let y = c.y + s * dy;
+                painter.line_segment([Pos2::new(lx, y), Pos2::new(rx, y)], stroke);
+                let kx = lx + (rx - lx) * knob_t;
+                painter.circle_filled(Pos2::new(kx, y), (s * 0.10).max(1.8), color);
+            }
         }
         IconKind::Bell => {
             let dome = Rect::from_center_size(
