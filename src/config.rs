@@ -44,8 +44,8 @@ impl KaraokeLyricMode {
     pub fn label(self) -> &'static str {
         match self {
             Self::Original => "Original",
-            Self::Romaji => "Romaji (when available)",
-            Self::Translate => "Translate (when available)",
+            Self::Romaji => "Romaji",
+            Self::Translate => "Translate",
         }
     }
 }
@@ -101,9 +101,9 @@ pub enum TaskbarFormat {
 impl TaskbarFormat {
     pub fn label(self) -> &'static str {
         match self {
-            Self::CompactText => "Compact Text",
-            Self::IconValue => "Icon + Value",
-            Self::MiniBar => "Mini Bar",
+            Self::CompactText => "Text",
+            Self::IconValue => "Icon",
+            Self::MiniBar => "Bar",
         }
     }
 }
@@ -119,9 +119,9 @@ pub enum TaskbarPosition {
 impl TaskbarPosition {
     pub fn label(self) -> &'static str {
         match self {
-            Self::LeftOfTray => "Left of Tray",
-            Self::RightOfTray => "Right of Tray",
-            Self::TopOfTaskbar => "Top of Taskbar",
+            Self::LeftOfTray => "Left",
+            Self::RightOfTray => "Right",
+            Self::TopOfTaskbar => "Top",
         }
     }
 }

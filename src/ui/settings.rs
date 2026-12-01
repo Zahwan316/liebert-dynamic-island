@@ -20,7 +20,10 @@ use crate::config::{
 use crate::platform::light::{self as platform_light, InstalledFont};
 use crate::todo::TodoStore;
 pub use crate::ui::icons::SETTINGS_WINDOW_TITLE;
-use crate::ui::icons::{IconKind, SettingsTab, icon_button, paint_icon, paint_mascot};
+use crate::ui::icons::{
+    IconKind, NeutralRamp, SP_1, SP_2, SP_3, SP_4, SP_6, SettingsTab, icon_button, paint_icon,
+    paint_mascot,
+};
 use crate::ui::paint_slider_shape;
 use crate::updater::{
     UpdateCheckOutcome, UpdateInstallAction, UpdateReleaseInfo, UpdateWorkerMsg, open_release_url,
@@ -48,38 +51,21 @@ struct SettingsPalette {
 
 impl SettingsPalette {
     fn from_mode(is_light: bool) -> Self {
-        if is_light {
-            Self {
-                is_light: true,
-                panel_solid: Color32::from_rgb(242, 244, 249),
-                window_fill: Color32::from_rgb(250, 251, 254),
-                card_bg: Color32::from_rgba_unmultiplied(255, 255, 255, 240),
-                subcard_bg: Color32::from_rgb(233, 237, 245),
-                rail_bg_rgb: [255, 255, 255],
-                widget_inactive: Color32::from_rgb(228, 232, 241),
-                widget_hovered: Color32::from_rgb(214, 220, 233),
-                text: Color32::from_rgb(26, 30, 42),
-                text_strong: Color32::from_rgb(16, 18, 26),
-                muted: Color32::from_rgb(92, 100, 118),
-                subtle: Color32::from_rgb(120, 128, 145),
-                tint_rgb: [20, 26, 40],
-            }
-        } else {
-            Self {
-                is_light: false,
-                panel_solid: Color32::from_rgb(14, 15, 19),
-                window_fill: Color32::from_rgb(22, 24, 30),
-                card_bg: Color32::from_rgba_unmultiplied(19, 21, 28, 236),
-                subcard_bg: Color32::from_rgb(26, 28, 36),
-                rail_bg_rgb: [19, 20, 26],
-                widget_inactive: Color32::from_rgb(31, 33, 41),
-                widget_hovered: Color32::from_rgb(44, 47, 58),
-                text: Color32::from_rgb(232, 236, 244),
-                text_strong: Color32::WHITE,
-                muted: Color32::from_rgb(154, 160, 174),
-                subtle: Color32::from_rgb(138, 144, 158),
-                tint_rgb: [255, 255, 255],
-            }
+        let ramp = NeutralRamp::of(is_light);
+        Self {
+            is_light,
+            panel_solid: ramp.base,
+            window_fill: ramp.window,
+            card_bg: ramp.surface,
+            subcard_bg: ramp.surface_2,
+            rail_bg_rgb: ramp.rail_rgb,
+            widget_inactive: ramp.surface_2,
+            widget_hovered: ramp.surface_hover,
+            text: ramp.text,
+            text_strong: ramp.text_strong,
+            muted: ramp.text_muted,
+            subtle: ramp.text_subtle,
+            tint_rgb: ramp.tint_rgb,
         }
     }
 
@@ -90,7 +76,7 @@ impl SettingsPalette {
     fn tint(&self, alpha: u8) -> Color32 {
         let [r, g, b] = self.tint_rgb;
         let a = if self.is_light {
-            alpha.saturating_add(6)
+            alpha.saturating_add(4)
         } else {
             alpha
         };
@@ -100,7 +86,7 @@ impl SettingsPalette {
     fn contrast_on(&self, bg: Color32) -> Color32 {
         let lum = 0.299 * f32::from(bg.r()) + 0.587 * f32::from(bg.g()) + 0.114 * f32::from(bg.b());
         if lum >= 145.0 {
-            Color32::from_rgb(18, 22, 30)
+            Color32::from_rgb(17, 19, 24)
         } else {
             Color32::WHITE
         }
@@ -113,9 +99,16 @@ impl SettingsPalette {
         if self.is_light && lum > 150.0 {
             let mix = ((lum - 135.0) / 120.0).clamp(0.25, 0.58);
             Color32::from_rgb(
-                ((f32::from(accent[0]) * (1.0 - mix)) + 20.0 * mix).round() as u8,
-                ((f32::from(accent[1]) * (1.0 - mix)) + 26.0 * mix).round() as u8,
-                ((f32::from(accent[2]) * (1.0 - mix)) + 40.0 * mix).round() as u8,
+                ((f32::from(accent[0]) * (1.0 - mix)) + 17.0 * mix).round() as u8,
+                ((f32::from(accent[1]) * (1.0 - mix)) + 19.0 * mix).round() as u8,
+                ((f32::from(accent[2]) * (1.0 - mix)) + 24.0 * mix).round() as u8,
+            )
+        } else if !self.is_light && lum < 72.0 {
+            let mix = ((72.0 - lum) / 72.0).clamp(0.2, 0.5);
+            Color32::from_rgb(
+                (f32::from(accent[0]) + (244.0 - f32::from(accent[0])) * mix).round() as u8,
+                (f32::from(accent[1]) + (245.0 - f32::from(accent[1])) * mix).round() as u8,
+                (f32::from(accent[2]) + (247.0 - f32::from(accent[2])) * mix).round() as u8,
             )
         } else {
             Color32::from_rgb(accent[0], accent[1], accent[2])
@@ -129,38 +122,16 @@ fn is_light_settings(config: &Config) -> bool {
 
 fn setting_overview(ui: &mut egui::Ui, text: &str) {
     let pal = SettingsPalette::of(ui);
-    ui.add(egui::Label::new(RichText::new(text).size(10.0).color(pal.muted)).wrap());
+    ui.add(egui::Label::new(RichText::new(text).size(11.0).color(pal.subtle)).wrap());
 }
 
 fn setting_field_header(ui: &mut egui::Ui, title: &str, desc: &str) {
     let pal = SettingsPalette::of(ui);
-    ui.add_space(4.0);
-    ui.label(RichText::new(title).size(11.5).strong().color(pal.text));
+    ui.add_space(SP_1);
+    ui.label(RichText::new(title).size(12.0).color(pal.text_strong));
     if !desc.is_empty() {
         setting_overview(ui, desc);
     }
-}
-
-fn setting_new_badge(ui: &mut egui::Ui, text: &str, color: Color32) {
-    let pal = SettingsPalette::of(ui);
-    let bg = Color32::from_rgba_unmultiplied(
-        color.r(),
-        color.g(),
-        color.b(),
-        if pal.is_light { 215 } else { 52 },
-    );
-    let fg = if pal.is_light {
-        pal.contrast_on(color)
-    } else {
-        Color32::WHITE
-    };
-    egui::Frame::new()
-        .fill(bg)
-        .corner_radius(CornerRadius::same(5))
-        .inner_margin(egui::Margin::symmetric(5, 1))
-        .show(ui, |ui| {
-            ui.label(RichText::new(text).size(8.5).strong().color(fg));
-        });
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -451,242 +422,342 @@ fn shared_settings_state() -> &'static Arc<Mutex<Option<DeferredSettingsState>>>
 
 pub(crate) fn settings_panel_fill(config: &Config) -> Color32 {
     let wayland_alpha = cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some();
-    if is_light_settings(config) {
-        return match config.background_material {
-            BackgroundMaterial::Solid => Color32::from_rgb(242, 244, 249),
-            BackgroundMaterial::Acrylic => {
-                if wayland_alpha {
-                    Color32::from_rgba_unmultiplied(240, 243, 249, 232)
-                } else {
-                    Color32::from_rgb(240, 243, 249)
-                }
-            }
-            BackgroundMaterial::FrostedGlass => {
-                if wayland_alpha {
-                    Color32::from_rgba_unmultiplied(238, 242, 250, 224)
-                } else {
-                    Color32::from_rgb(238, 242, 250)
-                }
-            }
-            BackgroundMaterial::LiquidGlass => {
-                if wayland_alpha {
-                    Color32::from_rgba_unmultiplied(236, 241, 250, 218)
-                } else {
-                    Color32::from_rgb(236, 241, 250)
-                }
-            }
-            BackgroundMaterial::Glassmorphism => {
-                if wayland_alpha {
-                    Color32::from_rgba_unmultiplied(238, 242, 250, 222)
-                } else {
-                    Color32::from_rgb(238, 242, 250)
-                }
-            }
-        };
+    let pal = SettingsPalette::from_mode(is_light_settings(config));
+    let base = pal.panel_solid;
+    if !wayland_alpha {
+        return base;
     }
-    match config.background_material {
-        BackgroundMaterial::Solid => Color32::from_rgb(14, 15, 19),
-        BackgroundMaterial::Acrylic => {
-            if wayland_alpha {
-                Color32::from_rgba_unmultiplied(15, 17, 23, 224)
-            } else {
-                Color32::from_rgb(16, 18, 24)
-            }
-        }
-        BackgroundMaterial::FrostedGlass => {
-            if wayland_alpha {
-                Color32::from_rgba_unmultiplied(20, 24, 33, 214)
-            } else {
-                Color32::from_rgb(20, 24, 33)
-            }
-        }
-        BackgroundMaterial::LiquidGlass => {
-            if wayland_alpha {
-                Color32::from_rgba_unmultiplied(13, 16, 24, 206)
-            } else {
-                Color32::from_rgb(14, 17, 26)
-            }
-        }
-        BackgroundMaterial::Glassmorphism => {
-            if wayland_alpha {
-                Color32::from_rgba_unmultiplied(16, 18, 28, 212)
-            } else {
-                Color32::from_rgb(16, 18, 28)
-            }
-        }
-    }
+    let alpha = match config.background_material {
+        BackgroundMaterial::Solid => 255,
+        BackgroundMaterial::Acrylic => 236,
+        BackgroundMaterial::FrostedGlass => 228,
+        BackgroundMaterial::LiquidGlass => 220,
+        BackgroundMaterial::Glassmorphism => 224,
+    };
+    Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), alpha)
 }
 
 fn paint_settings_material_backdrop(ui: &egui::Ui, config: &Config) {
-    let rect = ui.max_rect().expand(10.0);
-    let painter = ui.painter();
-    let [ar, ag, ab] = config.accent_color;
+    // Keep surface backdrop calm and matte; translucent materials only add a hairline top sheen.
     let light = is_light_settings(config);
-    match config.background_material {
-        BackgroundMaterial::Solid => {}
-        BackgroundMaterial::Acrylic => {
-            painter.circle_filled(
-                Pos2::new(
-                    rect.left() + rect.width() * 0.20,
-                    rect.top() + rect.height() * 0.18,
-                ),
-                rect.width() * 0.34,
-                Color32::from_rgba_unmultiplied(ar, ag, ab, if light { 22 } else { 16 }),
-            );
-            // Coarse acrylic micro-grain (step=48) keeps CPU/vertex load tiny when maximized.
-            let step = 48.0;
-            let mut y = rect.top() + 12.0;
-            let mut row = 0u32;
-            let dot_col = if light {
-                Color32::from_rgba_unmultiplied(24, 32, 48, 8)
-            } else {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 7)
-            };
-            while y < rect.bottom() {
-                let mut x = rect.left() + if row.is_multiple_of(2) { 10.0 } else { 34.0 };
-                while x < rect.right() {
-                    painter.rect_filled(
-                        Rect::from_min_size(Pos2::new(x, y), Vec2::splat(1.2)),
-                        CornerRadius::ZERO,
-                        dot_col,
-                    );
-                    x += step;
-                }
-                row += 1;
-                y += step;
-            }
-        }
-        BackgroundMaterial::FrostedGlass => {
-            let top_band = Rect::from_min_max(
-                rect.min,
-                Pos2::new(rect.right(), rect.top() + rect.height() * 0.45),
-            );
-            painter.rect_filled(
-                top_band,
-                CornerRadius::ZERO,
-                Color32::from_rgba_unmultiplied(210, 224, 248, if light { 26 } else { 12 }),
-            );
-            painter.circle_filled(
-                Pos2::new(
-                    rect.right() - rect.width() * 0.18,
-                    rect.top() + rect.height() * 0.24,
-                ),
-                rect.width() * 0.30,
-                Color32::from_rgba_unmultiplied(ar, ag, ab, 18),
-            );
-        }
-        BackgroundMaterial::LiquidGlass => {
-            let top_sheen = Rect::from_min_max(
-                rect.min,
-                Pos2::new(rect.right(), rect.top() + rect.height() * 0.34),
-            );
-            painter.rect_filled(
-                top_sheen,
-                CornerRadius::ZERO,
-                Color32::from_rgba_unmultiplied(255, 255, 255, if light { 40 } else { 16 }),
-            );
-            painter.circle_filled(
-                Pos2::new(rect.left() + rect.width() * 0.25, rect.top() + 18.0),
-                rect.width() * 0.28,
-                Color32::from_rgba_unmultiplied(ar, ag, ab, 24),
-            );
-            painter.circle_filled(
-                Pos2::new(rect.right() - rect.width() * 0.22, rect.bottom() - 24.0),
-                rect.width() * 0.24,
-                Color32::from_rgba_unmultiplied(150, 200, 255, if light { 28 } else { 16 }),
-            );
-        }
-        BackgroundMaterial::Glassmorphism => {
-            painter.circle_filled(
-                Pos2::new(
-                    rect.left() + rect.width() * 0.22,
-                    rect.top() + rect.height() * 0.20,
-                ),
-                rect.width() * 0.34,
-                Color32::from_rgba_unmultiplied(ar, ag, ab, 28),
-            );
-            painter.circle_filled(
-                Pos2::new(
-                    rect.right() - rect.width() * 0.20,
-                    rect.bottom() - rect.height() * 0.22,
-                ),
-                rect.width() * 0.32,
-                Color32::from_rgba_unmultiplied(110, 175, 255, 22),
-            );
-            painter.rect_filled(
-                rect,
-                CornerRadius::ZERO,
-                if light {
-                    Color32::from_rgba_unmultiplied(248, 250, 255, 42)
-                } else {
-                    Color32::from_rgba_unmultiplied(10, 12, 18, 56)
-                },
-            );
-        }
+    if matches!(
+        config.background_material,
+        BackgroundMaterial::FrostedGlass | BackgroundMaterial::LiquidGlass
+    ) {
+        let rect = ui.max_rect();
+        let top_sheen = Rect::from_min_max(
+            rect.min,
+            Pos2::new(rect.right(), (rect.top() + 56.0).min(rect.bottom())),
+        );
+        ui.painter().rect_filled(
+            top_sheen,
+            CornerRadius::ZERO,
+            Color32::from_rgba_unmultiplied(255, 255, 255, if light { 18 } else { 6 }),
+        );
     }
 }
 
-fn bento_card(
+/// Matte borderless section block on the 4px spatial grid (`12px` radius, `16x12` inner margin).
+fn settings_section(
     ui: &mut egui::Ui,
-    width: f32,
-    min_height: f32,
-    _accent: [u8; 3],
     title: &str,
-    badge: Option<(&str, Color32)>,
+    right_note: Option<(&str, Color32)>,
     add_contents: impl FnOnce(&mut egui::Ui),
 ) {
     let pal = SettingsPalette::of(ui);
-    let w = width.max(160.0);
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(title)
+                .size(12.5)
+                .strong()
+                .color(pal.text_strong),
+        );
+        if let Some((note, col)) = right_note {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(RichText::new(note).size(11.0).monospace().color(col));
+            });
+        }
+    });
+    ui.add_space(SP_1);
     let frame = egui::Frame::new()
         .fill(pal.card_bg)
-        .corner_radius(CornerRadius::same(13))
-        .inner_margin(egui::Margin::same(11));
-    ui.allocate_ui_with_layout(
-        Vec2::new(w, min_height),
-        egui::Layout::top_down(egui::Align::Min),
-        |ui| {
-            frame.show(ui, |ui| {
-                let inner_w = (w - 24.0).max(120.0);
-                ui.set_min_width(inner_w);
-                ui.set_max_width(inner_w);
-                if min_height > 24.0 {
-                    ui.set_min_height((min_height - 24.0).max(20.0));
-                }
-                ui.label(
-                    RichText::new(title)
-                        .strong()
-                        .size(12.5)
-                        .color(pal.text_strong),
-                );
-                if let Some((subtitle, badge_col)) = badge {
-                    let b_col = if pal.is_light {
-                        pal.readable_accent([badge_col.r(), badge_col.g(), badge_col.b()])
-                    } else {
-                        badge_col
-                    };
-                    ui.label(RichText::new(subtitle).size(10.0).color(b_col).weak());
-                }
-                ui.add_space(5.0);
-                add_contents(ui);
-            });
-        },
-    );
+        .corner_radius(CornerRadius::same(12))
+        .inner_margin(egui::Margin::symmetric(SP_4 as i8, SP_3 as i8));
+    frame.show(ui, |ui| {
+        ui.set_min_width((ui.available_width() - 2.0).max(160.0));
+        ui.spacing_mut().item_spacing = Vec2::new(SP_2, SP_3);
+        add_contents(ui);
+    });
 }
 
-fn bento_2col(ui: &mut egui::Ui, gap: f32, mut col_fn: impl FnMut(&mut egui::Ui, f32, usize)) {
-    let avail = ui.available_width();
-    if avail >= 480.0 {
-        let col_w = ((avail - gap) * 0.5).floor();
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            col_fn(ui, col_w, 0);
-            col_fn(ui, col_w, 1);
-        });
-    } else {
-        col_fn(ui, avail, 0);
-        ui.add_space(gap);
-        col_fn(ui, avail, 1);
+fn settings_switch(ui: &mut egui::Ui, value: &mut bool, accent: [u8; 3]) -> bool {
+    let pal = SettingsPalette::of(ui);
+    let accent_col = pal.readable_accent(accent);
+    let sz = Vec2::new(34.0, 18.0);
+    let (rect, resp) = ui.allocate_exact_size(sz, Sense::click());
+    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+    if resp.clicked() {
+        *value = !*value;
     }
+    if ui.is_rect_visible(rect) {
+        let track_col = if *value {
+            accent_col
+        } else if resp.hovered() {
+            pal.widget_hovered
+        } else {
+            pal.widget_inactive
+        };
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(9), track_col);
+        let knob_r = 6.5;
+        let kx = if *value {
+            rect.right() - 9.0
+        } else {
+            rect.left() + 9.0
+        };
+        let knob_col = if *value {
+            pal.contrast_on(accent_col)
+        } else if pal.is_light {
+            Color32::WHITE
+        } else {
+            Color32::from_rgb(200, 205, 214)
+        };
+        ui.painter()
+            .circle_filled(Pos2::new(kx, rect.center().y), knob_r, knob_col);
+    }
+    resp.clicked()
+}
+
+fn setting_row(
+    ui: &mut egui::Ui,
+    title: &str,
+    hint: Option<&str>,
+    add_right: impl FnOnce(&mut egui::Ui),
+) {
+    let pal = SettingsPalette::of(ui);
+    let avail = ui.available_width();
+    let label_max = (avail * 0.56).max(120.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = SP_3;
+        ui.allocate_ui_with_layout(
+            Vec2::new(label_max, 0.0),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.add(egui::Label::new(RichText::new(title).size(12.5).color(pal.text)).wrap());
+                if let Some(h) = hint {
+                    ui.add(egui::Label::new(RichText::new(h).size(10.5).color(pal.subtle)).wrap());
+                }
+            },
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = SP_2;
+            add_right(ui);
+        });
+    });
+}
+
+fn setting_toggle_row(
+    ui: &mut egui::Ui,
+    value: &mut bool,
+    title: &str,
+    hint: Option<&str>,
+    accent: [u8; 3],
+) -> bool {
+    let mut changed = false;
+    setting_row(ui, title, hint, |ui| {
+        changed = settings_switch(ui, value, accent);
+    });
+    changed
+}
+
+fn setting_slider_row<Num: egui::emath::Numeric>(
+    ui: &mut egui::Ui,
+    value: &mut Num,
+    range: std::ops::RangeInclusive<Num>,
+    step: Option<f64>,
+    format_val: impl FnOnce(Num) -> String,
+    title: &str,
+    hint: Option<&str>,
+) -> bool {
+    let pal = SettingsPalette::of(ui);
+    let accent_col = ui.style().visuals.widgets.active.bg_fill;
+    let readout = format_val(*value);
+    let min_f = range.start().to_f64();
+    let max_f = range.end().to_f64();
+    let span = (max_f - min_f).max(f64::EPSILON);
+    let mut cur_f = value.to_f64().clamp(min_f, max_f);
+    let mut changed = false;
+
+    setting_row(ui, title, hint, |ui| {
+        let (val_rect, _) = ui.allocate_exact_size(Vec2::new(52.0, 20.0), Sense::hover());
+        ui.painter().text(
+            Pos2::new(val_rect.right(), val_rect.center().y),
+            Align2::RIGHT_CENTER,
+            &readout,
+            FontId::monospace(11.0),
+            pal.muted,
+        );
+
+        let track_w = (ui.available_width() - 8.0).clamp(112.0, 156.0);
+        let (s_rect, resp) =
+            ui.allocate_exact_size(Vec2::new(track_w, 20.0), Sense::click_and_drag());
+        let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+        let thumb_r = 6.0;
+        let pad_x = thumb_r;
+        let usable = (s_rect.width() - pad_x * 2.0).max(1.0);
+        if (resp.clicked() || resp.dragged())
+            && let Some(pos) = resp.interact_pointer_pos()
+        {
+            let frac = f64::from(((pos.x - (s_rect.left() + pad_x)) / usable).clamp(0.0, 1.0));
+            let mut next = min_f + frac * span;
+            if let Some(st) = step
+                && st > 0.0
+            {
+                next = (next / st).round() * st;
+            } else if !Num::INTEGRAL {
+                next = (next * 100.0).round() / 100.0;
+            } else {
+                next = next.round();
+            }
+            next = next.clamp(min_f, max_f);
+            let converted = Num::from_f64(next);
+            if converted.to_f64() != cur_f {
+                *value = converted;
+                cur_f = converted.to_f64();
+                changed = true;
+            }
+        }
+
+        if ui.is_rect_visible(s_rect) {
+            let frac = ((cur_f - min_f) / span).clamp(0.0, 1.0) as f32;
+            let track_h = 4.0;
+            let track_rect =
+                Rect::from_center_size(s_rect.center(), Vec2::new(s_rect.width(), track_h));
+            ui.painter()
+                .rect_filled(track_rect, CornerRadius::same(2), pal.widget_inactive);
+            let kx = s_rect.left() + pad_x + usable * frac;
+            let fill_w = (kx - track_rect.left()).max(track_h);
+            let fill_rect = Rect::from_min_size(track_rect.min, Vec2::new(fill_w, track_h));
+            ui.painter()
+                .rect_filled(fill_rect, CornerRadius::same(2), accent_col);
+            let knob_col = if pal.is_light {
+                pal.text_strong
+            } else {
+                Color32::WHITE
+            };
+            let knob_r = if resp.hovered() || resp.dragged() {
+                thumb_r + 1.0
+            } else {
+                thumb_r
+            };
+            ui.painter()
+                .circle_filled(Pos2::new(kx, s_rect.center().y), knob_r, knob_col);
+        }
+    });
+    changed
+}
+
+fn segmented_bar<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    options: &[(T, &str)],
+    current: &mut T,
+    accent: [u8; 3],
+) -> bool {
+    let pal = SettingsPalette::of(ui);
+    let accent_col = pal.readable_accent(accent);
+    let mut changed = false;
+    let font = FontId::proportional(11.0);
+    let min_w = if options.len() >= 4 { 42.0 } else { 52.0 };
+    let pad_x = 14.0;
+    let seg_widths: Vec<f32> = options
+        .iter()
+        .map(|(_, lbl)| {
+            let w = ui
+                .painter()
+                .layout_no_wrap((*lbl).to_owned(), font.clone(), pal.text)
+                .size()
+                .x;
+            (w + pad_x).max(min_w)
+        })
+        .collect();
+    let seg_gap = 2.0;
+    let inner_pad = 2.0;
+    let total_w: f32 = seg_widths.iter().sum::<f32>()
+        + seg_gap * (options.len().saturating_sub(1) as f32)
+        + inner_pad * 2.0;
+    let (bar_rect, _) = ui.allocate_exact_size(Vec2::new(total_w, 26.0), Sense::hover());
+    ui.painter()
+        .rect_filled(bar_rect, CornerRadius::same(8), pal.subcard_bg);
+
+    let mut cur_x = bar_rect.left() + inner_pad;
+    let seg_h = bar_rect.height() - inner_pad * 2.0;
+    let seg_y = bar_rect.top() + inner_pad;
+    for (idx, ((val, label), &w)) in options.iter().zip(seg_widths.iter()).enumerate() {
+        let seg_rect = Rect::from_min_size(Pos2::new(cur_x, seg_y), Vec2::new(w, seg_h));
+        let resp = ui
+            .interact(
+                seg_rect,
+                ui.scope_id().with(("seg_btn", idx, *label)),
+                Sense::click(),
+            )
+            .on_hover_cursor(CursorIcon::PointingHand);
+        let selected = *current == *val;
+        let fill = if selected {
+            accent_col
+        } else if resp.hovered() {
+            pal.widget_hovered
+        } else {
+            Color32::TRANSPARENT
+        };
+        if fill.a() > 0 {
+            ui.painter()
+                .rect_filled(seg_rect, CornerRadius::same(6), fill);
+        }
+        let fg = if selected {
+            pal.contrast_on(accent_col)
+        } else if resp.hovered() {
+            pal.text_strong
+        } else {
+            pal.muted
+        };
+        ui.painter().text(
+            seg_rect.center(),
+            Align2::CENTER_CENTER,
+            *label,
+            font.clone(),
+            fg,
+        );
+        if resp.clicked() && !selected {
+            *current = *val;
+            changed = true;
+        }
+        cur_x += w + seg_gap;
+    }
+    changed
+}
+
+fn settings_button(
+    ui: &mut egui::Ui,
+    label: &str,
+    primary: bool,
+    accent: [u8; 3],
+) -> egui::Response {
+    let pal = SettingsPalette::of(ui);
+    let accent_col = pal.readable_accent(accent);
+    let (fill, fg) = if primary {
+        (accent_col, pal.contrast_on(accent_col))
+    } else {
+        (pal.widget_inactive, pal.text)
+    };
+    ui.add(
+        egui::Button::new(RichText::new(label).size(11.5).color(fg))
+            .fill(fill)
+            .stroke(Stroke::NONE)
+            .corner_radius(CornerRadius::same(8))
+            .min_size(Vec2::new(64.0, 26.0)),
+    )
+    .on_hover_cursor(CursorIcon::PointingHand)
 }
 
 fn paint_settings_pill_bar(
@@ -712,38 +783,6 @@ fn paint_settings_pill_bar(
     }
 }
 
-fn pill_toggle_chip(
-    ui: &mut egui::Ui,
-    label: &str,
-    selected: bool,
-    accent: [u8; 3],
-    min_size: Vec2,
-) -> egui::Response {
-    let pal = SettingsPalette::of(ui);
-    let [ar, ag, ab] = accent;
-    let fill = if selected {
-        Color32::from_rgba_unmultiplied(ar, ag, ab, if pal.is_light { 220 } else { 64 })
-    } else {
-        pal.widget_inactive
-    };
-    let text_col = if selected {
-        if pal.is_light {
-            pal.contrast_on(Color32::from_rgb(ar, ag, ab))
-        } else {
-            Color32::WHITE
-        }
-    } else {
-        pal.muted
-    };
-    ui.add(
-        egui::Button::new(RichText::new(label).color(text_col).size(11.5))
-            .min_size(min_size)
-            .fill(fill)
-            .corner_radius(CornerRadius::same(9)),
-    )
-    .on_hover_cursor(CursorIcon::PointingHand)
-}
-
 pub(crate) struct SettingsBodyState<'a> {
     pub tab: &'a mut SettingsTab,
     pub config: &'a mut Config,
@@ -766,89 +805,26 @@ pub(crate) struct SettingsBodyState<'a> {
     pub font_search: &'a mut String,
 }
 
-fn render_settings_header_card(
-    ui: &mut egui::Ui,
-    main_w: f32,
-    st: &mut SettingsBodyState<'_>,
-    _accent_col: Color32,
-    ar: u8,
-    ag: u8,
-    ab: u8,
-) {
+fn render_settings_page_header(ui: &mut egui::Ui, st: &mut SettingsBodyState<'_>) {
     let pal = SettingsPalette::of(ui);
-    let accent_c = Color32::from_rgb(ar, ag, ab);
-    let header_frame = egui::Frame::new()
-        .fill(pal.card_bg)
-        .corner_radius(CornerRadius::same(13))
-        .inner_margin(egui::Margin::symmetric(12, 8));
-    header_frame.show(ui, |ui| {
-        let inner_w = (main_w - 26.0).max(160.0);
-        ui.set_min_width(inner_w);
-        ui.set_max_width(inner_w);
-        ui.horizontal_wrapped(|ui| {
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 1.0;
-                ui.label(
-                    RichText::new(st.tab.label())
-                        .strong()
-                        .size(15.0)
-                        .color(pal.text_strong),
-                );
-                ui.add(
-                    egui::Label::new(RichText::new(st.tab.subtitle()).size(10.5).color(pal.muted))
-                        .wrap(),
-                );
-            });
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.label(
+                RichText::new(st.tab.label())
+                    .strong()
+                    .size(17.0)
+                    .color(pal.text_strong),
+            );
+            ui.label(RichText::new(st.tab.subtitle()).size(11.5).color(pal.muted));
+        });
+        if matches!(*st.tab, SettingsTab::Appearance | SettingsTab::Features) {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let test_fill = if pal.is_light {
-                    Color32::from_rgba_unmultiplied(ar, ag, ab, 215)
-                } else {
-                    Color32::from_rgba_unmultiplied(ar, ag, ab, 60)
-                };
-                let test_fg = if pal.is_light {
-                    pal.contrast_on(accent_c)
-                } else {
-                    Color32::WHITE
-                };
-                if ui
-                    .add(
-                        egui::Button::new(RichText::new("Test Popup").size(11.0).color(test_fg))
-                            .fill(test_fill)
-                            .corner_radius(CornerRadius::same(9)),
-                    )
-                    .on_hover_cursor(CursorIcon::PointingHand)
-                    .clicked()
-                {
+                if settings_button(ui, "Preview alert", false, st.config.accent_color).clicked() {
                     *st.test_notification_requested = true;
                 }
-                let (badge_rect, _) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::hover());
-                ui.painter().rect_filled(
-                    badge_rect,
-                    CornerRadius::same(10),
-                    if pal.is_light {
-                        pal.subcard_bg
-                    } else {
-                        Color32::from_rgb(10, 10, 14)
-                    },
-                );
-                let eye_dir = ui
-                    .input(|i| i.pointer.hover_pos())
-                    .map(|p| {
-                        let d = p - badge_rect.center();
-                        Vec2::new(
-                            (d.x / 180.0).clamp(-1.0, 1.0),
-                            (d.y / 180.0).clamp(-1.0, 1.0),
-                        )
-                    })
-                    .unwrap_or(Vec2::ZERO);
-                paint_mascot(
-                    ui.painter(),
-                    Rect::from_center_size(badge_rect.center(), Vec2::splat(22.0)),
-                    eye_dir,
-                    pal.text_strong,
-                );
             });
-        });
+        }
     });
 }
 
@@ -907,42 +883,54 @@ pub(crate) fn render_settings_tabs_body(ui: &mut egui::Ui, st: &mut SettingsBody
     }
 
     let pal = SettingsPalette::of(ui);
-    let [ar, ag, ab] = st.config.accent_color;
     let accent_col = pal.readable_accent(st.config.accent_color);
     let avail_w = ui.available_width();
     let total_h = ui.available_height().max(240.0);
     let rail_alpha = match st.config.background_material {
-        BackgroundMaterial::Solid => 245,
-        BackgroundMaterial::Acrylic => 224,
-        BackgroundMaterial::FrostedGlass => 216,
-        BackgroundMaterial::LiquidGlass => 206,
-        BackgroundMaterial::Glassmorphism => 214,
+        BackgroundMaterial::Solid => 255,
+        BackgroundMaterial::Acrylic => 236,
+        BackgroundMaterial::FrostedGlass => 228,
+        BackgroundMaterial::LiquidGlass => 220,
+        BackgroundMaterial::Glassmorphism => 224,
     };
     let [rr, rg, rb] = pal.rail_bg_rgb;
     let rail_fill = Color32::from_rgba_unmultiplied(rr, rg, rb, rail_alpha);
-    if avail_w < 580.0 {
-        // Compact responsive navigation strip for narrow Settings viewports.
+    if avail_w < 560.0 {
         let nav_frame = egui::Frame::new()
             .fill(rail_fill)
             .corner_radius(CornerRadius::same(12))
-            .inner_margin(egui::Margin::symmetric(8, 6));
+            .inner_margin(egui::Margin::same(SP_2 as i8));
         nav_frame.show(ui, |ui| {
             ui.set_min_width((avail_w - 18.0).max(160.0));
             egui::ScrollArea::horizontal()
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 5.0;
+                        ui.spacing_mut().item_spacing.x = SP_1;
                         for tab in SettingsTab::all() {
                             let selected = *st.tab == tab;
-                            if pill_toggle_chip(
-                                ui,
-                                tab.label(),
-                                selected,
-                                st.config.accent_color,
-                                Vec2::new(66.0, 26.0),
-                            )
-                            .clicked()
+                            let fill = if selected {
+                                accent_col
+                            } else {
+                                Color32::TRANSPARENT
+                            };
+                            let fg = if selected {
+                                pal.contrast_on(accent_col)
+                            } else {
+                                pal.muted
+                            };
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new(tab.label()).size(11.5).color(fg),
+                                    )
+                                    .fill(fill)
+                                    .stroke(Stroke::NONE)
+                                    .corner_radius(CornerRadius::same(8))
+                                    .min_size(Vec2::new(60.0, 28.0)),
+                                )
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .clicked()
                             {
                                 *st.tab = tab;
                             }
@@ -950,109 +938,77 @@ pub(crate) fn render_settings_tabs_body(ui: &mut egui::Ui, st: &mut SettingsBody
                     });
                 });
         });
-        ui.add_space(8.0);
-        render_settings_header_card(ui, avail_w, st, accent_col, ar, ag, ab);
-        ui.add_space(8.0);
+        ui.add_space(SP_3);
+        render_settings_page_header(ui, st);
+        ui.add_space(SP_3);
         render_active_settings_tab_scroll(ui, st);
         return;
     }
 
-    let sidebar_w = if avail_w < 700.0 { 118.0 } else { 138.0 };
-    let gap = 10.0;
+    let sidebar_w = if avail_w < 700.0 { 144.0 } else { 164.0 };
+    let gap = SP_3;
 
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
-        // Left Dashboard Sidebar Rail.
         let rail_frame = egui::Frame::new()
             .fill(rail_fill)
-            .corner_radius(CornerRadius::same(14))
-            .inner_margin(egui::Margin::same(8));
+            .corner_radius(CornerRadius::same(12))
+            .inner_margin(egui::Margin::same(SP_3 as i8));
         ui.allocate_ui_with_layout(
             Vec2::new(sidebar_w, total_h),
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
                 rail_frame.show(ui, |ui| {
-                    ui.set_min_width(sidebar_w - 18.0);
-                    ui.set_min_height((total_h - 18.0).max(240.0));
+                    ui.set_min_width(sidebar_w - SP_6);
+                    ui.set_min_height((total_h - SP_6).max(240.0));
 
-                    // Brand pill with live mini Mascot.
-                    let brand_frame = egui::Frame::new()
-                        .fill(pal.subcard_bg)
-                        .corner_radius(CornerRadius::same(11))
-                        .inner_margin(egui::Margin::symmetric(8, 7));
-                    brand_frame.show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 7.0;
-                            let (m_rect, _) =
-                                ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
-                            ui.painter().rect_filled(
-                                m_rect,
-                                CornerRadius::same(6),
-                                if pal.is_light {
-                                    pal.widget_inactive
-                                } else {
-                                    Color32::from_rgb(10, 10, 13)
-                                },
-                            );
-                            let eye_dir = ui
-                                .input(|i| i.pointer.hover_pos())
-                                .map(|p| {
-                                    let d = p - m_rect.center();
-                                    Vec2::new(
-                                        (d.x / 180.0).clamp(-1.0, 1.0),
-                                        (d.y / 180.0).clamp(-1.0, 1.0),
-                                    )
-                                })
-                                .unwrap_or(Vec2::ZERO);
-                            paint_mascot(
-                                ui.painter(),
-                                Rect::from_center_size(m_rect.center(), Vec2::splat(16.0)),
-                                eye_dir,
-                                pal.text_strong,
-                            );
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 0.0;
-                                ui.label(
-                                    RichText::new("Liebert")
-                                        .strong()
-                                        .size(12.0)
-                                        .color(pal.text_strong),
-                                );
-                                ui.label(RichText::new("Dashboard").size(9.5).color(pal.muted));
-                            });
-                        });
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = SP_2;
+                        let (m_rect, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
+                        let eye_dir = ui
+                            .input(|i| i.pointer.hover_pos())
+                            .map(|p| {
+                                let d = p - m_rect.center();
+                                Vec2::new(
+                                    (d.x / 180.0).clamp(-1.0, 1.0),
+                                    (d.y / 180.0).clamp(-1.0, 1.0),
+                                )
+                            })
+                            .unwrap_or(Vec2::ZERO);
+                        paint_mascot(ui.painter(), m_rect, eye_dir, pal.text_strong);
+                        ui.label(
+                            RichText::new("Liebert")
+                                .strong()
+                                .size(13.5)
+                                .color(pal.text_strong),
+                        );
                     });
 
-                    ui.add_space(8.0);
+                    ui.add_space(SP_3);
+                    let row_w = sidebar_w - SP_6;
                     egui::ScrollArea::vertical()
                         .id_salt("settings_sidebar_scroll")
-                        .max_height((total_h - 150.0).max(80.0))
+                        .max_height((total_h - 108.0).max(80.0))
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            ui.spacing_mut().item_spacing.y = 3.0;
+                            ui.spacing_mut().item_spacing.y = SP_1;
                             for tab in SettingsTab::all() {
                                 let selected = *st.tab == tab;
-                                let row_w = sidebar_w - 18.0;
                                 let (rect, resp) =
-                                    ui.allocate_exact_size(Vec2::new(row_w, 29.0), Sense::click());
+                                    ui.allocate_exact_size(Vec2::new(row_w, 32.0), Sense::click());
                                 let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
                                 let fill = if selected {
-                                    Color32::from_rgba_unmultiplied(
-                                        ar,
-                                        ag,
-                                        ab,
-                                        if pal.is_light { 38 } else { 48 },
-                                    )
+                                    pal.widget_inactive
                                 } else if resp.hovered() {
-                                    pal.tint(14)
+                                    pal.tint(12)
                                 } else {
                                     Color32::TRANSPARENT
                                 };
-                                ui.painter().rect_filled(rect, CornerRadius::same(9), fill);
+                                ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
                                 if selected {
                                     let pill = Rect::from_min_size(
-                                        Pos2::new(rect.left() + 3.0, rect.center().y - 7.0),
-                                        Vec2::new(3.0, 14.0),
+                                        Pos2::new(rect.left() + 4.0, rect.center().y - 7.0),
+                                        Vec2::new(2.5, 14.0),
                                     );
                                     ui.painter().rect_filled(
                                         pill,
@@ -1063,15 +1019,15 @@ pub(crate) fn render_settings_tabs_body(ui: &mut egui::Ui, st: &mut SettingsBody
                                 let icon_col = if selected { accent_col } else { pal.muted };
                                 let icon_rect = Rect::from_center_size(
                                     Pos2::new(rect.left() + 18.0, rect.center().y),
-                                    Vec2::splat(12.0),
+                                    Vec2::splat(14.0),
                                 );
                                 paint_icon(ui.painter(), icon_rect, tab.icon(), icon_col);
                                 let text_col = if selected { pal.text_strong } else { pal.muted };
                                 ui.painter().text(
-                                    Pos2::new(rect.left() + 32.0, rect.center().y),
+                                    Pos2::new(rect.left() + 34.0, rect.center().y),
                                     egui::Align2::LEFT_CENTER,
                                     tab.label(),
-                                    FontId::proportional(11.5),
+                                    FontId::proportional(12.0),
                                     text_col,
                                 );
                                 if resp.clicked() {
@@ -1082,44 +1038,29 @@ pub(crate) fn render_settings_tabs_body(ui: &mut egui::Ui, st: &mut SettingsBody
 
                     ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                         let mode_str = if st.config.notch_dock_mode {
-                            "Mode: Top Notch"
+                            "Top Notch"
                         } else {
-                            "Mode: Floating"
+                            "Floating"
                         };
-                        egui::Frame::new()
-                            .fill(pal.subcard_bg)
-                            .corner_radius(CornerRadius::same(10))
-                            .inner_margin(egui::Margin::symmetric(8, 6))
-                            .show(ui, |ui| {
-                                ui.set_min_width(sidebar_w - 34.0);
-                                ui.label(RichText::new(mode_str).size(10.0).color(pal.muted));
-                                let (preview, tz_lbl) = format_clock(
-                                    chrono::Utc::now(),
-                                    &st.config.clock_timezone,
-                                    st.config.clock_24h,
-                                    false,
-                                );
-                                ui.label(
-                                    RichText::new(format!("{preview} · {tz_lbl}"))
-                                        .size(9.5)
-                                        .monospace()
-                                        .color(accent_col),
-                                );
-                            });
+                        ui.label(
+                            RichText::new(format!("v{} · {mode_str}", env!("CARGO_PKG_VERSION")))
+                                .size(10.5)
+                                .monospace()
+                                .color(pal.subtle),
+                        );
                     });
                 });
             },
         );
 
-        // Right Dashboard Content Area.
         let main_w = ui.available_width().max(220.0);
         ui.allocate_ui_with_layout(
             Vec2::new(main_w, total_h),
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
                 ui.set_clip_rect(ui.max_rect());
-                render_settings_header_card(ui, main_w, st, accent_col, ar, ag, ab);
-                ui.add_space(8.0);
+                render_settings_page_header(ui, st);
+                ui.add_space(SP_3);
                 render_active_settings_tab_scroll(ui, st);
             },
         );
@@ -1242,7 +1183,7 @@ pub fn render_settings_viewport(ctx: &egui::Context, st: SettingsWindowState<'_>
             apply_settings_theme(ui, ds.config.accent_color, is_light_settings(&ds.config));
             let panel_frame = egui::Frame::new()
                 .fill(settings_panel_fill(&ds.config))
-                .inner_margin(egui::Margin::same(10));
+                .inner_margin(egui::Margin::same(SP_3 as i8));
 
             let mut local_config_dirty = false;
             let mut local_todos_dirty = false;
@@ -1389,7 +1330,7 @@ impl StandaloneSettingsApp {
         );
         let panel_frame = egui::Frame::new()
             .fill(settings_panel_fill(&self.config))
-            .inner_margin(egui::Margin::same(10));
+            .inner_margin(egui::Margin::same(SP_3 as i8));
 
         let mut config_dirty = false;
         let mut todos_dirty = false;
@@ -1497,6 +1438,13 @@ pub fn run_standalone_settings(ipc_target: Option<SettingsIpcTarget>) -> Result<
     }
 }
 
+fn paint_swatch_row(ui: &mut egui::Ui, colors: [Color32; 3]) {
+    for c in colors {
+        let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+        ui.painter().circle_filled(r.center(), 4.5, c);
+    }
+}
+
 fn render_display_tab(
     ui: &mut egui::Ui,
     config: &mut Config,
@@ -1505,681 +1453,504 @@ fn render_display_tab(
     font_search: &mut String,
 ) {
     let mut changed = false;
+    let pal = SettingsPalette::of(ui);
     let accent = config.accent_color;
-    let accent_col = Color32::from_rgb(accent[0], accent[1], accent[2]);
-    let gap = 8.0;
+    let accent_col = pal.readable_accent(accent);
 
-    bento_2col(ui, gap, |ui, col_w, col| match col {
-        0 => {
-            bento_card(
+    settings_section(ui, "Placement & geometry", None, |ui| {
+        setting_row(
+            ui,
+            "Island placement",
+            Some("Flush with top edge or floating below"),
+            |ui| {
+                changed |= segmented_bar(
+                    ui,
+                    &[(true, "Top Notch"), (false, "Floating")],
+                    &mut config.notch_dock_mode,
+                    accent,
+                );
+            },
+        );
+        ui.add_enabled_ui(!config.notch_dock_mode, |ui| {
+            changed |= setting_slider_row(
                 ui,
-                col_w,
-                248.0,
-                accent,
-                "Surface, Geometry & Delays",
+                &mut config.top_offset_px,
+                0.0..=60.0,
                 None,
-                |ui| {
-                    ui.spacing_mut().slider_width =
-                        (ui.available_width() * 0.44).clamp(85.0, 175.0);
-                    let btn_w = ((ui.available_width() - 6.0) * 0.5).clamp(72.0, 160.0);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        setting_new_badge(ui, "NEW", accent_col);
-                        if pill_toggle_chip(
-                            ui,
-                            "Top Notch",
-                            config.notch_dock_mode,
-                            accent,
-                            Vec2::new(btn_w, 28.0),
-                        )
-                        .clicked()
-                            && !config.notch_dock_mode
-                        {
-                            config.notch_dock_mode = true;
-                            changed = true;
-                        }
-                        if pill_toggle_chip(
-                            ui,
-                            "Floating",
-                            !config.notch_dock_mode,
-                            accent,
-                            Vec2::new(btn_w, 28.0),
-                        )
-                        .clicked()
-                            && config.notch_dock_mode
-                        {
-                            config.notch_dock_mode = false;
-                            changed = true;
-                        }
-                    });
-                    setting_overview(
-                        ui,
-                        "Pin the pill flush against the top display edge (Top Notch) or float it slightly below (Floating).",
-                    );
-                    setting_field_header(
-                        ui,
-                        "Top Offset (px)",
-                        "Vertical margin in pixels below the top screen edge when Floating.",
-                    );
-                    changed |= ui
-                        .add_enabled(
-                            !config.notch_dock_mode,
-                            egui::Slider::new(&mut config.top_offset_px, 0.0..=60.0),
-                        )
-                        .changed();
-                    setting_field_header(
-                        ui,
-                        "UI Scale",
-                        "Global scale multiplier for overlay icons, cards, and text.",
-                    );
-                    changed |= ui
-                        .add(egui::Slider::new(&mut config.scale, 0.75..=1.5))
-                        .changed();
-                    changed |= ui
-                        .checkbox(&mut config.auto_width, "Automatic width")
-                        .changed();
-                    setting_overview(
-                        ui,
-                        "Animate the idle lyrics pill width to follow changing lyric lines. Expanded cards keep a fixed width.",
-                    );
-                    setting_field_header(
-                        ui,
-                        "Idle Width (px)",
-                        "Base width of the pill in logical pixels while idle.",
-                    );
-                    changed |= ui
-                        .add(egui::Slider::new(&mut config.idle_width, 110.0..=240.0))
-                        .changed();
-                    setting_field_header(
-                        ui,
-                        "Expanded Width (px)",
-                        "Card width in logical pixels when expanded into dashboard tabs.",
-                    );
-                    changed |= ui
-                        .add(egui::Slider::new(&mut config.expanded_width, 320.0..=520.0))
-                        .changed();
-                    setting_field_header(
-                        ui,
-                        "Corner Radius (px)",
-                        "Corner roundness in pixels for idle pill and expanded views.",
-                    );
-                    changed |= ui
-                        .add(egui::Slider::new(&mut config.corner_radius, 8..=28))
-                        .changed();
-                    setting_field_header(
-                        ui,
-                        "Auto-collapse (s)",
-                        "Seconds after cursor leaves before an expanded card collapses.",
-                    );
-                    changed |= ui
-                        .add(egui::Slider::new(&mut config.collapse_timeout_secs, 2..=15))
-                        .changed();
-                    setting_field_header(
-                        ui,
-                        "Hover Delay (ms)",
-                        "Dwell wait time (ms) while hovering the Dynamic Island before auto-expanding (0 = instant).",
-                    );
-                    changed |= ui
-                        .add(egui::Slider::new(&mut config.hover_delay_ms, 0..=3000).step_by(20.0))
-                        .changed();
-                    setting_field_header(
-                        ui,
-                        "Tab Delay (ms)",
-                        "Dwell wait time (ms) before switching tabs on hover.",
-                    );
-                    changed |= ui
-                        .add(
-                            egui::Slider::new(&mut config.tab_switch_delay_ms, 0..=600)
-                                .step_by(10.0),
-                        )
-                        .changed();
-                    setting_overview(
-                        ui,
-                        "Short transition delay (ms) applied before switching active dashboard tabs.",
-                    );
-                },
+                |v| format!("{v:.0} px"),
+                "Top margin",
+                None,
             );
-        }
-        _ => {
-            bento_card(
-                ui,
-                col_w,
-                252.0,
-                accent,
-                "Idle, Mascot & Clock",
-                None,
-                |ui| {
-                    let combo_w = (ui.available_width() - 8.0).clamp(120.0, 220.0);
-                    egui::ComboBox::from_id_salt("idle_display_mode")
-                        .width(combo_w)
-                        .selected_text(config.idle_display.label())
-                        .show_ui(ui, |ui| {
-                            for mode in [
-                                IdleDisplayMode::Auto,
-                                IdleDisplayMode::Mascot,
-                                IdleDisplayMode::Clock,
-                                IdleDisplayMode::Lyrics,
-                                IdleDisplayMode::NextEvent,
-                                IdleDisplayMode::Pomodoro,
-                                IdleDisplayMode::Battery,
-                                IdleDisplayMode::Minimal,
-                            ] {
-                                if ui
-                                    .selectable_value(&mut config.idle_display, mode, mode.label())
-                                    .changed()
-                                {
-                                    changed = true;
-                                }
-                            }
-                        });
-                    setting_overview(
-                        ui,
-                        "Choose what the idle pill highlights when nothing urgent is popping up.",
-                    );
-                    ui.horizontal(|ui| {
-                        changed |= ui
-                            .checkbox(
-                                &mut config.show_idle_mascot,
-                                "Show idle mascot (eye tracks cursor)",
-                            )
-                            .changed();
-                        setting_new_badge(ui, "NEW", accent_col);
-                    });
-                    setting_overview(
-                        ui,
-                        "Animated mascot companion whose eyes follow cursor movement and tilt gently on music beats.",
-                    );
-                    changed |= ui
-                        .checkbox(
-                            &mut config.swap_pill_mascot_cover,
-                            "Swap mascot and cover in pill",
-                        )
-                        .changed();
-                    setting_overview(
-                        ui,
-                        "Put the mascot where the album badge sits and move the cover art to the opposite end of the lyrics pill.",
-                    );
+        });
+        changed |= setting_slider_row(
+            ui,
+            &mut config.scale,
+            0.75..=1.5,
+            None,
+            |v| format!("{v:.2}x"),
+            "UI scale",
+            None,
+        );
+        changed |= setting_toggle_row(
+            ui,
+            &mut config.auto_width,
+            "Automatic pill width",
+            Some("Adapts idle width to lyric line length"),
+            accent,
+        );
+        changed |= setting_slider_row(
+            ui,
+            &mut config.idle_width,
+            110.0..=240.0,
+            None,
+            |v| format!("{v:.0} px"),
+            "Idle width",
+            None,
+        );
+        changed |= setting_slider_row(
+            ui,
+            &mut config.expanded_width,
+            320.0..=520.0,
+            None,
+            |v| format!("{v:.0} px"),
+            "Expanded width",
+            None,
+        );
+        changed |= setting_slider_row(
+            ui,
+            &mut config.corner_radius,
+            8..=28,
+            None,
+            |v| format!("{v} px"),
+            "Corner radius",
+            None,
+        );
+    });
 
-                    ui.add_space(4.0);
-                    let selected_tz_label = COMMON_TIMEZONES
+    ui.add_space(SP_3);
+
+    settings_section(ui, "Timing", None, |ui| {
+        changed |= setting_slider_row(
+            ui,
+            &mut config.collapse_timeout_secs,
+            2..=15,
+            None,
+            |v| format!("{v} s"),
+            "Auto-collapse delay",
+            None,
+        );
+        changed |= setting_slider_row(
+            ui,
+            &mut config.hover_delay_ms,
+            0..=3000,
+            Some(20.0),
+            |v| format!("{v} ms"),
+            "Hover open delay",
+            None,
+        );
+        changed |= setting_slider_row(
+            ui,
+            &mut config.tab_switch_delay_ms,
+            0..=600,
+            Some(10.0),
+            |v| format!("{v} ms"),
+            "Tab hover switch delay",
+            None,
+        );
+    });
+
+    ui.add_space(SP_3);
+
+    settings_section(ui, "Theme & surface", None, |ui| {
+        setting_row(ui, "Appearance", None, |ui| {
+            let mut mode = config.theme_mode;
+            if segmented_bar(
+                ui,
+                &[(ThemeMode::Dark, "Dark"), (ThemeMode::Light, "Light")],
+                &mut mode,
+                accent,
+            ) {
+                config.apply_theme_mode(mode);
+                changed = true;
+            }
+        });
+        setting_row(ui, "Material", None, |ui| {
+            changed |= segmented_bar(
+                ui,
+                &[
+                    (BackgroundMaterial::Solid, "Solid"),
+                    (BackgroundMaterial::Acrylic, "Acrylic"),
+                    (BackgroundMaterial::FrostedGlass, "Frosted"),
+                    (BackgroundMaterial::LiquidGlass, "Liquid"),
+                    (BackgroundMaterial::Glassmorphism, "Glass"),
+                ],
+                &mut config.background_material,
+                accent,
+            );
+        });
+
+        let active_mode = config.theme_mode;
+        let current_preset = config.matching_preset();
+        let selected_label = current_preset.map_or("Custom", |p| p.name);
+        let selected_accent = current_preset.map_or(config.accent_color, |p| p.accent_color);
+        let sel_sw = pal.readable_accent(selected_accent);
+        setting_row(ui, "Preset", None, |ui| {
+            let mut clicked_preset: Option<&'static str> = None;
+            egui::ComboBox::from_id_salt("theme_preset_select")
+                .width(196.0)
+                .selected_text(RichText::new(selected_label).color(sel_sw))
+                .show_ui(ui, |ui| {
+                    for preset in crate::config::THEME_PRESETS
                         .iter()
-                        .find(|(id, _)| id.eq_ignore_ascii_case(config.clock_timezone.trim()))
-                        .map(|(_, label)| *label)
-                        .unwrap_or(config.clock_timezone.as_str());
-
-                    egui::ComboBox::from_id_salt("clock_tz_preset")
-                        .width(combo_w)
-                        .selected_text(selected_tz_label)
-                        .show_ui(ui, |ui| {
-                            for (id, label) in COMMON_TIMEZONES {
-                                if ui
-                                    .selectable_label(
-                                        config.clock_timezone.eq_ignore_ascii_case(id),
-                                        *label,
-                                    )
-                                    .clicked()
-                                {
-                                    config.clock_timezone = (*id).to_owned();
-                                    changed = true;
-                                }
-                            }
-                        });
-                    setting_overview(
-                        ui,
-                        "Select a preset city timezone or enter any IANA zone identifier below.",
-                    );
-
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("TZ:");
-                        if ui
-                            .add(
-                                egui::TextEdit::singleline(&mut config.clock_timezone)
-                                    .hint_text("Local or Asia/Jakarta")
-                                    .desired_width(120.0),
-                            )
-                            .changed()
-                        {
-                            changed = true;
-                        }
-                    });
-                    let valid = is_valid_timezone(&config.clock_timezone);
-                    let (preview, tz_label) = format_clock(
-                        chrono::Utc::now(),
-                        &config.clock_timezone,
-                        config.clock_24h,
-                        config.clock_show_seconds,
-                    );
-                    if valid {
-                        ui.label(
-                            RichText::new(format!("{preview} ({tz_label})"))
-                                .small()
-                                .color(Color32::from_rgb(100, 210, 150)),
+                        .filter(|p| p.mode == active_mode)
+                    {
+                        let is_sel = current_preset.is_some_and(|p| p.id == preset.id);
+                        let sw = Color32::from_rgb(
+                            preset.accent_color[0],
+                            preset.accent_color[1],
+                            preset.accent_color[2],
                         );
-                    } else {
-                        ui.label(
-                            RichText::new("Invalid TZ (using Local)")
-                                .small()
-                                .color(Color32::from_rgb(255, 130, 120)),
-                        );
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        changed |= ui.checkbox(&mut config.clock_24h, "24-hour").changed();
-                        changed |= ui
-                            .checkbox(&mut config.clock_show_seconds, "Seconds")
-                            .changed();
-                    });
-                    setting_overview(
-                        ui,
-                        "Switch between 24-hour/12-hour formatting and toggle live ticking seconds.",
-                    );
-                },
-            );
-        }
-    });
-
-    ui.add_space(gap);
-
-    bento_2col(ui, gap, |ui, col_w, col| match col {
-        0 => {
-            bento_card(
-                ui,
-                col_w,
-                210.0,
-                accent,
-                "Theme, Colors & Glass",
-                Some((config.background_material.label(), accent_col)),
-                |ui| {
-                    ui.spacing_mut().slider_width =
-                        (ui.available_width() * 0.44).clamp(85.0, 175.0);
-                    ui.horizontal_wrapped(|ui| {
-                        for mat in [
-                            BackgroundMaterial::Solid,
-                            BackgroundMaterial::Acrylic,
-                            BackgroundMaterial::FrostedGlass,
-                            BackgroundMaterial::LiquidGlass,
-                            BackgroundMaterial::Glassmorphism,
-                        ] {
-                            let selected = config.background_material == mat;
-                            if pill_toggle_chip(
-                                ui,
-                                mat.label(),
-                                selected,
-                                accent,
-                                Vec2::new(72.0, 23.0),
-                            )
-                            .clicked()
-                                && !selected
-                            {
-                                config.background_material = mat;
-                                changed = true;
-                            }
-                        }
-                    });
-                    setting_overview(
-                        ui,
-                        "Surface compositing material controlling translucency and glass sheen.",
-                    );
-                    ui.add_space(4.0);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = 5.0;
-                        ui.label("Mode:");
-                        for mode in [ThemeMode::Dark, ThemeMode::Light] {
-                            let selected = config.theme_mode == mode;
-                            if pill_toggle_chip(
-                                ui,
-                                mode.label(),
-                                selected,
-                                accent,
-                                Vec2::new(62.0, 23.0),
-                            )
-                            .clicked()
-                                && !selected
-                            {
-                                config.apply_theme_mode(mode);
-                                changed = true;
-                            }
-                        }
-                    });
-                    setting_overview(
-                        ui,
-                        "Switch the island between dark and light palettes; presets below follow the active mode.",
-                    );
-                    let pal = SettingsPalette::of(ui);
-                    ui.add_space(4.0);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("Theme:");
-                        let active_mode = config.theme_mode;
-                        let current_preset = config.matching_preset();
-                        let selected_label = current_preset.map_or("Custom", |p| p.name);
-                        let selected_accent =
-                            current_preset.map_or(config.accent_color, |p| p.accent_color);
-                        let sel_sw = pal.readable_accent(selected_accent);
-                        let mut clicked_preset: Option<&'static str> = None;
-                        egui::ComboBox::from_id_salt("theme_preset_select")
-                            .width((ui.available_width() - 6.0).clamp(120.0, 220.0))
-                            .selected_text(
-                                RichText::new(format!("●  {selected_label}")).color(sel_sw),
-                            )
-                            .show_ui(ui, |ui| {
-                                for preset in crate::config::THEME_PRESETS
-                                    .iter()
-                                    .filter(|p| p.mode == active_mode)
-                                {
-                                    let is_sel = current_preset.is_some_and(|p| p.id == preset.id);
-                                    let sw = Color32::from_rgb(
-                                        preset.accent_color[0],
-                                        preset.accent_color[1],
-                                        preset.accent_color[2],
-                                    );
-                                    let txt_col = if pal.is_light {
-                                        pal.readable_accent(preset.accent_color)
-                                    } else {
-                                        sw
-                                    };
-                                    let txt = if is_sel {
-                                        RichText::new(format!("●  {}", preset.name))
-                                            .strong()
-                                            .color(txt_col)
-                                    } else {
-                                        RichText::new(format!("●  {}", preset.name)).color(txt_col)
-                                    };
-                                    if ui.selectable_label(is_sel, txt).clicked() {
-                                        clicked_preset = Some(preset.id);
-                                    }
-                                }
-                            });
-                        if let Some(id) = clicked_preset {
-                            config.apply_preset(id);
-                            changed = true;
-                        }
-                    });
-                    setting_overview(
-                        ui,
-                        "Coordinated game, ColorHunt, and classic palettes with matching background, accent, and text colors.",
-                    );
-                    ui.add_space(4.0);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("BG:");
-                        let mut bg_rgb =
-                            [config.bg_color[0], config.bg_color[1], config.bg_color[2]];
-                        if ui.color_edit_button_srgb(&mut bg_rgb).changed() {
-                            config.bg_color[0] = bg_rgb[0];
-                            config.bg_color[1] = bg_rgb[1];
-                            config.bg_color[2] = bg_rgb[2];
-                            changed = true;
-                        }
-                        ui.label("Accent:");
-                        if ui
-                            .color_edit_button_srgb(&mut config.accent_color)
-                            .changed()
-                        {
-                            changed = true;
-                        }
-                        ui.label("Text:");
-                        if ui.color_edit_button_srgb(&mut config.text_color).changed() {
-                            changed = true;
-                        }
-                    });
-                    setting_overview(
-                        ui,
-                        "Customize base background tint, active highlight accent, and foreground text color.",
-                    );
-                    ui.add_space(4.0);
-                    ui.label(RichText::new("Custom Presets").size(11.0).color(pal.muted));
-                    let name_id = ui.make_persistent_id("custom_theme_name_input");
-                    let mut theme_name =
-                        ui.data(|d| d.get_temp::<String>(name_id).unwrap_or_default());
-                    ui.horizontal_wrapped(|ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut theme_name)
-                                .hint_text("My theme name")
-                                .desired_width((ui.available_width() - 96.0).clamp(90.0, 180.0)),
-                        );
-                        if ui.button("Save Preset").clicked() {
-                            let final_name = if theme_name.trim().is_empty() {
-                                format!("Custom {}", config.custom_themes.len() + 1)
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = SP_2;
+                            let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                            ui.painter().circle_filled(r.center(), 4.5, sw);
+                            let label = if is_sel {
+                                RichText::new(preset.name).strong().color(pal.text_strong)
                             } else {
-                                theme_name.trim().to_owned()
+                                RichText::new(preset.name).color(pal.text)
                             };
-                            config.save_custom_theme(&final_name);
-                            theme_name.clear();
-                            changed = true;
-                        }
-                    });
-                    ui.data_mut(|d| d.insert_temp(name_id, theme_name));
-                    let mut apply_custom: Option<usize> = None;
-                    let mut delete_custom: Option<usize> = None;
-                    for (idx, theme) in config.custom_themes.iter().enumerate() {
-                        egui::Frame::new()
-                            .fill(pal.tint(10))
-                            .corner_radius(CornerRadius::same(8))
-                            .inner_margin(egui::Margin::symmetric(7, 4))
-                            .show(ui, |ui| {
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 5.0;
-                                    for c in [
-                                        Color32::from_rgb(
-                                            theme.bg_color[0],
-                                            theme.bg_color[1],
-                                            theme.bg_color[2],
-                                        ),
-                                        Color32::from_rgb(
-                                            theme.accent_color[0],
-                                            theme.accent_color[1],
-                                            theme.accent_color[2],
-                                        ),
-                                        Color32::from_rgb(
-                                            theme.text_color[0],
-                                            theme.text_color[1],
-                                            theme.text_color[2],
-                                        ),
-                                    ] {
-                                        let (sw_r, _) = ui
-                                            .allocate_exact_size(Vec2::splat(9.0), Sense::hover());
-                                        ui.painter().rect_filled(sw_r, CornerRadius::same(3), c);
-                                    }
-                                    ui.label(
-                                        RichText::new(&theme.name)
-                                            .size(11.0)
-                                            .strong()
-                                            .color(pal.text),
-                                    );
-                                    ui.label(
-                                        RichText::new(theme.mode.label())
-                                            .size(9.5)
-                                            .color(pal.muted),
-                                    );
-                                    if ui.small_button("Apply").clicked() {
-                                        apply_custom = Some(idx);
-                                    }
-                                    if ui.small_button("Delete").clicked() {
-                                        delete_custom = Some(idx);
-                                    }
-                                });
-                            });
-                        ui.add_space(3.0);
-                    }
-                    if let Some(idx) = apply_custom {
-                        config.apply_custom_theme(idx);
-                        changed = true;
-                    }
-                    if let Some(idx) = delete_custom {
-                        config.custom_themes.remove(idx);
-                        changed = true;
-                    }
-                    setting_overview(
-                        ui,
-                        "Save the current background, accent, and text colors as your own preset, then reapply or delete it anytime.",
-                    );
-                    setting_field_header(
-                        ui,
-                        "Background Opacity",
-                        "Transparency of the island background surface.",
-                    );
-                    changed |= ui
-                        .add(egui::Slider::new(&mut config.bg_color[3], 60..=255))
-                        .changed();
-                    setting_overview(
-                        ui,
-                        "Opacity alpha (60-255) of the island pill surface fill.",
-                    );
-                },
-            );
-        }
-        _ => {
-            bento_card(
-                ui,
-                col_w,
-                210.0,
-                accent,
-                "Alignment & Font",
-                Some((config.text_align.label(), accent_col)),
-                |ui| {
-                    let btn_w = ((ui.available_width() - 12.0) / 3.0).clamp(48.0, 120.0);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        for mode in [TextAlign::Left, TextAlign::Center, TextAlign::Right] {
-                            let selected = config.text_align == mode;
-                            if pill_toggle_chip(
-                                ui,
-                                mode.label(),
-                                selected,
-                                accent,
-                                Vec2::new(btn_w, 26.0),
-                            )
-                            .clicked()
-                                && !selected
-                            {
-                                config.text_align = mode;
-                                changed = true;
-                            }
-                        }
-                    });
-                    setting_overview(
-                        ui,
-                        "Horizontal justification for synced lyrics and multi-line cards (headers stay balanced).",
-                    );
-                    let pal = SettingsPalette::of(ui);
-                    ui.add_space(6.0);
-                    ui.label(RichText::new("Device Font").size(11.0).color(pal.muted));
-                    ui.add(
-                        egui::TextEdit::singleline(font_search)
-                            .hint_text("Filter fonts...")
-                            .desired_width(f32::INFINITY),
-                    );
-                    if !font_search.trim().is_empty() && installed_fonts.is_none() {
-                        *installed_fonts = Some(platform_light::list_installed_fonts());
-                    }
-                    let selected_font = if config.font_name.is_empty() {
-                        "System Default"
-                    } else {
-                        config.font_name.as_str()
-                    };
-                    let query = font_search.trim().to_ascii_lowercase();
-                    let combo_w = (ui.available_width() - 8.0).clamp(120.0, 220.0);
-                    egui::ComboBox::from_id_salt("device_font_selector")
-                        .selected_text(selected_font)
-                        .width(combo_w)
-                        .show_ui(ui, |ui| {
-                            // Lazy-scan OS fonts only when the selector is actually opened.
-                            let fonts = installed_fonts
-                                .get_or_insert_with(platform_light::list_installed_fonts);
-                            if ui
-                                .selectable_label(config.font_name.is_empty(), "System Default")
-                                .clicked()
-                                && !config.font_name.is_empty()
-                            {
-                                config.font_name.clear();
-                                changed = true;
-                            }
-                            for f in fonts.iter().filter(|f| {
-                                query.is_empty() || f.name.to_ascii_lowercase().contains(&query)
-                            }) {
-                                let is_sel = config.font_name.eq_ignore_ascii_case(&f.name);
-                                if ui.selectable_label(is_sel, &f.name).clicked() && !is_sel {
-                                    config.font_name = f.name.clone();
-                                    changed = true;
-                                }
+                            if ui.selectable_label(is_sel, label).clicked() {
+                                clicked_preset = Some(preset.id);
                             }
                         });
-                    setting_overview(
-                        ui,
-                        "Search and apply any font installed on your OS for both overlay and Settings.",
-                    );
-                },
+                    }
+                });
+            if let Some(id) = clicked_preset {
+                config.apply_preset(id);
+                changed = true;
+            }
+        });
+
+        setting_row(ui, "Palette overrides", None, |ui| {
+            // Inside right_to_left: emit rightmost group first so screen reads BG [x] Accent [x] Text [x].
+            changed |= ui.color_edit_button_srgb(&mut config.text_color).changed();
+            ui.label(RichText::new("Text").size(11.0).color(pal.muted));
+            ui.add_space(SP_1);
+            changed |= ui
+                .color_edit_button_srgb(&mut config.accent_color)
+                .changed();
+            ui.label(RichText::new("Accent").size(11.0).color(pal.muted));
+            ui.add_space(SP_1);
+            let mut bg_rgb = [config.bg_color[0], config.bg_color[1], config.bg_color[2]];
+            if ui.color_edit_button_srgb(&mut bg_rgb).changed() {
+                config.bg_color[0] = bg_rgb[0];
+                config.bg_color[1] = bg_rgb[1];
+                config.bg_color[2] = bg_rgb[2];
+                changed = true;
+            }
+            ui.label(RichText::new("BG").size(11.0).color(pal.muted));
+        });
+
+        changed |= setting_slider_row(
+            ui,
+            &mut config.bg_color[3],
+            60..=255,
+            None,
+            |v| format!("{:.0}%", (f32::from(v) / 255.0) * 100.0),
+            "Pill opacity",
+            None,
+        );
+
+        let name_id = ui.make_persistent_id("custom_theme_name_input");
+        let mut theme_name = ui.data(|d| d.get_temp::<String>(name_id).unwrap_or_default());
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = SP_2;
+            ui.add(
+                egui::TextEdit::singleline(&mut theme_name)
+                    .hint_text("Save current palette as custom preset")
+                    .desired_width((ui.available_width() - 96.0).max(120.0)),
             );
+            if settings_button(ui, "Save preset", false, accent).clicked() {
+                let final_name = if theme_name.trim().is_empty() {
+                    format!("Custom {}", config.custom_themes.len() + 1)
+                } else {
+                    theme_name.trim().to_owned()
+                };
+                config.save_custom_theme(&final_name);
+                theme_name.clear();
+                changed = true;
+            }
+        });
+        ui.data_mut(|d| d.insert_temp(name_id, theme_name));
+
+        let mut apply_custom: Option<usize> = None;
+        let mut delete_custom: Option<usize> = None;
+        for (idx, theme) in config.custom_themes.iter().enumerate() {
+            egui::Frame::new()
+                .fill(pal.subcard_bg)
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(egui::Margin::symmetric(SP_3 as i8, SP_2 as i8))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = SP_2;
+                        paint_swatch_row(
+                            ui,
+                            [
+                                Color32::from_rgb(
+                                    theme.bg_color[0],
+                                    theme.bg_color[1],
+                                    theme.bg_color[2],
+                                ),
+                                Color32::from_rgb(
+                                    theme.accent_color[0],
+                                    theme.accent_color[1],
+                                    theme.accent_color[2],
+                                ),
+                                Color32::from_rgb(
+                                    theme.text_color[0],
+                                    theme.text_color[1],
+                                    theme.text_color[2],
+                                ),
+                            ],
+                        );
+                        ui.label(RichText::new(&theme.name).size(12.0).color(pal.text_strong));
+                        ui.label(
+                            RichText::new(theme.mode.label())
+                                .size(10.5)
+                                .color(pal.subtle),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if icon_button(
+                                ui,
+                                IconKind::Close,
+                                Vec2::splat(22.0),
+                                11.0,
+                                pal.muted,
+                                Color32::TRANSPARENT,
+                                CornerRadius::same(6),
+                            )
+                            .on_hover_text("Delete preset")
+                            .clicked()
+                            {
+                                delete_custom = Some(idx);
+                            }
+                            if settings_button(ui, "Apply", false, accent).clicked() {
+                                apply_custom = Some(idx);
+                            }
+                        });
+                    });
+                });
+        }
+        if let Some(idx) = apply_custom {
+            config.apply_custom_theme(idx);
+            changed = true;
+        }
+        if let Some(idx) = delete_custom {
+            config.custom_themes.remove(idx);
+            changed = true;
         }
     });
 
-    let slider_badge = format!("NEW · {}", config.slider_shape.label());
-    bento_card(
-        ui,
-        ui.available_width(),
-        174.0,
-        accent,
-        "Progress Slider Shape",
-        None,
-        |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(5.0, 5.0);
-                setting_new_badge(ui, &slider_badge, accent_col);
-                let pal = SettingsPalette::of(ui);
-                let shape_accent = pal.readable_accent(accent);
-                for shape in SliderShape::ALL {
-                    let selected = config.slider_shape == shape;
-                    let (rect, resp) =
-                        ui.allocate_exact_size(Vec2::new(72.0, 24.0), Sense::click());
-                    let fill = if selected {
-                        Color32::from_rgba_unmultiplied(
-                            accent[0],
-                            accent[1],
-                            accent[2],
-                            if pal.is_light { 215 } else { 64 },
-                        )
-                    } else if resp.hovered() {
-                        pal.tint(18)
-                    } else {
-                        pal.tint(8)
-                    };
-                    ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
-                    let preview = Rect::from_center_size(
-                        Pos2::new(rect.left() + 11.0, rect.center().y),
-                        Vec2::splat(14.0),
-                    );
-                    let sel_fg = if pal.is_light {
-                        pal.contrast_on(accent_col)
-                    } else {
-                        Color32::WHITE
-                    };
-                    paint_slider_shape(
-                        ui.painter(),
-                        preview,
-                        shape,
-                        if selected {
-                            if pal.is_light { sel_fg } else { shape_accent }
-                        } else {
-                            pal.muted
-                        },
-                    );
-                    ui.painter().text(
-                        Pos2::new(rect.left() + 21.0, rect.center().y),
-                        Align2::LEFT_CENTER,
-                        shape.label(),
-                        FontId::proportional(9.5),
-                        if selected { sel_fg } else { pal.muted },
-                    );
-                    if resp.clicked() && !selected {
-                        config.slider_shape = shape;
+    ui.add_space(SP_3);
+
+    settings_section(ui, "Idle & clock", None, |ui| {
+        setting_row(ui, "Idle pill mode", None, |ui| {
+            egui::ComboBox::from_id_salt("idle_display_mode")
+                .width(180.0)
+                .selected_text(config.idle_display.label())
+                .show_ui(ui, |ui| {
+                    for mode in [
+                        IdleDisplayMode::Auto,
+                        IdleDisplayMode::Mascot,
+                        IdleDisplayMode::Clock,
+                        IdleDisplayMode::Lyrics,
+                        IdleDisplayMode::NextEvent,
+                        IdleDisplayMode::Pomodoro,
+                        IdleDisplayMode::Battery,
+                        IdleDisplayMode::Minimal,
+                    ] {
+                        if ui
+                            .selectable_value(&mut config.idle_display, mode, mode.label())
+                            .changed()
+                        {
+                            changed = true;
+                        }
+                    }
+                });
+        });
+        changed |= setting_toggle_row(
+            ui,
+            &mut config.show_idle_mascot,
+            "Show mascot companion",
+            Some("Eyes track cursor and tilt during media playback"),
+            accent,
+        );
+        changed |= setting_toggle_row(
+            ui,
+            &mut config.swap_pill_mascot_cover,
+            "Swap mascot and album art position",
+            None,
+            accent,
+        );
+
+        let selected_tz_label = COMMON_TIMEZONES
+            .iter()
+            .find(|(id, _)| id.eq_ignore_ascii_case(config.clock_timezone.trim()))
+            .map(|(_, label)| (*label).to_owned())
+            .unwrap_or_else(|| config.clock_timezone.clone());
+        setting_row(ui, "Timezone preset", None, |ui| {
+            egui::ComboBox::from_id_salt("clock_tz_preset")
+                .width(196.0)
+                .selected_text(selected_tz_label)
+                .show_ui(ui, |ui| {
+                    for (id, label) in COMMON_TIMEZONES {
+                        if ui
+                            .selectable_label(
+                                config.clock_timezone.eq_ignore_ascii_case(id),
+                                *label,
+                            )
+                            .clicked()
+                        {
+                            config.clock_timezone = (*id).to_owned();
+                            changed = true;
+                        }
+                    }
+                });
+        });
+
+        let valid_tz = is_valid_timezone(&config.clock_timezone);
+        let (preview, tz_label) = format_clock(
+            chrono::Utc::now(),
+            &config.clock_timezone,
+            config.clock_24h,
+            config.clock_show_seconds,
+        );
+        let tz_status = if valid_tz {
+            format!("{preview} ({tz_label})")
+        } else {
+            "Invalid timezone (using Local)".to_owned()
+        };
+        setting_row(ui, "IANA zone override", Some(&tz_status), |ui| {
+            changed |= ui
+                .add(
+                    egui::TextEdit::singleline(&mut config.clock_timezone)
+                        .hint_text("Local or Asia/Jakarta")
+                        .desired_width(148.0),
+                )
+                .changed();
+        });
+        changed |= setting_toggle_row(ui, &mut config.clock_24h, "24-hour clock", None, accent);
+        changed |= setting_toggle_row(
+            ui,
+            &mut config.clock_show_seconds,
+            "Show seconds",
+            None,
+            accent,
+        );
+    });
+
+    ui.add_space(SP_3);
+
+    settings_section(ui, "Typography & slider style", None, |ui| {
+        setting_row(
+            ui,
+            "Text alignment",
+            Some("Applies to multi-line text and synced lyrics"),
+            |ui| {
+                changed |= segmented_bar(
+                    ui,
+                    &[
+                        (TextAlign::Left, TextAlign::Left.label()),
+                        (TextAlign::Center, TextAlign::Center.label()),
+                        (TextAlign::Right, TextAlign::Right.label()),
+                    ],
+                    &mut config.text_align,
+                    accent,
+                );
+            },
+        );
+        setting_row(ui, "Search fonts", None, |ui| {
+            ui.add(
+                egui::TextEdit::singleline(font_search)
+                    .hint_text("Type font family")
+                    .desired_width(196.0),
+            );
+            if !font_search.trim().is_empty() && installed_fonts.is_none() {
+                *installed_fonts = Some(platform_light::list_installed_fonts());
+            }
+        });
+        setting_row(ui, "Interface font", None, |ui| {
+            let selected_font = if config.font_name.is_empty() {
+                "System Default"
+            } else {
+                config.font_name.as_str()
+            };
+            let query = font_search.trim().to_ascii_lowercase();
+            egui::ComboBox::from_id_salt("device_font_selector")
+                .selected_text(selected_font)
+                .width(196.0)
+                .show_ui(ui, |ui| {
+                    let fonts =
+                        installed_fonts.get_or_insert_with(platform_light::list_installed_fonts);
+                    if ui
+                        .selectable_label(config.font_name.is_empty(), "System Default")
+                        .clicked()
+                        && !config.font_name.is_empty()
+                    {
+                        config.font_name.clear();
                         changed = true;
                     }
+                    for f in fonts.iter().filter(|f| {
+                        query.is_empty() || f.name.to_ascii_lowercase().contains(&query)
+                    }) {
+                        let is_sel = config.font_name.eq_ignore_ascii_case(&f.name);
+                        if ui.selectable_label(is_sel, &f.name).clicked() && !is_sel {
+                            config.font_name = f.name.clone();
+                            changed = true;
+                        }
+                    }
+                });
+        });
+
+        setting_field_header(ui, "Media progress bar shape", "");
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(SP_2, SP_2);
+            for shape in SliderShape::ALL {
+                let selected = config.slider_shape == shape;
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(82.0, 26.0), Sense::click());
+                let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+                let fill = if selected {
+                    accent_col
+                } else if resp.hovered() {
+                    pal.widget_hovered
+                } else {
+                    pal.subcard_bg
+                };
+                let fg = if selected {
+                    pal.contrast_on(accent_col)
+                } else {
+                    pal.muted
+                };
+                ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
+                let preview = Rect::from_center_size(
+                    Pos2::new(rect.left() + 14.0, rect.center().y),
+                    Vec2::splat(13.0),
+                );
+                paint_slider_shape(ui.painter(), preview, shape, fg);
+                ui.painter().text(
+                    Pos2::new(rect.left() + 26.0, rect.center().y),
+                    Align2::LEFT_CENTER,
+                    shape.label(),
+                    FontId::proportional(10.5),
+                    fg,
+                );
+                if resp.clicked() && !selected {
+                    config.slider_shape = shape;
+                    changed = true;
                 }
-            });
-            setting_overview(
-                ui,
-                "Applies this shape across the whole song progress bar; bottom tab dots stay simple circles.",
-            );
-        },
-    );
+            }
+        });
+    });
 
     if changed {
         *config_dirty = true;
@@ -2189,207 +1960,162 @@ fn render_display_tab(
 fn render_lyrics_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bool) {
     let mut changed = false;
     let accent = config.accent_color;
-    let accent_col = Color32::from_rgb(accent[0], accent[1], accent[2]);
-    let status_badge = if config.show_lyrics {
-        ("Active", Color32::from_rgb(96, 186, 150))
-    } else {
-        ("Disabled", Color32::from_gray(140))
-    };
+    let pal = SettingsPalette::of(ui);
+    let accent_col = pal.readable_accent(accent);
+    let status = if config.show_lyrics { "Enabled" } else { "Off" };
 
-    bento_card(
+    settings_section(
         ui,
-        ui.available_width(),
-        60.0,
-        accent,
-        "Media & Synced Lyrics",
-        Some(status_badge),
+        "Media & synced lyrics",
+        Some((
+            status,
+            if config.show_lyrics {
+                accent_col
+            } else {
+                pal.muted
+            },
+        )),
         |ui| {
-            changed |= ui
-                .checkbox(&mut config.show_lyrics, "Show Music & Synced Lyrics")
-                .changed();
-            setting_overview(
+            changed |= setting_toggle_row(
                 ui,
-                "Show playing media info, album artwork, playback controls, and synced LRCLIB lyrics.",
+                &mut config.show_lyrics,
+                "Show music & synced lyrics",
+                Some("Playback controls, artwork and LRCLIB synced lyrics"),
+                accent,
             );
         },
     );
 
     if config.show_lyrics {
-        ui.add_space(8.0);
-        bento_2col(ui, 8.0, |ui, col_w, col| match col {
-            0 => {
-                bento_card(ui, col_w, 268.0, accent, "Visuals & Karaoke", None, |ui| {
-                    ui.horizontal(|ui| {
-                        changed |= ui
-                            .checkbox(&mut config.pill_album_cover_color, "Album cover color")
-                            .changed();
-                        setting_new_badge(ui, "NEW", accent_col);
-                    });
-                    setting_overview(
+        ui.add_space(SP_3);
+        settings_section(ui, "Visuals & karaoke", None, |ui| {
+            changed |= setting_toggle_row(
+                ui,
+                &mut config.pill_album_cover_color,
+                "Tint idle pill from artwork",
+                None,
+                accent,
+            );
+            changed |= setting_toggle_row(
+                ui,
+                &mut config.expanded_lyrics_album_background,
+                "Full-card album cover background",
+                None,
+                accent,
+            );
+            changed |= setting_toggle_row(
+                ui,
+                &mut config.dynamic_album_color,
+                "Adaptive accent from album art",
+                None,
+                accent,
+            );
+            changed |= setting_toggle_row(
+                ui,
+                &mut config.karaoke_lyrics,
+                "Karaoke active-line highlight",
+                None,
+                accent,
+            );
+            ui.add_enabled_ui(config.karaoke_lyrics, |ui| {
+                setting_row(ui, "Highlight target line", None, |ui| {
+                    changed |= segmented_bar(
                         ui,
-                        "Tint the idle lyrics pill with the album cover's dominant color.",
-                    );
-                    ui.horizontal(|ui| {
-                        changed |= ui
-                            .checkbox(
-                                &mut config.expanded_lyrics_album_background,
-                                "Album cover image",
-                            )
-                            .changed();
-                        setting_new_badge(ui, "NEW", accent_col);
-                    });
-                    setting_overview(ui, "Paint the cover image behind expanded lyrics.");
-                    changed |= ui
-                        .checkbox(
-                            &mut config.dynamic_album_color,
-                            "Dynamic accent from album art",
-                        )
-                        .changed();
-                    setting_overview(
-                        ui,
-                        "Extract dominant album artwork color to tint highlights and music widgets.",
-                    );
-                    changed |= ui
-                        .checkbox(&mut config.karaoke_lyrics, "Karaoke highlight")
-                        .changed();
-                    setting_overview(
-                        ui,
-                        "Emphasize the active line synced with playback and soften upcoming lines.",
-                    );
-                    let pal = SettingsPalette::of(ui);
-                    ui.add_space(4.0);
-                    ui.label(RichText::new("Karaoke Mode").size(11.0).color(pal.muted));
-                    ui.add_enabled_ui(config.karaoke_lyrics, |ui| {
-                        let combo_w = (ui.available_width() - 8.0).clamp(120.0, 220.0);
-                        egui::ComboBox::from_id_salt("karaoke_lyric_mode")
-                            .width(combo_w)
-                            .selected_text(config.karaoke_lyric_mode.label())
-                            .show_ui(ui, |ui| {
-                                for mode in [
-                                    KaraokeLyricMode::Original,
-                                    KaraokeLyricMode::Romaji,
-                                    KaraokeLyricMode::Translate,
-                                ] {
-                                    if ui
-                                        .selectable_value(
-                                            &mut config.karaoke_lyric_mode,
-                                            mode,
-                                            mode.label(),
-                                        )
-                                        .changed()
-                                    {
-                                        changed = true;
-                                    }
-                                }
-                            });
-                    });
-                    setting_overview(
-                        ui,
-                        "Pick which line receives active karaoke glow: Original script, Romaji, or Translation.",
-                    );
-                    let pal = SettingsPalette::of(ui);
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new("Karaoke Animation")
-                            .size(11.0)
-                            .color(pal.muted),
-                    );
-                    ui.add_enabled_ui(config.karaoke_lyrics, |ui| {
-                        let combo_w = (ui.available_width() - 8.0).clamp(120.0, 220.0);
-                        egui::ComboBox::from_id_salt("karaoke_animation")
-                            .width(combo_w)
-                            .selected_text(config.karaoke_animation.label())
-                            .show_ui(ui, |ui| {
-                                for anim in KaraokeAnimation::ALL {
-                                    if ui
-                                        .selectable_value(
-                                            &mut config.karaoke_animation,
-                                            anim,
-                                            anim.label(),
-                                        )
-                                        .changed()
-                                    {
-                                        changed = true;
-                                    }
-                                }
-                            });
-                    });
-                    setting_overview(
-                        ui,
-                        "Ten highlight styles: wipe, neon pulse, rainbow, bounce, wave, shake, fire, ice, gold, and ghost.",
-                    );
-                });
-            }
-            _ => {
-                bento_card(ui, col_w, 178.0, accent, "Translation & Sync", None, |ui| {
-                    ui.spacing_mut().slider_width =
-                        (ui.available_width() * 0.44).clamp(85.0, 175.0);
-                    changed |= ui
-                        .checkbox(&mut config.romaji_lyrics, "Romaji for non-Latin lyrics")
-                        .changed();
-                    setting_overview(
-                        ui,
-                        "Display phonetic Romanization below Japanese, Korean, or Chinese lines.",
-                    );
-                    setting_field_header(
-                        ui,
-                        "Lyric Timing Offset (ms)",
-                        "Shift synced lyrics earlier (-) or later (+) in milliseconds.",
-                    );
-                    changed |= ui
-                        .add(egui::Slider::new(&mut config.lyric_offset_ms, -5000..=5000))
-                        .changed();
-                    setting_overview(
-                        ui,
-                        "Shift synced lyrics earlier (-) or later (+) in milliseconds to align with audio.",
-                    );
-                    changed |= ui
-                        .checkbox(&mut config.translate_lyrics, "Translate lyrics to:")
-                        .changed();
-                    setting_overview(
-                        ui,
-                        "Translate non-native lyrics automatically into the selected target language.",
-                    );
-                    ui.add_enabled_ui(config.translate_lyrics, |ui| {
-                        let selected_lang = TRANSLATE_LANGUAGES
-                            .iter()
-                            .find(|(code, _)| *code == config.lyric_translate_lang)
-                            .map(|(_, name)| *name)
-                            .unwrap_or(config.lyric_translate_lang.as_str());
-                        let combo_w = (ui.available_width() - 8.0).clamp(120.0, 220.0);
-                        egui::ComboBox::from_id_salt("lyric_translate_lang")
-                            .width(combo_w)
-                            .selected_text(selected_lang)
-                            .show_ui(ui, |ui| {
-                                for (code, name) in TRANSLATE_LANGUAGES {
-                                    if ui
-                                        .selectable_label(
-                                            config.lyric_translate_lang == *code,
-                                            format!("{name} ({code})"),
-                                        )
-                                        .clicked()
-                                    {
-                                        config.lyric_translate_lang = (*code).to_owned();
-                                        changed = true;
-                                    }
-                                }
-                            });
-                    });
-                    changed |= ui
-                        .add_enabled(
-                            config.translate_lyrics,
-                            egui::Checkbox::new(
-                                &mut config.show_pill_translation,
-                                "Show translation in pill",
+                        &[
+                            (
+                                KaraokeLyricMode::Original,
+                                KaraokeLyricMode::Original.label(),
                             ),
-                        )
-                        .changed();
-                    setting_overview(
-                        ui,
-                        "Display the translated lyric line inside compact/idle lyric mode too.",
+                            (KaraokeLyricMode::Romaji, KaraokeLyricMode::Romaji.label()),
+                            (
+                                KaraokeLyricMode::Translate,
+                                KaraokeLyricMode::Translate.label(),
+                            ),
+                        ],
+                        &mut config.karaoke_lyric_mode,
+                        accent,
                     );
                 });
-            }
+                setting_row(ui, "Karaoke animation", None, |ui| {
+                    egui::ComboBox::from_id_salt("karaoke_animation")
+                        .width(180.0)
+                        .selected_text(config.karaoke_animation.label())
+                        .show_ui(ui, |ui| {
+                            for anim in KaraokeAnimation::ALL {
+                                if ui
+                                    .selectable_value(
+                                        &mut config.karaoke_animation,
+                                        anim,
+                                        anim.label(),
+                                    )
+                                    .changed()
+                                {
+                                    changed = true;
+                                }
+                            }
+                        });
+                });
+            });
+        });
+
+        ui.add_space(SP_3);
+        settings_section(ui, "Translation & timing", None, |ui| {
+            changed |= setting_toggle_row(
+                ui,
+                &mut config.romaji_lyrics,
+                "Show phonetic romaji",
+                Some("Romanizes Japanese, Korean and Chinese lines"),
+                accent,
+            );
+            changed |= setting_slider_row(
+                ui,
+                &mut config.lyric_offset_ms,
+                -5000..=5000,
+                None,
+                |v| format!("{v} ms"),
+                "Timing offset",
+                Some("Negative plays earlier, positive delays lyrics"),
+            );
+            changed |= setting_toggle_row(
+                ui,
+                &mut config.translate_lyrics,
+                "Translate lyrics",
+                None,
+                accent,
+            );
+            ui.add_enabled_ui(config.translate_lyrics, |ui| {
+                setting_row(ui, "Target language", None, |ui| {
+                    let selected_lang = TRANSLATE_LANGUAGES
+                        .iter()
+                        .find(|(code, _)| *code == config.lyric_translate_lang)
+                        .map(|(_, name)| *name)
+                        .unwrap_or(config.lyric_translate_lang.as_str());
+                    egui::ComboBox::from_id_salt("lyric_translate_lang")
+                        .width(180.0)
+                        .selected_text(selected_lang)
+                        .show_ui(ui, |ui| {
+                            for (code, name) in TRANSLATE_LANGUAGES {
+                                if ui
+                                    .selectable_label(
+                                        config.lyric_translate_lang == *code,
+                                        format!("{name} ({code})"),
+                                    )
+                                    .clicked()
+                                {
+                                    config.lyric_translate_lang = (*code).to_owned();
+                                    changed = true;
+                                }
+                            }
+                        });
+                });
+                changed |= setting_toggle_row(
+                    ui,
+                    &mut config.show_pill_translation,
+                    "Show translation inside compact pill",
+                    None,
+                    accent,
+                );
+            });
         });
     }
 
@@ -2406,215 +2132,140 @@ fn render_features_tab(
 ) {
     let mut changed = false;
     let accent = config.accent_color;
-    let gap = 8.0;
 
-    bento_2col(ui, gap, |ui, col_w, col| match col {
-        0 => {
-            bento_card(
+    settings_section(ui, "Visibility & fullscreen", None, |ui| {
+        changed |= setting_toggle_row(
+            ui,
+            &mut config.auto_hide_when_idle,
+            "Auto-hide when idle",
+            Some("Move cursor to top edge to wake pill"),
+            accent,
+        );
+        ui.add_enabled_ui(config.auto_hide_when_idle, |ui| {
+            changed |= setting_slider_row(
                 ui,
-                col_w,
-                196.0,
-                accent,
-                "Visibility & Fullscreen",
+                &mut config.auto_hide_delay_secs,
+                0..=60,
                 None,
-                |ui| {
-                    ui.spacing_mut().slider_width =
-                        (ui.available_width() * 0.44).clamp(85.0, 175.0);
-                    changed |= ui
-                        .checkbox(
-                            &mut config.auto_hide_when_idle,
-                            "Auto-hide island when idle",
-                        )
-                        .changed();
-                    setting_overview(
-                        ui,
-                        "Conceal the pill after inactivity; move cursor to top-center edge to wake it.",
-                    );
-                    changed |= ui
-                        .add_enabled(
-                            config.auto_hide_when_idle,
-                            egui::Slider::new(&mut config.auto_hide_delay_secs, 0..=60)
-                                .text("Hide delay (s)"),
-                        )
-                        .changed();
-                    setting_overview(
-                        ui,
-                        "Delay in seconds before fading/hiding the idle pill when auto-hide is enabled.",
-                    );
-                    changed |= ui
-                        .checkbox(&mut config.hide_in_fullscreen, "Hide in fullscreen apps")
-                        .changed();
-                    setting_overview(
-                        ui,
-                        "Automatically pause overlay rendering when games or videos run in fullscreen.",
-                    );
-                    if config.hide_in_fullscreen {
-                        changed |= ui
-                            .checkbox(
-                                &mut config.hide_in_windowed_fullscreen,
-                                "Also hide on maximized apps",
-                            )
-                            .changed();
-                        setting_overview(
-                            ui,
-                            "Also conceal the pill over maximized borderless windows.",
-                        );
-                    }
-                },
+                |v| format!("{v} s"),
+                "Hide delay",
+                None,
             );
-        }
-        _ => {
-            bento_card(
+        });
+        changed |= setting_toggle_row(
+            ui,
+            &mut config.hide_in_fullscreen,
+            "Hide during fullscreen apps",
+            None,
+            accent,
+        );
+        if config.hide_in_fullscreen {
+            changed |= setting_toggle_row(
                 ui,
-                col_w,
-                196.0,
-                accent,
-                "Notifications & Modules",
+                &mut config.hide_in_windowed_fullscreen,
+                "Also hide over maximized windows",
                 None,
-                |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        changed |= ui
-                            .checkbox(&mut config.show_notifications, "Notification popups")
-                            .changed();
-                        if ui.button("Test").clicked() {
-                            *test_notification_requested = true;
-                        }
-                    });
-                    setting_overview(
-                        ui,
-                        "Show OS alerts inside the Dynamic Island with a gooey drop reveal animation.",
-                    );
-                    changed |= ui
-                        .checkbox(&mut config.notification_sound, "Notification chime sound")
-                        .changed();
-                    setting_overview(
-                        ui,
-                        "Play the built-in assets/new-notification.mp3 alert tone when a notification arrives.",
-                    );
-                    changed |= ui
-                        .checkbox(&mut config.show_todo, "Todo List tab")
-                        .changed();
-                    setting_overview(
-                        ui,
-                        "Enable the checklist Todo tab inside the expanded island.",
-                    );
-                    changed |= ui
-                        .checkbox(&mut config.show_calendar, "Google Calendar tab")
-                        .changed();
-                    setting_overview(
-                        ui,
-                        "Enable upcoming schedule cards and pre-meeting calendar alerts.",
-                    );
-                    changed |= ui
-                        .checkbox(&mut config.show_pomodoro, "Pomodoro Timer tab")
-                        .changed();
-                    setting_overview(
-                        ui,
-                        "Enable the Focus / Break Pomodoro timer inside the expanded island.",
-                    );
-                },
+                accent,
             );
         }
     });
 
-    ui.add_space(gap);
+    ui.add_space(SP_3);
 
-    bento_card(
-        ui,
-        ui.available_width(),
-        152.0,
-        accent,
-        "Discord Integration",
-        None,
-        |ui| {
+    settings_section(ui, "Notifications & tabs", None, |ui| {
+        setting_row(ui, "OS notification popups", None, |ui| {
+            changed |= settings_switch(ui, &mut config.show_notifications, accent);
+            if settings_button(ui, "Test", false, accent).clicked() {
+                *test_notification_requested = true;
+            }
+        });
+        changed |= setting_toggle_row(
+            ui,
+            &mut config.notification_sound,
+            "Notification sound",
+            None,
+            accent,
+        );
+        changed |= setting_toggle_row(ui, &mut config.show_todo, "Tasks tab", None, accent);
+        changed |= setting_toggle_row(ui, &mut config.show_calendar, "Calendar tab", None, accent);
+        changed |= setting_toggle_row(ui, &mut config.show_pomodoro, "Timer tab", None, accent);
+    });
+
+    ui.add_space(SP_3);
+
+    settings_section(ui, "Discord RPC", None, |ui| {
+        changed |= setting_toggle_row(
+            ui,
+            &mut config.show_discord_tab,
+            "Show Discord voice tab",
+            Some("Requires a Discord application Client ID"),
+            accent,
+        );
+        setting_row(ui, "Application Client ID", None, |ui| {
             changed |= ui
-                .checkbox(&mut config.show_discord_tab, "Show Discord voice tab")
+                .add(
+                    egui::TextEdit::singleline(&mut config.discord_client_id)
+                        .hint_text("Client ID from Discord Developer Portal")
+                        .desired_width(210.0),
+                )
                 .changed();
-            setting_overview(
-                ui,
-                "Voice channel controls inside the expanded island. Controls stay hidden until a Client ID is set.",
-            );
-            ui.add_space(5.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Client ID").size(11.0).strong());
-                let w = ui.available_width();
-                changed |= ui
-                    .add(
-                        egui::TextEdit::singleline(&mut config.discord_client_id)
-                            .hint_text("Discord application Client ID")
-                            .desired_width(w),
-                    )
-                    .changed();
-            });
-            setting_overview(
-                ui,
-                "Create an app at discord.com/developers/applications, enable Rich Presence, then paste its Application ID here.",
-            );
-        },
-    );
+        });
+    });
 
-    ui.add_space(gap);
+    ui.add_space(SP_3);
 
-    bento_2col(ui, gap, |ui, col_w, col| match col {
-        0 => {
-            bento_card(ui, col_w, 134.0, accent, "Pomodoro Durations", None, |ui| {
-                ui.spacing_mut().slider_width = (ui.available_width() * 0.44).clamp(85.0, 175.0);
-                ui.add_enabled_ui(config.show_pomodoro, |ui| {
-                    changed |= ui
-                        .add(
-                            egui::Slider::new(&mut config.pomodoro_focus_mins, 1..=120)
-                                .text("Focus (m)"),
-                        )
-                        .changed();
-                    setting_overview(ui, "Duration in minutes for each deep-focus work interval.");
-                    changed |= ui
-                        .add(
-                            egui::Slider::new(&mut config.pomodoro_short_break_mins, 1..=60)
-                                .text("Short Break (m)"),
-                        )
-                        .changed();
-                    setting_overview(
-                        ui,
-                        "Short rest duration between consecutive focus sessions.",
-                    );
-                    changed |= ui
-                        .add(
-                            egui::Slider::new(&mut config.pomodoro_long_break_mins, 1..=90)
-                                .text("Long Break (m)"),
-                        )
-                        .changed();
-                    setting_overview(
-                        ui,
-                        "Extended break duration after completing 4 focus rounds.",
-                    );
-                });
-            });
-        }
-        _ => {
-            bento_card(
+    settings_section(ui, "Pomodoro intervals", None, |ui| {
+        ui.add_enabled_ui(config.show_pomodoro, |ui| {
+            changed |= setting_slider_row(
                 ui,
-                col_w,
-                134.0,
-                accent,
-                "Reset Configuration",
+                &mut config.pomodoro_focus_mins,
+                1..=120,
                 None,
-                |ui| {
-                    setting_overview(
-                        ui,
-                        "Restore default colors, delays, sounds, and module toggles (keeps your Calendar URL).",
-                    );
-                    ui.add_space(6.0);
-                    if ui.button("Reset to Defaults").clicked() {
-                        let keep_url = config.google_calendar_ics_url.clone();
-                        *config = Config {
-                            google_calendar_ics_url: keep_url,
-                            ..Config::default()
-                        };
-                        changed = true;
-                    }
-                },
+                |v| format!("{v} min"),
+                "Focus duration",
+                None,
             );
-        }
+            changed |= setting_slider_row(
+                ui,
+                &mut config.pomodoro_short_break_mins,
+                1..=60,
+                None,
+                |v| format!("{v} min"),
+                "Short break",
+                None,
+            );
+            changed |= setting_slider_row(
+                ui,
+                &mut config.pomodoro_long_break_mins,
+                1..=90,
+                None,
+                |v| format!("{v} min"),
+                "Long break",
+                None,
+            );
+        });
+    });
+
+    ui.add_space(SP_3);
+
+    settings_section(ui, "Configuration reset", None, |ui| {
+        setting_row(
+            ui,
+            "Restore default preferences",
+            Some("Preserves your Calendar URL and custom saved themes"),
+            |ui| {
+                if settings_button(ui, "Reset defaults", false, accent).clicked() {
+                    let keep_url = config.google_calendar_ics_url.clone();
+                    let keep_custom = config.custom_themes.clone();
+                    *config = Config {
+                        google_calendar_ics_url: keep_url,
+                        custom_themes: keep_custom,
+                        ..Config::default()
+                    };
+                    changed = true;
+                }
+            },
+        );
     });
 
     if changed {
@@ -2632,104 +2283,61 @@ fn render_updates_tab(
 ) {
     let mut changed = false;
     let accent = config.accent_color;
-    let accent_col = Color32::from_rgb(accent[0], accent[1], accent[2]);
-
-    let update_badge = if update_ui.available.is_some() {
-        ("Update Ready", Color32::from_rgb(96, 200, 150))
+    let pal = SettingsPalette::of(ui);
+    let accent_col = pal.readable_accent(accent);
+    let badge_text = if update_ui.available.is_some() {
+        "Update ready"
     } else if update_ui.checking || update_ui.installing {
-        ("Working...", accent_col)
+        "Working"
     } else {
-        (
-            concat!("v", env!("CARGO_PKG_VERSION")),
-            Color32::from_gray(170),
-        )
+        concat!("v", env!("CARGO_PKG_VERSION"))
     };
-    bento_card(
-        ui,
-        ui.available_width(),
-        150.0,
-        accent,
-        "Auto Update",
-        Some(update_badge),
-        |ui| {
-            changed |= ui
-                .checkbox(
-                    &mut config.auto_update,
-                    "Auto-check GitHub Releases on startup",
-                )
-                .changed();
-            setting_overview(
-                ui,
-                "Check github.com/Zahwan316/liebert-dynamic-island/releases on startup and notify when a newer release exists.",
-            );
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add_enabled(
-                        !update_ui.checking && !update_ui.installing,
-                        egui::Button::new("Check Updates"),
-                    )
-                    .clicked()
-                {
-                    *check_update_requested = true;
-                }
-                let pal = SettingsPalette::of(ui);
-                if let Some(info) = &update_ui.available
-                    && ui
-                        .add_enabled(
-                            !update_ui.installing,
-                            egui::Button::new(
-                                RichText::new(format!("Update to v{}", info.version))
-                                    .color(pal.contrast_on(accent_col))
-                                    .strong(),
-                            )
-                            .fill(accent_col),
-                        )
-                        .clicked()
-                {
-                    *install_update_requested = true;
-                }
-                if ui.button("Releases Page").clicked() {
-                    let url = update_ui
-                        .available
-                        .as_ref()
-                        .map(|r| r.html_url.as_str())
-                        .unwrap_or(crate::updater::GITHUB_RELEASES_PAGE);
-                    open_release_url(url);
-                }
-            });
-            ui.add_space(3.0);
-            let st_pal = SettingsPalette::of(ui);
-            ui.add(
-                egui::Label::new(
-                    RichText::new(&update_ui.status)
-                        .size(10.5)
-                        .color(st_pal.muted),
-                )
-                .wrap(),
-            );
-        },
-    );
+    let badge_col = if update_ui.available.is_some() {
+        accent_col
+    } else {
+        pal.muted
+    };
 
-    ui.add_space(8.0);
-    bento_card(
-        ui,
-        ui.available_width(),
-        78.0,
-        accent,
-        "Manual Install",
-        None,
-        |ui| {
-            setting_overview(
-                ui,
-                "Prefer the release page? Download the AppImage/tar.gz (Linux), the -setup.exe installer (Windows), or the AUR tarball, then relaunch LIDI.",
-            );
-            ui.add_space(4.0);
-            if ui.button("Open Releases Page").clicked() {
-                open_release_url(crate::updater::GITHUB_RELEASES_PAGE);
+    settings_section(ui, "Release updates", Some((badge_text, badge_col)), |ui| {
+        changed |= setting_toggle_row(
+            ui,
+            &mut config.auto_update,
+            "Auto-check GitHub Releases on launch",
+            None,
+            accent,
+        );
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = SP_2;
+            if ui
+                .add_enabled_ui(!update_ui.checking && !update_ui.installing, |ui| {
+                    settings_button(ui, "Check now", false, accent)
+                })
+                .inner
+                .clicked()
+            {
+                *check_update_requested = true;
             }
-        },
-    );
+            if let Some(info) = &update_ui.available
+                && ui
+                    .add_enabled_ui(!update_ui.installing, |ui| {
+                        settings_button(ui, &format!("Install v{}", info.version), true, accent)
+                    })
+                    .inner
+                    .clicked()
+            {
+                *install_update_requested = true;
+            }
+            if settings_button(ui, "Releases page", false, accent).clicked() {
+                let url = update_ui
+                    .available
+                    .as_ref()
+                    .map(|r| r.html_url.as_str())
+                    .unwrap_or(crate::updater::GITHUB_RELEASES_PAGE);
+                open_release_url(url);
+            }
+        });
+        setting_overview(ui, &update_ui.status);
+    });
 
     if changed {
         *config_dirty = true;
@@ -2746,165 +2354,106 @@ fn render_todo_tab(
     let total = todos.items.len();
     let pending = todos.pending_count();
     let done = total.saturating_sub(pending);
-    let badge = format!("{pending} pending · {done} done");
+    let pal = SettingsPalette::of(ui);
+    let accent_col = pal.readable_accent(accent);
+    let count_note = format!("{done}/{total} done");
 
-    bento_card(
-        ui,
-        ui.available_width(),
-        78.0,
-        accent,
-        "Quick Add Task",
-        Some((&badge, Color32::from_rgb(accent[0], accent[1], accent[2]))),
-        |ui| {
-            setting_overview(
-                ui,
-                "Add or toggle personal tasks synchronized live with the Dynamic Island Todo tab.",
+    settings_section(ui, "New task", None, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = SP_2;
+            let resp = ui.add(
+                egui::TextEdit::singleline(new_todo_input)
+                    .hint_text("Add a task")
+                    .desired_width((ui.available_width() - 80.0).max(120.0)),
             );
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                let resp = ui.add(
-                    egui::TextEdit::singleline(new_todo_input)
-                        .hint_text("Type a task and press Enter...")
-                        .desired_width((ui.available_width() - 62.0).max(110.0)),
-                );
-                let submit = (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-                    || ui.button("Add").clicked();
-                if submit && todos.add(new_todo_input).is_some() {
-                    new_todo_input.clear();
-                    dirty = true;
-                    resp.request_focus();
-                }
-            });
-        },
-    );
-
-    ui.add_space(8.0);
-
-    bento_card(
-        ui,
-        ui.available_width(),
-        160.0,
-        accent,
-        "Task List",
-        None,
-        |ui| {
-            if total > 0 {
-                paint_settings_pill_bar(
-                    ui,
-                    ui.available_width(),
-                    5.0,
-                    done as f32 / total as f32,
-                    Color32::from_rgb(accent[0], accent[1], accent[2]),
-                );
-                ui.add_space(6.0);
+            let submit = (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                || settings_button(ui, "Add", true, accent).clicked();
+            if submit && todos.add(new_todo_input).is_some() {
+                new_todo_input.clear();
+                dirty = true;
+                resp.request_focus();
             }
-            ui.horizontal(|ui| {
-                if ui.button("Clear Completed").clicked() {
-                    todos.clear_done();
-                    dirty = true;
-                }
-            });
-            ui.add_space(4.0);
+        });
+    });
 
-            let pal = SettingsPalette::of(ui);
-            let mut toggle_id = None;
-            let mut remove_id = None;
-            if todos.items.is_empty() {
-                ui.label(RichText::new("No tasks yet.").color(pal.muted));
-            }
-            for (idx, item) in todos.items.iter().enumerate() {
-                let done_green = Color32::from_rgb(96, 186, 150);
-                let stripe = if item.done {
-                    Color32::from_rgba_unmultiplied(
-                        done_green.r(),
-                        done_green.g(),
-                        done_green.b(),
-                        150,
-                    )
-                } else {
-                    Color32::from_rgb(accent[0], accent[1], accent[2])
-                };
-                egui::Frame::new()
-                    .fill(pal.tint(if item.done { 8 } else { 15 }))
-                    .corner_radius(CornerRadius::same(9))
-                    .inner_margin(egui::Margin::symmetric(8, 5))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            let (bar_r, _) =
-                                ui.allocate_exact_size(Vec2::new(3.0, 16.0), Sense::hover());
-                            ui.painter()
-                                .rect_filled(bar_r, CornerRadius::same(2), stripe);
-                            let mut item_done = item.done;
-                            let txt = if item.done {
-                                RichText::new(&item.text).color(pal.muted).strikethrough()
-                            } else {
-                                RichText::new(&item.text).strong().color(pal.text_strong)
-                            };
-                            if ui
-                                .push_id(("settings_todo", item.id, idx), |ui| {
-                                    ui.checkbox(&mut item_done, txt)
-                                })
-                                .inner
-                                .changed()
+    ui.add_space(SP_3);
+
+    settings_section(ui, "Tasks", Some((&count_note, pal.muted)), |ui| {
+        if total > 0 {
+            paint_settings_pill_bar(
+                ui,
+                ui.available_width(),
+                4.0,
+                done as f32 / total as f32,
+                accent_col,
+            );
+        }
+        if done > 0 {
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if settings_button(ui, "Clear done", false, accent).clicked() {
+                        todos.clear_done();
+                        dirty = true;
+                    }
+                });
+            });
+        }
+
+        let mut toggle_id = None;
+        let mut remove_id = None;
+        if todos.items.is_empty() {
+            setting_overview(ui, "No tasks queued");
+        }
+        for (idx, item) in todos.items.iter().enumerate() {
+            egui::Frame::new()
+                .fill(pal.subcard_bg)
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(egui::Margin::symmetric(SP_3 as i8, SP_2 as i8))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let mut item_done = item.done;
+                        let txt = if item.done {
+                            RichText::new(&item.text).color(pal.muted).strikethrough()
+                        } else {
+                            RichText::new(&item.text).color(pal.text_strong)
+                        };
+                        if ui
+                            .push_id(("settings_todo", item.id, idx), |ui| {
+                                ui.checkbox(&mut item_done, txt)
+                            })
+                            .inner
+                            .changed()
+                        {
+                            toggle_id = Some(item.id);
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if icon_button(
+                                ui,
+                                IconKind::Close,
+                                Vec2::splat(22.0),
+                                11.0,
+                                pal.muted,
+                                Color32::TRANSPARENT,
+                                CornerRadius::same(6),
+                            )
+                            .on_hover_text("Remove task")
+                            .clicked()
                             {
-                                toggle_id = Some(item.id);
+                                remove_id = Some(item.id);
                             }
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if icon_button(
-                                        ui,
-                                        IconKind::Close,
-                                        Vec2::splat(22.0),
-                                        11.0,
-                                        pal.muted,
-                                        pal.tint(14),
-                                        CornerRadius::same(6),
-                                    )
-                                    .on_hover_text("Remove task")
-                                    .clicked()
-                                    {
-                                        remove_id = Some(item.id);
-                                    }
-                                    let badge_txt = if item.done { "DONE" } else { "ACTIVE" };
-                                    let badge_col = if item.done {
-                                        done_green
-                                    } else {
-                                        Color32::from_rgb(accent[0], accent[1], accent[2])
-                                    };
-                                    egui::Frame::new()
-                                        .fill(Color32::from_rgba_unmultiplied(
-                                            badge_col.r(),
-                                            badge_col.g(),
-                                            badge_col.b(),
-                                            26,
-                                        ))
-                                        .corner_radius(CornerRadius::same(6))
-                                        .inner_margin(egui::Margin::symmetric(6, 1))
-                                        .show(ui, |ui| {
-                                            ui.label(
-                                                RichText::new(badge_txt)
-                                                    .size(9.0)
-                                                    .strong()
-                                                    .color(badge_col),
-                                            );
-                                        });
-                                },
-                            );
                         });
                     });
-                ui.add_space(3.0);
-            }
-            if let Some(id) = toggle_id {
-                todos.toggle(id);
-                dirty = true;
-            }
-            if let Some(id) = remove_id {
-                todos.remove(id);
-                dirty = true;
-            }
-        },
-    );
+                });
+        }
+        if let Some(id) = toggle_id {
+            todos.toggle(id);
+            dirty = true;
+        }
+        if let Some(id) = remove_id {
+            todos.remove(id);
+            dirty = true;
+        }
+    });
 
     if dirty && let Err(err) = todos.save() {
         eprintln!("Failed to save todos: {err}");
@@ -2914,6 +2463,7 @@ fn render_todo_tab(
 
 pub(crate) fn apply_settings_theme(ui: &mut egui::Ui, accent: [u8; 3], is_light: bool) {
     let pal = SettingsPalette::from_mode(is_light);
+    let accent_col = pal.readable_accent(accent);
     let style = ui.style_mut();
     style.visuals = if is_light {
         egui::Visuals::light()
@@ -2923,19 +2473,23 @@ pub(crate) fn apply_settings_theme(ui: &mut egui::Ui, accent: [u8; 3], is_light:
     style.visuals.override_text_color = Some(pal.text);
     style.visuals.panel_fill = pal.panel_solid;
     style.visuals.window_fill = pal.window_fill;
+    style.visuals.slider_trailing_fill = true;
     style.visuals.widgets.inactive.bg_fill = pal.widget_inactive;
     style.visuals.widgets.inactive.weak_bg_fill = pal.widget_inactive;
+    style.visuals.widgets.inactive.fg_stroke = Stroke::new(1.5, pal.text);
     style.visuals.widgets.inactive.corner_radius = CornerRadius::same(8);
     style.visuals.widgets.hovered.bg_fill = pal.widget_hovered;
     style.visuals.widgets.hovered.weak_bg_fill = pal.widget_hovered;
+    style.visuals.widgets.hovered.fg_stroke = Stroke::new(1.5, pal.text_strong);
     style.visuals.widgets.hovered.corner_radius = CornerRadius::same(8);
-    style.visuals.widgets.active.bg_fill = pal.widget_hovered;
-    style.visuals.widgets.active.weak_bg_fill = pal.widget_hovered;
+    style.visuals.widgets.active.bg_fill = accent_col;
+    style.visuals.widgets.active.weak_bg_fill = accent_col;
+    style.visuals.widgets.active.fg_stroke = Stroke::new(1.5, pal.contrast_on(accent_col));
     style.visuals.widgets.active.corner_radius = CornerRadius::same(8);
     style.visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(
-        accent[0],
-        accent[1],
-        accent[2],
+        accent_col.r(),
+        accent_col.g(),
+        accent_col.b(),
         if is_light { 125 } else { 175 },
     );
     style.visuals.selection.stroke = Stroke::NONE;
@@ -2949,62 +2503,69 @@ pub(crate) fn apply_settings_theme(ui: &mut egui::Ui, accent: [u8; 3], is_light:
     ] {
         widget.bg_stroke = Stroke::NONE;
     }
-    style.spacing.item_spacing = egui::vec2(6.0, 4.0);
+    style.spacing.item_spacing = egui::vec2(SP_2, SP_2);
 }
 
 fn render_calendar_tab(ui: &mut egui::Ui, st: &mut SettingsBodyState<'_>) {
+    let pal = SettingsPalette::of(ui);
     let accent = st.config.accent_color;
-    let accent_col = Color32::from_rgb(accent[0], accent[1], accent[2]);
+    let accent_col = pal.readable_accent(accent);
+    let oauth_status = if st.config.google_oauth_refresh_token.is_empty() {
+        "Not signed in"
+    } else {
+        "Connected"
+    };
 
-    bento_card(
+    settings_section(
         ui,
-        ui.available_width(),
-        120.0,
-        accent,
-        "Google Calendar Auth (OAuth 2.0)",
+        "Google OAuth 2.0",
         Some((
+            oauth_status,
             if st.config.google_oauth_refresh_token.is_empty() {
-                "Not signed in"
+                pal.muted
             } else {
-                "Connected via Google Auth"
+                accent_col
             },
-            accent_col,
         )),
         |ui| {
-            setting_field_header(
+            setting_row(
                 ui,
-                "Google OAuth Client ID",
-                "Desktop App Client ID from Google Cloud Console.",
+                "Client ID",
+                Some("Desktop application ID from Google Cloud Console"),
+                |ui| {
+                    if ui
+                        .add(
+                            egui::TextEdit::singleline(&mut st.config.google_oauth_client_id)
+                                .hint_text("xxxx.apps.googleusercontent.com")
+                                .desired_width(220.0),
+                        )
+                        .changed()
+                    {
+                        *st.config_dirty = true;
+                    }
+                },
             );
-            if ui
-                .add(
-                    egui::TextEdit::singleline(&mut st.config.google_oauth_client_id)
-                        .hint_text("xxxx.apps.googleusercontent.com")
-                        .desired_width(f32::INFINITY),
-                )
-                .changed()
-            {
-                *st.config_dirty = true;
-            }
-            setting_field_header(
+            setting_row(
                 ui,
-                "Google OAuth Client Secret",
-                "Optional for Desktop PKCE, required if your OAuth client uses a secret.",
+                "Client secret",
+                Some("Optional for Desktop PKCE clients"),
+                |ui| {
+                    if ui
+                        .add(
+                            egui::TextEdit::singleline(&mut st.config.google_oauth_client_secret)
+                                .password(true)
+                                .hint_text("GOCSPX-...")
+                                .desired_width(220.0),
+                        )
+                        .changed()
+                    {
+                        *st.config_dirty = true;
+                    }
+                },
             );
-            if ui
-                .add(
-                    egui::TextEdit::singleline(&mut st.config.google_oauth_client_secret)
-                        .password(true)
-                        .hint_text("GOCSPX-...")
-                        .desired_width(f32::INFINITY),
-                )
-                .changed()
-            {
-                *st.config_dirty = true;
-            }
-            ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
-                if ui.button("Sign in with Google").clicked() {
+                ui.spacing_mut().item_spacing.x = SP_2;
+                if settings_button(ui, "Sign in with Google", true, accent).clicked() {
                     if let Some(tx) = st.calendar_cmd_tx {
                         let _ = tx.send(CalendarCommand::StartGoogleOAuth {
                             client_id: st.config.google_oauth_client_id.clone(),
@@ -3014,7 +2575,7 @@ fn render_calendar_tab(ui: &mut egui::Ui, st: &mut SettingsBodyState<'_>) {
                     *st.config_dirty = true;
                 }
                 if !st.config.google_oauth_refresh_token.is_empty()
-                    && ui.button("Disconnect").clicked()
+                    && settings_button(ui, "Disconnect", false, accent).clicked()
                 {
                     st.config.google_oauth_refresh_token.clear();
                     st.config.google_oauth_email.clear();
@@ -3026,28 +2587,26 @@ fn render_calendar_tab(ui: &mut egui::Ui, st: &mut SettingsBodyState<'_>) {
             });
         },
     );
-    ui.add_space(8.0);
-    bento_card(
+
+    ui.add_space(SP_3);
+
+    settings_section(
         ui,
-        ui.available_width(),
-        120.0,
-        accent,
-        "Google Calendar Secret iCal URL (.ics)",
-        Some((st.calendar_status, accent_col)),
+        "Secret iCal feed (.ics)",
+        Some((st.calendar_status, pal.muted)),
         |ui| {
             setting_overview(
                 ui,
-                "Paste your private iCal feed URL from Google Calendar > Settings > Secret address in iCal format.",
+                "Google Calendar secret address in iCal format; triggers island reminders 15 min before events",
             );
-            ui.add_space(4.0);
             ui.add(
                 egui::TextEdit::singleline(st.calendar_url_input)
                     .hint_text("https://calendar.google.com/calendar/ical/.../basic.ics")
                     .desired_width(f32::INFINITY),
             );
-            ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
-                if ui.button("Save & Sync").clicked() {
+                ui.spacing_mut().item_spacing.x = SP_2;
+                if settings_button(ui, "Save & sync", true, accent).clicked() {
                     st.config.google_calendar_ics_url = st.calendar_url_input.trim().to_owned();
                     *st.config_dirty = true;
                     if let Some(tx) = st.calendar_cmd_tx {
@@ -3059,7 +2618,7 @@ fn render_calendar_tab(ui: &mut egui::Ui, st: &mut SettingsBodyState<'_>) {
                             Some(st.config.google_calendar_ics_url.clone());
                     }
                 }
-                if ui.button("Refresh Now").clicked() {
+                if settings_button(ui, "Refresh", false, accent).clicked() {
                     if let Some(tx) = st.calendar_cmd_tx {
                         let _ = tx.send(CalendarCommand::Refresh);
                     } else {
@@ -3067,243 +2626,163 @@ fn render_calendar_tab(ui: &mut egui::Ui, st: &mut SettingsBodyState<'_>) {
                     }
                 }
                 if ui
-                    .add_enabled(
-                        !st.calendar_url_input.trim().is_empty(),
-                        egui::Button::new("Copy"),
-                    )
+                    .add_enabled_ui(!st.calendar_url_input.trim().is_empty(), |ui| {
+                        settings_button(ui, "Copy", false, accent)
+                    })
+                    .inner
                     .clicked()
                 {
                     ui.ctx().copy_text(st.calendar_url_input.trim().to_owned());
                 }
             });
-            ui.add_space(3.0);
-            setting_overview(
-                ui,
-                "Upcoming events also trigger reminder popups in the Dynamic Island ~15 minutes before start.",
-            );
         },
     );
 
-    ui.add_space(8.0);
-    bento_card(
-        ui,
-        ui.available_width(),
-        140.0,
-        accent,
-        "Upcoming Events",
-        None,
-        |ui| {
-            let pal = SettingsPalette::of(ui);
-            let cal_acc = pal.readable_accent(accent);
-            let now_utc = chrono::Utc::now().timestamp();
-            let upcoming = upcoming_events(st.calendar_events, now_utc, 8);
-            if upcoming.is_empty() {
-                ui.label(RichText::new("No upcoming events loaded.").color(pal.muted));
-            } else {
-                for ev in upcoming {
-                    egui::Frame::new()
-                        .fill(pal.tint(10))
-                        .corner_radius(CornerRadius::same(8))
-                        .inner_margin(egui::Margin::symmetric(8, 4))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(format_local_time(ev.start_utc))
+    ui.add_space(SP_3);
+
+    settings_section(ui, "Upcoming events", None, |ui| {
+        let now_utc = chrono::Utc::now().timestamp();
+        let upcoming = upcoming_events(st.calendar_events, now_utc, 8);
+        if upcoming.is_empty() {
+            setting_overview(ui, "No upcoming events loaded");
+        } else {
+            for ev in upcoming {
+                egui::Frame::new()
+                    .fill(pal.subcard_bg)
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(egui::Margin::symmetric(SP_3 as i8, SP_2 as i8))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = SP_2;
+                            ui.label(
+                                RichText::new(format_local_time(ev.start_utc))
+                                    .size(11.5)
+                                    .monospace()
+                                    .color(accent_col),
+                            );
+                            ui.label(RichText::new(&ev.summary).size(12.0).color(pal.text));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        RichText::new(format_countdown(
+                                            ev.start_utc,
+                                            ev.end_utc,
+                                            now_utc,
+                                        ))
+                                        .size(10.5)
                                         .monospace()
-                                        .strong()
-                                        .color(cal_acc),
-                                );
-                                ui.label(&ev.summary);
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        ui.label(
-                                            RichText::new(format_countdown(
-                                                ev.start_utc,
-                                                ev.end_utc,
-                                                now_utc,
-                                            ))
-                                            .small()
-                                            .color(pal.muted),
-                                        );
-                                    },
-                                );
-                            });
+                                        .color(pal.muted),
+                                    );
+                                },
+                            );
                         });
-                    ui.add_space(3.0);
-                }
+                    });
             }
-        },
-    );
+        }
+    });
 }
 
 fn render_system_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bool) {
     let battery = read_battery();
     let accent = config.accent_color;
-    let gap = 8.0;
+    let pal = SettingsPalette::of(ui);
 
-    bento_2col(ui, gap, |ui, col_w, col| match col {
-        0 => {
-            let startup_badge = if config.start_with_os {
-                ("Enabled", Color32::from_rgb(96, 186, 150))
-            } else {
-                ("Off", Color32::from_gray(140))
-            };
-            bento_card(
-                ui,
-                col_w,
-                104.0,
-                accent,
-                "Startup",
-                Some(startup_badge),
-                |ui| {
-                    if ui
-                        .checkbox(&mut config.start_with_os, "Start with OS (autostart)")
-                        .changed()
-                    {
-                        *config_dirty = true;
-                    }
-                    setting_overview(
-                        ui,
-                        "Register a user-level startup entry on login without administrator or root privileges.",
-                    );
-                },
-            );
-        }
-        _ => {
-            let mon_badge = if config.taskbar_monitor_enabled {
-                ("Running", Color32::from_rgb(96, 186, 150))
-            } else {
-                ("Off", Color32::from_gray(140))
-            };
-            bento_card(
-                ui,
-                col_w,
-                104.0,
-                accent,
-                "Taskbar Monitor",
-                Some(mon_badge),
-                |ui| {
-                    if ui
-                        .checkbox(
-                            &mut config.taskbar_monitor_enabled,
-                            "Enable taskbar system monitor",
-                        )
-                        .changed()
-                    {
-                        *config_dirty = true;
-                    }
-                    setting_overview(
-                        ui,
-                        "Show a tiny live hardware monitor widget beside your OS taskbar tray.",
-                    );
-                    ui.add_enabled_ui(config.taskbar_monitor_enabled, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label("Interval:");
-                            for (ms, label) in [(500_u64, "500 ms"), (1000, "1 s"), (2000, "2 s")] {
-                                if ui
-                                    .selectable_value(&mut config.taskbar_interval_ms, ms, label)
-                                    .changed()
-                                {
-                                    *config_dirty = true;
-                                }
-                            }
-                        });
-                        setting_overview(
-                            ui,
-                            "Refresh interval for CPU, RAM, disk, and network counters in the taskbar.",
-                        );
-                    });
-                },
-            );
+    settings_section(ui, "Startup", None, |ui| {
+        if setting_toggle_row(
+            ui,
+            &mut config.start_with_os,
+            "Launch automatically at login",
+            Some("User-level startup entry without administrator privileges"),
+            accent,
+        ) {
+            *config_dirty = true;
         }
     });
 
-    ui.add_space(gap);
+    ui.add_space(SP_3);
 
-    bento_card(
+    settings_section(
         ui,
-        ui.available_width(),
-        166.0,
-        accent,
-        "Taskbar Metrics & Placement",
-        None,
+        "Taskbar hardware monitor",
+        Some((
+            if config.taskbar_monitor_enabled {
+                "Enabled"
+            } else {
+                "Off"
+            },
+            pal.muted,
+        )),
         |ui| {
+            if setting_toggle_row(
+                ui,
+                &mut config.taskbar_monitor_enabled,
+                "Show taskbar telemetry widget",
+                None,
+                accent,
+            ) {
+                *config_dirty = true;
+            }
             ui.add_enabled_ui(config.taskbar_monitor_enabled, |ui| {
-                ui.label(RichText::new("Metrics").strong().size(11.5));
+                setting_row(ui, "Sampling interval", None, |ui| {
+                    *config_dirty |= segmented_bar(
+                        ui,
+                        &[(500_u64, "500 ms"), (1000, "1 s"), (2000, "2 s")],
+                        &mut config.taskbar_interval_ms,
+                        accent,
+                    );
+                });
+                setting_row(ui, "Display style", None, |ui| {
+                    *config_dirty |= segmented_bar(
+                        ui,
+                        &[
+                            (
+                                TaskbarFormat::CompactText,
+                                TaskbarFormat::CompactText.label(),
+                            ),
+                            (TaskbarFormat::IconValue, TaskbarFormat::IconValue.label()),
+                            (TaskbarFormat::MiniBar, TaskbarFormat::MiniBar.label()),
+                        ],
+                        &mut config.taskbar_format,
+                        accent,
+                    );
+                });
+                setting_row(ui, "Placement", None, |ui| {
+                    *config_dirty |= segmented_bar(
+                        ui,
+                        &[
+                            (
+                                TaskbarPosition::LeftOfTray,
+                                TaskbarPosition::LeftOfTray.label(),
+                            ),
+                            (
+                                TaskbarPosition::RightOfTray,
+                                TaskbarPosition::RightOfTray.label(),
+                            ),
+                            (
+                                TaskbarPosition::TopOfTaskbar,
+                                TaskbarPosition::TopOfTaskbar.label(),
+                            ),
+                        ],
+                        &mut config.taskbar_position,
+                        accent,
+                    );
+                });
+                setting_field_header(ui, "Visible counters", "");
                 ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .checkbox(&mut config.taskbar_show_cpu, "CPU (%)")
-                        .changed()
-                    {
-                        *config_dirty = true;
-                    }
-                    if ui.checkbox(&mut config.taskbar_show_ram, "RAM").changed() {
-                        *config_dirty = true;
-                    }
-                    if ui.checkbox(&mut config.taskbar_show_disk, "Disk").changed() {
-                        *config_dirty = true;
-                    }
-                    if ui
-                        .checkbox(&mut config.taskbar_show_network, "Network (Up/Down)")
-                        .changed()
-                    {
-                        *config_dirty = true;
-                    }
-                    if battery.is_some()
-                        && ui
+                    ui.spacing_mut().item_spacing.x = SP_3;
+                    *config_dirty |= ui.checkbox(&mut config.taskbar_show_cpu, "CPU").changed();
+                    *config_dirty |= ui.checkbox(&mut config.taskbar_show_ram, "RAM").changed();
+                    *config_dirty |= ui.checkbox(&mut config.taskbar_show_disk, "Disk").changed();
+                    *config_dirty |= ui
+                        .checkbox(&mut config.taskbar_show_network, "Network")
+                        .changed();
+                    if battery.is_some() {
+                        *config_dirty |= ui
                             .checkbox(&mut config.taskbar_show_battery, "Battery")
-                            .changed()
-                    {
-                        *config_dirty = true;
+                            .changed();
                     }
                 });
-                setting_overview(
-                    ui,
-                    "Choose which live system telemetry counters remain visible on the taskbar.",
-                );
-
-                ui.add_space(6.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("Format:");
-                    for fmt in [
-                        TaskbarFormat::CompactText,
-                        TaskbarFormat::IconValue,
-                        TaskbarFormat::MiniBar,
-                    ] {
-                        if ui
-                            .selectable_value(&mut config.taskbar_format, fmt, fmt.label())
-                            .changed()
-                        {
-                            *config_dirty = true;
-                        }
-                    }
-                });
-                setting_overview(
-                    ui,
-                    "Switch between compact numeric text, icon badges, or miniature usage bars.",
-                );
-
-                ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("Position:");
-                    for pos in [
-                        TaskbarPosition::LeftOfTray,
-                        TaskbarPosition::RightOfTray,
-                        TaskbarPosition::TopOfTaskbar,
-                    ] {
-                        if ui
-                            .selectable_value(&mut config.taskbar_position, pos, pos.label())
-                            .changed()
-                        {
-                            *config_dirty = true;
-                        }
-                    }
-                });
-                setting_overview(
-                    ui,
-                    "Dock position of the telemetry widget relative to the OS notification tray.",
-                );
             });
         },
     );
@@ -3312,128 +2791,95 @@ fn render_system_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
 fn render_battery_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bool) {
     let battery = read_battery();
     let accent = config.accent_color;
-    let accent_col = Color32::from_rgb(accent[0], accent[1], accent[2]);
-    let gap = 8.0;
+    let pal = SettingsPalette::of(ui);
+    let accent_col = pal.readable_accent(accent);
+    let bat_note = battery.map(|b| b.status.label()).unwrap_or("AC / none");
 
-    bento_2col(ui, gap, |ui, col_w, col| match col {
-        0 => {
-            let status_badge = battery.map(|b| (b.status.label(), Color32::from_rgb(96, 186, 150)));
-            bento_card(
-                ui,
-                col_w,
-                116.0,
-                accent,
-                "Device Battery",
-                status_badge,
-                |ui| {
-                    let pal = SettingsPalette::of(ui);
-                    if let Some(bat) = battery {
+    settings_section(ui, "Power status", Some((bat_note, pal.muted)), |ui| {
+        if let Some(bat) = battery {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!("{}%", bat.percent))
+                        .size(22.0)
+                        .strong()
+                        .monospace()
+                        .color(pal.text_strong),
+                );
+                if let Some(rem) = bat.remaining_secs {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
-                            RichText::new(format!("{}%", bat.percent))
-                                .size(22.0)
-                                .strong()
+                            RichText::new(format!("{} left", format_remaining(rem)))
+                                .size(11.5)
                                 .monospace()
-                                .color(pal.text_strong),
-                        );
-                        paint_settings_pill_bar(
-                            ui,
-                            ui.available_width(),
-                            7.0,
-                            bat.percent as f32 / 100.0,
-                            accent_col,
-                        );
-                        ui.add_space(4.0);
-                        if let Some(rem) = bat.remaining_secs {
-                            ui.label(
-                                RichText::new(format!("{} remaining", format_remaining(rem)))
-                                    .small()
-                                    .color(pal.muted),
-                            );
-                        }
-                    } else {
-                        ui.label(
-                            RichText::new("No battery detected")
-                                .size(13.0)
                                 .color(pal.muted),
                         );
-                        ui.label(
-                            RichText::new("Desktop PC or unsupported power_supply device.")
-                                .small()
-                                .color(pal.subtle),
-                        );
-                    }
-                },
-            );
-        }
-        _ => {
-            bento_card(ui, col_w, 116.0, accent, "Battery Tab", None, |ui| {
-                if ui
-                    .checkbox(&mut config.show_battery, "Show Battery tab")
-                    .changed()
-                {
-                    *config_dirty = true;
+                    });
                 }
-                setting_overview(
-                    ui,
-                    "Show the dedicated Battery tab in Expanded mode (charging highlight runs only on AC power).",
-                );
             });
+            paint_settings_pill_bar(
+                ui,
+                ui.available_width(),
+                6.0,
+                bat.percent as f32 / 100.0,
+                accent_col,
+            );
+        } else {
+            setting_overview(ui, "No battery device detected");
+        }
+        if setting_toggle_row(
+            ui,
+            &mut config.show_battery,
+            "Show Battery tab in expanded island",
+            None,
+            accent,
+        ) {
+            *config_dirty = true;
         }
     });
 
-    ui.add_space(gap);
+    ui.add_space(SP_3);
 
-    bento_card(
-        ui,
-        ui.available_width(),
-        128.0,
-        accent,
-        "Low Battery Alerts",
-        None,
-        |ui| {
-            ui.spacing_mut().slider_width = (ui.available_width() * 0.44).clamp(85.0, 175.0);
-            if ui
-                .checkbox(&mut config.battery_low_alerts, "Low-battery notifications")
-                .changed()
-            {
+    settings_section(ui, "Low-battery alerts", None, |ui| {
+        if setting_toggle_row(
+            ui,
+            &mut config.battery_low_alerts,
+            "Alert when battery runs low",
+            None,
+            accent,
+        ) {
+            *config_dirty = true;
+        }
+        ui.add_enabled_ui(config.battery_low_alerts, |ui| {
+            if setting_slider_row(
+                ui,
+                &mut config.battery_warn_pct,
+                5..=50,
+                None,
+                |v| format!("{v}%"),
+                "Warning threshold",
+                None,
+            ) {
+                if config.battery_critical_pct > config.battery_warn_pct {
+                    config.battery_critical_pct = config.battery_warn_pct;
+                }
                 *config_dirty = true;
             }
-            setting_overview(
+            if setting_slider_row(
                 ui,
-                "Trigger warning and critical Dynamic Island alerts when unplugged power drops low.",
-            );
-            ui.add_enabled_ui(config.battery_low_alerts, |ui| {
-                setting_field_header(ui, "Warning Threshold (%)", "");
-                if ui
-                    .add(egui::Slider::new(&mut config.battery_warn_pct, 5..=50))
-                    .changed()
-                {
-                    if config.battery_critical_pct > config.battery_warn_pct {
-                        config.battery_critical_pct = config.battery_warn_pct;
-                    }
-                    *config_dirty = true;
+                &mut config.battery_critical_pct,
+                3..=30,
+                None,
+                |v| format!("{v}%"),
+                "Critical threshold",
+                None,
+            ) {
+                if config.battery_critical_pct > config.battery_warn_pct {
+                    config.battery_warn_pct = config.battery_critical_pct;
                 }
-                setting_overview(
-                    ui,
-                    "Battery percentage at which the caution alert is shown while discharging.",
-                );
-                setting_field_header(ui, "Critical Threshold (%)", "");
-                if ui
-                    .add(egui::Slider::new(&mut config.battery_critical_pct, 3..=30))
-                    .changed()
-                {
-                    if config.battery_critical_pct > config.battery_warn_pct {
-                        config.battery_warn_pct = config.battery_critical_pct;
-                    }
-                    *config_dirty = true;
-                }
-                setting_overview(
-                    ui,
-                    "Urgent battery threshold warning you to plug in power immediately.",
-                );
-            });
-        },
-    );
+                *config_dirty = true;
+            }
+        });
+    });
 }
 
 fn render_about_tab(
@@ -3446,28 +2892,17 @@ fn render_about_tab(
     let accent_col = pal.readable_accent(accent);
     let version = concat!("v", env!("CARGO_PKG_VERSION"));
     let repo_url = "https://github.com/Zahwan316/liebert-dynamic-island";
-    let gap = 8.0;
 
-    bento_card(
+    settings_section(
         ui,
-        ui.available_width(),
-        96.0,
-        accent,
         "Liebert Dynamic Island",
-        Some((version, Color32::from_rgb(96, 186, 150))),
+        Some((version, accent_col)),
         |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 12.0;
-                let (m_rect, _) = ui.allocate_exact_size(Vec2::splat(46.0), Sense::hover());
-                ui.painter().rect_filled(
-                    m_rect,
-                    CornerRadius::same(12),
-                    if pal.is_light {
-                        pal.subcard_bg
-                    } else {
-                        Color32::from_rgb(10, 10, 14)
-                    },
-                );
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = SP_3;
+                let (m_rect, _) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::hover());
+                ui.painter()
+                    .rect_filled(m_rect, CornerRadius::same(10), pal.subcard_bg);
                 let eye_dir = ui
                     .input(|i| i.pointer.hover_pos())
                     .map(|p| {
@@ -3480,71 +2915,49 @@ fn render_about_tab(
                     .unwrap_or(Vec2::ZERO);
                 paint_mascot(
                     ui.painter(),
-                    Rect::from_center_size(m_rect.center(), Vec2::splat(32.0)),
+                    Rect::from_center_size(m_rect.center(), Vec2::splat(28.0)),
                     eye_dir,
                     pal.text_strong,
                 );
                 ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 3.0;
+                    ui.spacing_mut().item_spacing.y = 2.0;
                     ui.label(
-                        RichText::new("Lightweight Native Rust Overlay (Windows & Linux)")
+                        RichText::new("Native desktop overlay in Rust")
                             .strong()
                             .size(13.0)
                             .color(pal.text_strong),
                     );
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(format!(
-                                "Version {version}  •  Created by Zahwan316  •  License GPL-3.0-or-later"
-                            ))
-                            .size(11.5)
-                            .color(pal.text),
-                        )
-                        .wrap(),
+                    ui.label(
+                        RichText::new(format!(
+                            "{version} · Created by Zahwan316 · GPL-3.0-or-later"
+                        ))
+                        .size(11.0)
+                        .color(pal.muted),
                     );
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new("Repository:").size(11.0).color(pal.muted));
-                        ui.label(RichText::new(repo_url).size(11.0).color(accent_col));
-                        if ui.small_button("Copy URL").clicked() {
+                        ui.label(RichText::new(repo_url).size(11.0).color(pal.subtle));
+                        if settings_button(ui, "Copy URL", false, accent).clicked() {
                             ui.ctx().copy_text(repo_url.to_owned());
                         }
                     });
                 });
             });
-        },
-    );
 
-    ui.add_space(gap);
-
-    bento_card(
-        ui,
-        ui.available_width(),
-        78.0,
-        accent,
-        "Contributors",
-        None,
-        |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                for name in ["Zahwan316", "Gjenius20 / Zjen"] {
+            setting_row(ui, "Contributors", None, |ui| {
+                for name in ["Gjenius20 / Zjen", "Zahwan316"] {
                     egui::Frame::new()
-                        .fill(Color32::from_rgba_unmultiplied(
-                            accent[0],
-                            accent[1],
-                            accent[2],
-                            if pal.is_light { 42 } else { 34 },
-                        ))
-                        .corner_radius(CornerRadius::same(8))
-                        .inner_margin(egui::Margin::symmetric(9, 4))
+                        .fill(pal.subcard_bg)
+                        .corner_radius(CornerRadius::same(6))
+                        .inner_margin(egui::Margin::symmetric(SP_2 as i8, SP_1 as i8))
                         .show(ui, |ui| {
-                            ui.label(RichText::new(name).size(11.0).color(pal.text_strong));
+                            ui.label(RichText::new(name).size(11.0).color(pal.text));
                         });
                 }
             });
         },
     );
 
-    ui.add_space(gap);
+    ui.add_space(SP_3);
 
     let mut filter = about_changelogs.filter;
     let releases = about_changelogs.ensure_loaded();
@@ -3552,263 +2965,192 @@ fn render_about_tab(
         .first()
         .map(|r| r.version.as_str())
         .unwrap_or("0.0.0");
-    let changelog_badge = format!("{} releases · v{latest_ver}", releases.len());
+    let changelog_note = format!("{} releases", releases.len());
 
-    bento_card(
-        ui,
-        ui.available_width(),
-        480.0,
-        accent,
-        "Changelogs",
-        Some((&changelog_badge, Color32::from_rgb(96, 186, 150))),
-        |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 5.0;
-                if pill_toggle_chip(
-                    ui,
-                    &format!("Latest (v{latest_ver})"),
-                    filter == ChangelogFilter::Latest,
-                    accent,
-                    Vec2::new(92.0, 24.0),
-                )
-                .clicked()
-                {
-                    filter = ChangelogFilter::Latest;
-                }
-                if pill_toggle_chip(
-                    ui,
-                    &format!("All ({})", releases.len()),
-                    filter == ChangelogFilter::All,
-                    accent,
-                    Vec2::new(66.0, 24.0),
-                )
-                .clicked()
-                {
-                    filter = ChangelogFilter::All;
-                }
-                let selected_label = match filter {
-                    ChangelogFilter::Latest => format!("v{latest_ver}"),
-                    ChangelogFilter::All => "All Versions".to_owned(),
-                    ChangelogFilter::Release(idx) => releases
-                        .get(idx)
-                        .map(|r| format!("v{}", r.version))
-                        .unwrap_or_else(|| "Version".to_owned()),
-                };
-                egui::ComboBox::from_id_salt("about_changelog_version_select")
-                    .width((ui.available_width() * 0.44).clamp(110.0, 175.0))
-                    .selected_text(selected_label)
-                    .show_ui(ui, |ui| {
-                        for (idx, rel) in releases.iter().enumerate() {
-                            let label = if rel.date.is_empty() {
-                                format!("v{}", rel.version)
+    settings_section(ui, "Changelog", Some((&changelog_note, pal.muted)), |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = SP_2;
+            egui::Frame::new()
+                .fill(pal.subcard_bg)
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(egui::Margin::same(2))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        for (tgt, lbl) in [
+                            (ChangelogFilter::Latest, format!("Latest (v{latest_ver})")),
+                            (ChangelogFilter::All, format!("All ({})", releases.len())),
+                        ] {
+                            let sel = filter == tgt;
+                            let fill = if sel {
+                                accent_col
                             } else {
-                                format!("v{} ({})", rel.version, rel.date)
+                                Color32::TRANSPARENT
+                            };
+                            let fg = if sel {
+                                pal.contrast_on(accent_col)
+                            } else {
+                                pal.muted
                             };
                             if ui
-                                .selectable_label(filter == ChangelogFilter::Release(idx), label)
+                                .add(
+                                    egui::Button::new(RichText::new(lbl).size(11.0).color(fg))
+                                        .fill(fill)
+                                        .stroke(Stroke::NONE)
+                                        .corner_radius(CornerRadius::same(6))
+                                        .min_size(Vec2::new(64.0, 22.0)),
+                                )
                                 .clicked()
                             {
-                                filter = ChangelogFilter::Release(idx);
+                                filter = tgt;
                             }
                         }
                     });
-            });
+                });
 
-            ui.add_space(6.0);
-            let shown_range: std::ops::Range<usize> = match filter {
-                ChangelogFilter::Latest => 0..releases.len().min(1),
-                ChangelogFilter::All => 0..releases.len(),
-                ChangelogFilter::Release(idx) if idx < releases.len() => idx..idx + 1,
-                ChangelogFilter::Release(_) => 0..releases.len().min(1),
+            let selected_label = match filter {
+                ChangelogFilter::Latest => format!("v{latest_ver}"),
+                ChangelogFilter::All => "All versions".to_owned(),
+                ChangelogFilter::Release(idx) => releases
+                    .get(idx)
+                    .map(|r| format!("v{}", r.version))
+                    .unwrap_or_else(|| "Version".to_owned()),
             };
+            egui::ComboBox::from_id_salt("about_changelog_version_select")
+                .width(160.0)
+                .selected_text(selected_label)
+                .show_ui(ui, |ui| {
+                    for (idx, rel) in releases.iter().enumerate() {
+                        let label = if rel.date.is_empty() {
+                            format!("v{}", rel.version)
+                        } else {
+                            format!("v{} ({})", rel.version, rel.date)
+                        };
+                        if ui
+                            .selectable_label(filter == ChangelogFilter::Release(idx), label)
+                            .clicked()
+                        {
+                            filter = ChangelogFilter::Release(idx);
+                        }
+                    }
+                });
+        });
 
-            egui::ScrollArea::vertical()
-                .id_salt("about_changelogs_scroll")
-                .min_scrolled_height(460.0)
-                .max_height(480.0)
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    for idx in shown_range {
-                        let rel = &releases[idx];
-                        let is_latest = idx == 0;
-                        egui::Frame::new()
-                            .fill(pal.tint(10))
-                            .corner_radius(CornerRadius::same(10))
-                            .inner_margin(egui::Margin::symmetric(10, 8))
-                            .show(ui, |ui| {
-                                ui.set_min_width((ui.available_width() - 22.0).max(120.0));
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.label(
-                                        RichText::new(format!("v{}", rel.version))
-                                            .strong()
-                                            .size(12.5)
-                                            .color(if is_latest {
-                                                accent_col
-                                            } else {
-                                                pal.text_strong
-                                            }),
-                                    );
-                                    if is_latest {
-                                        egui::Frame::new()
-                                            .fill(Color32::from_rgba_unmultiplied(
-                                                96,
-                                                186,
-                                                150,
-                                                if pal.is_light { 58 } else { 38 },
-                                            ))
-                                            .corner_radius(CornerRadius::same(6))
-                                            .inner_margin(egui::Margin::symmetric(6, 1))
-                                            .show(ui, |ui| {
-                                                ui.label(
-                                                    RichText::new("Latest")
-                                                        .size(9.5)
-                                                        .strong()
-                                                        .color(if pal.is_light {
-                                                            Color32::from_rgb(22, 118, 78)
-                                                        } else {
-                                                            Color32::from_rgb(120, 224, 176)
-                                                        }),
-                                                );
-                                            });
-                                    }
-                                    if !rel.date.is_empty() {
-                                        ui.with_layout(
-                                            egui::Layout::right_to_left(egui::Align::Center),
-                                            |ui| {
-                                                ui.label(
-                                                    RichText::new(&rel.date)
-                                                        .size(10.0)
-                                                        .color(pal.muted),
-                                                );
-                                            },
-                                        );
-                                    }
-                                });
+        let shown_range: std::ops::Range<usize> = match filter {
+            ChangelogFilter::Latest => 0..releases.len().min(1),
+            ChangelogFilter::All => 0..releases.len(),
+            ChangelogFilter::Release(idx) if idx < releases.len() => idx..idx + 1,
+            ChangelogFilter::Release(_) => 0..releases.len().min(1),
+        };
 
-                                ui.add_space(4.0);
-                                let mut last_sec = "";
-                                for item in &rel.items {
-                                    if item.section.as_str() != last_sec {
-                                        if !last_sec.is_empty() {
-                                            ui.add_space(3.0);
-                                        }
-                                        last_sec = item.section.as_str();
-                                        let sec_col = if pal.is_light {
-                                            match item.section.as_str() {
-                                                "Added" => Color32::from_rgb(24, 128, 82),
-                                                "Fixed" => Color32::from_rgb(176, 102, 22),
-                                                "Changed" => Color32::from_rgb(32, 104, 188),
-                                                "Measured" => Color32::from_rgb(108, 72, 184),
-                                                _ => accent_col,
-                                            }
+        egui::ScrollArea::vertical()
+            .id_salt("about_changelogs_scroll")
+            .min_scrolled_height(460.0)
+            .max_height(480.0)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for idx in shown_range {
+                    let rel = &releases[idx];
+                    let is_latest = idx == 0;
+                    egui::Frame::new()
+                        .fill(pal.subcard_bg)
+                        .corner_radius(CornerRadius::same(8))
+                        .inner_margin(egui::Margin::symmetric(SP_3 as i8, SP_2 as i8))
+                        .show(ui, |ui| {
+                            ui.set_min_width((ui.available_width() - SP_4).max(120.0));
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(format!("v{}", rel.version))
+                                        .strong()
+                                        .size(12.5)
+                                        .color(if is_latest {
+                                            accent_col
                                         } else {
-                                            match item.section.as_str() {
-                                                "Added" => Color32::from_rgb(112, 212, 162),
-                                                "Fixed" => Color32::from_rgb(245, 188, 114),
-                                                "Changed" => Color32::from_rgb(138, 204, 255),
-                                                "Measured" => Color32::from_rgb(186, 164, 245),
-                                                _ => accent_col,
-                                            }
-                                        };
-                                        ui.label(
-                                            RichText::new(&item.section)
-                                                .size(10.5)
-                                                .strong()
-                                                .color(sec_col),
-                                        );
-                                    }
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(format!("• {}", item.text))
-                                                .size(10.8)
-                                                .color(pal.text),
-                                        )
-                                        .wrap(),
+                                            pal.text_strong
+                                        }),
+                                );
+                                if !rel.date.is_empty() {
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            ui.label(
+                                                RichText::new(&rel.date)
+                                                    .size(10.5)
+                                                    .monospace()
+                                                    .color(pal.subtle),
+                                            );
+                                        },
                                     );
                                 }
                             });
-                        ui.add_space(6.0);
-                    }
-                });
-        },
-    );
+
+                            ui.add_space(SP_1);
+                            let mut last_sec = "";
+                            for item in &rel.items {
+                                if item.section.as_str() != last_sec {
+                                    if !last_sec.is_empty() {
+                                        ui.add_space(SP_1);
+                                    }
+                                    last_sec = item.section.as_str();
+                                    ui.label(
+                                        RichText::new(&item.section)
+                                            .size(11.0)
+                                            .strong()
+                                            .color(accent_col),
+                                    );
+                                }
+                                ui.horizontal_top(|ui| {
+                                    ui.spacing_mut().item_spacing.x = SP_2;
+                                    let (dr, _) = ui
+                                        .allocate_exact_size(Vec2::new(6.0, 14.0), Sense::hover());
+                                    ui.painter().circle_filled(dr.center(), 1.8, pal.subtle);
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&item.text).size(11.0).color(pal.text),
+                                        )
+                                        .wrap(),
+                                    );
+                                });
+                            }
+                        });
+                    ui.add_space(SP_2);
+                }
+            });
+    });
     about_changelogs.filter = filter;
 
-    ui.add_space(gap);
+    ui.add_space(SP_3);
 
-    bento_2col(ui, gap, |ui, col_w, col| match col {
-        0 => {
-            bento_card(ui, col_w, 104.0, accent, "Engine & Backends", None, |ui| {
-                ui.add(
-                    egui::Label::new(
-                        RichText::new("Engine: Rust 2024 · SoftCanvas CPU · egui 0.37")
-                            .size(10.8)
-                            .color(pal.text),
-                    )
-                    .wrap(),
-                );
-                ui.add(
-                    egui::Label::new(
-                        RichText::new("Backends: Wayland wl_shm/layer-shell · Win32 DIB/WinRT")
-                            .size(10.8)
-                            .color(pal.muted),
-                    )
-                    .wrap(),
-                );
-            });
-        }
-        _ => {
-            bento_card(
-                ui,
-                col_w,
-                104.0,
-                accent,
-                "Active Session Profile",
-                None,
-                |ui| {
-                    let os_lbl = if cfg!(windows) {
-                        "Windows (Win32 + WinRT)"
-                    } else if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-                        "Linux (Wayland CPU)"
-                    } else {
-                        "Linux (X11 / Fallback)"
-                    };
-                    ui.label(
-                        RichText::new(format!("Platform: {os_lbl}"))
-                            .size(11.2)
-                            .color(pal.text_strong),
-                    );
-                    ui.label(
-                        RichText::new(format!(
-                            "Background: {}",
-                            config.background_material.label()
-                        ))
-                        .size(11.2)
-                        .color(accent_col),
-                    );
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(format!(
-                                "Surface: {}  •  Mascot: {}",
-                                if config.notch_dock_mode {
-                                    "Top Notch"
-                                } else {
-                                    "Floating Island"
-                                },
-                                if config.show_idle_mascot {
-                                    "On (Blink + Glow)"
-                                } else {
-                                    "Off"
-                                }
-                            ))
-                            .size(10.8)
-                            .color(pal.muted),
-                        )
-                        .wrap(),
-                    );
-                },
+    settings_section(ui, "Runtime profile", None, |ui| {
+        let os_lbl = if cfg!(windows) {
+            "Windows (Win32 DIB + WinRT)"
+        } else if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            "Linux (Wayland wl_shm + layer-shell)"
+        } else {
+            "Linux (X11)"
+        };
+        setting_row(ui, "Renderer", None, |ui| {
+            ui.label(
+                RichText::new("Rust 2024 · SoftCanvas CPU · egui 0.37")
+                    .size(11.5)
+                    .color(pal.muted),
             );
-        }
+        });
+        setting_row(ui, "Platform backend", None, |ui| {
+            ui.label(RichText::new(os_lbl).size(11.5).color(pal.muted));
+        });
+        setting_row(ui, "Active surface", None, |ui| {
+            let surf = if config.notch_dock_mode {
+                "Top Notch"
+            } else {
+                "Floating"
+            };
+            ui.label(
+                RichText::new(format!("{surf} · {}", config.background_material.label()))
+                    .size(11.5)
+                    .color(pal.muted),
+            );
+        });
     });
 }
 

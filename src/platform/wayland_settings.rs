@@ -5,7 +5,7 @@
 //! Settings process footprint well below the 10 MB RAM budget.
 
 use crate::ui::soft_render::SoftCanvas;
-use crate::ui::{SETTINGS_WINDOW_TITLE, StandaloneSettingsApp};
+use crate::ui::{IconKind, NeutralRamp, SETTINGS_WINDOW_TITLE, StandaloneSettingsApp, icon_button};
 use calloop::timer::{TimeoutAction, Timer};
 use calloop::{EventLoop, LoopHandle, RegistrationToken};
 use egui::{
@@ -208,20 +208,18 @@ impl WaylandSettingsState {
 
         let is_csd = self.decoration_mode == DecorationMode::Client;
         let is_light = self.app.config.theme_mode == crate::config::ThemeMode::Light;
-        let (bar_bg, title_col, close_bg, close_fg) = if is_light {
-            (
-                egui::Color32::from_rgb(235, 238, 245),
-                egui::Color32::from_rgb(28, 32, 42),
-                egui::Color32::from_rgb(236, 198, 204),
-                egui::Color32::from_rgb(148, 32, 46),
-            )
+        let ramp = NeutralRamp::of(is_light);
+        let bar_bg = ramp.base;
+        let title_col = ramp.text_muted;
+        let close_bg = if is_light {
+            egui::Color32::from_rgba_unmultiplied(190, 44, 58, 22)
         } else {
-            (
-                egui::Color32::from_rgb(18, 20, 26),
-                egui::Color32::from_rgb(208, 214, 224),
-                egui::Color32::from_rgb(56, 32, 38),
-                egui::Color32::from_rgb(235, 238, 245),
-            )
+            egui::Color32::from_rgba_unmultiplied(216, 72, 82, 34)
+        };
+        let close_fg = if is_light {
+            egui::Color32::from_rgb(164, 34, 48)
+        } else {
+            egui::Color32::from_rgb(242, 206, 210)
         };
         let mut csd_close_clicked = false;
         let app = &mut self.app;
@@ -240,22 +238,22 @@ impl WaylandSettingsState {
                             ui.label(
                                 egui::RichText::new(SETTINGS_WINDOW_TITLE)
                                     .size(12.0)
-                                    .strong()
                                     .color(title_col),
                             );
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    let close_btn = egui::Button::new(
-                                        egui::RichText::new("X")
-                                            .size(11.5)
-                                            .strong()
-                                            .color(close_fg),
+                                    if icon_button(
+                                        ui,
+                                        IconKind::Close,
+                                        Vec2::new(28.0, 22.0),
+                                        11.5,
+                                        close_fg,
+                                        close_bg,
+                                        egui::CornerRadius::same(6),
                                     )
-                                    .fill(close_bg)
-                                    .stroke(egui::Stroke::NONE)
-                                    .corner_radius(6.0);
-                                    if ui.add_sized([26.0, 20.0], close_btn).clicked() {
+                                    .clicked()
+                                    {
                                         csd_close_clicked = true;
                                     }
                                 },

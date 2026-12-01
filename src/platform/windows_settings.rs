@@ -5,7 +5,7 @@
 
 use crate::config::ThemeMode;
 use crate::ui::soft_render::SoftCanvas;
-use crate::ui::{SETTINGS_WINDOW_TITLE, StandaloneSettingsApp};
+use crate::ui::{IconKind, NeutralRamp, SETTINGS_WINDOW_TITLE, StandaloneSettingsApp, icon_button};
 use egui::{
     self, CursorIcon, Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2,
     RawInput, Rect, TouchPhase, Vec2, ViewportId, ViewportInfo,
@@ -412,24 +412,20 @@ unsafe fn render_to_dib(state: &mut WinSettingsState, ref_dc: HDC) -> HeaderActi
 
     let is_zoomed = unsafe { IsZoomed(state.hwnd).as_bool() };
     let is_light = state.app.config.theme_mode == ThemeMode::Light;
-    let (bar_bg, title_col, btn_bg, btn_fg, close_bg, close_fg) = if is_light {
-        (
-            egui::Color32::from_rgb(235, 238, 245),
-            egui::Color32::from_rgb(28, 32, 42),
-            egui::Color32::from_rgb(216, 222, 234),
-            egui::Color32::from_rgb(30, 36, 48),
-            egui::Color32::from_rgb(236, 198, 204),
-            egui::Color32::from_rgb(148, 32, 46),
-        )
+    let ramp = NeutralRamp::of(is_light);
+    let bar_bg = ramp.base;
+    let title_col = ramp.text_muted;
+    let btn_bg = egui::Color32::TRANSPARENT;
+    let btn_fg = ramp.text_muted;
+    let close_bg = if is_light {
+        egui::Color32::from_rgba_unmultiplied(190, 44, 58, 22)
     } else {
-        (
-            egui::Color32::from_rgb(16, 18, 24),
-            egui::Color32::from_rgb(212, 218, 228),
-            egui::Color32::from_rgb(30, 34, 44),
-            egui::Color32::from_rgb(214, 220, 232),
-            egui::Color32::from_rgb(66, 32, 38),
-            egui::Color32::from_rgb(242, 244, 250),
-        )
+        egui::Color32::from_rgba_unmultiplied(216, 72, 82, 34)
+    };
+    let close_fg = if is_light {
+        egui::Color32::from_rgb(164, 34, 48)
+    } else {
+        egui::Color32::from_rgb(242, 206, 210)
     };
 
     let mut header_action = HeaderAction::None;
@@ -441,49 +437,62 @@ unsafe fn render_to_dib(state: &mut WinSettingsState, ref_dc: HDC) -> HeaderActi
             .frame(
                 egui::Frame::NONE
                     .fill(bar_bg)
-                    .inner_margin(egui::Margin::symmetric(10, 4)),
+                    .inner_margin(egui::Margin::symmetric(12, 4)),
             )
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.label(
                         egui::RichText::new(SETTINGS_WINDOW_TITLE)
                             .size(12.0)
-                            .strong()
                             .color(title_col),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        let close_btn = egui::Button::new(
-                            egui::RichText::new("X").size(11.0).strong().color(close_fg),
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        let cr = egui::CornerRadius::same(6);
+                        if icon_button(
+                            ui,
+                            IconKind::Close,
+                            Vec2::new(28.0, 22.0),
+                            11.5,
+                            close_fg,
+                            close_bg,
+                            cr,
                         )
-                        .fill(close_bg)
-                        .stroke(egui::Stroke::NONE)
-                        .corner_radius(6.0);
-                        if ui.add_sized([28.0, 20.0], close_btn).clicked() {
+                        .clicked()
+                        {
                             header_action = HeaderAction::Close;
                         }
 
-                        let max_glyph = if is_zoomed { "[]" } else { "[ ]" };
-                        let max_btn = egui::Button::new(
-                            egui::RichText::new(max_glyph)
-                                .size(10.5)
-                                .strong()
-                                .color(btn_fg),
+                        let max_icon = if is_zoomed {
+                            IconKind::Restore
+                        } else {
+                            IconKind::Maximize
+                        };
+                        if icon_button(
+                            ui,
+                            max_icon,
+                            Vec2::new(28.0, 22.0),
+                            11.5,
+                            btn_fg,
+                            btn_bg,
+                            cr,
                         )
-                        .fill(btn_bg)
-                        .stroke(egui::Stroke::NONE)
-                        .corner_radius(6.0);
-                        if ui.add_sized([28.0, 20.0], max_btn).clicked() {
+                        .clicked()
+                        {
                             header_action = HeaderAction::ToggleMaximize;
                         }
 
-                        let min_btn = egui::Button::new(
-                            egui::RichText::new("_").size(11.0).strong().color(btn_fg),
+                        if icon_button(
+                            ui,
+                            IconKind::Minimize,
+                            Vec2::new(28.0, 22.0),
+                            11.5,
+                            btn_fg,
+                            btn_bg,
+                            cr,
                         )
-                        .fill(btn_bg)
-                        .stroke(egui::Stroke::NONE)
-                        .corner_radius(6.0);
-                        if ui.add_sized([28.0, 20.0], min_btn).clicked() {
+                        .clicked()
+                        {
                             header_action = HeaderAction::Minimize;
                         }
                     });

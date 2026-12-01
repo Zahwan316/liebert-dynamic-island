@@ -5,6 +5,17 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.3.7] - 2026-12-02
+
+### Changed
+- **Unified Settings Window & Form System (`src/ui/settings.rs`, `src/ui/icons.rs`, `src/platform/{windows_settings,wayland_settings}.rs`):** Replaced equal-height Bento card grids, duplicate header mascot card, sidebar clock sub-box, decorative glass blobs/stipples, `"NEW"` badges, and text-glyph CSD window buttons (`"_"`, `"[ ]"`, `"X"`) with a 4px spatial grid, `NeutralRamp` Dark/Light matte surfaces, left-to-right `segmented_bar` groups, custom matte sliders with tabular monospace readouts, borderless toggle switches, and unified single-weight vector icons across all 9 Settings tabs and native Windows/Wayland chrome.
+- **Compact & Expanded Notification Hierarchy (`src/ui/mod.rs`):** Removed colored per-app pill badges (`app_brand_color`), rainbow stripes, congested top action rows, and nested notification frames in favor of direct-on-surface typography (`title · app_name` inline in Compact pill; quiet metadata strip + bottom action strip in Expanded) with single-accent countdown progress bars and clean swipe-to-dismiss rows in the Notifications inbox.
+- **Overlay Utility Tabs & Ease-Out Motion (`src/ui/mod.rs`, `src/ui/icons.rs`, `src/config.rs`):** Redesigned Overview (`render_overview_tab`) into an asymmetric hero Clock/Media/Schedule layout + compact bottom utility strip; cleaned Todo (`render_todo_tab` without `"DONE"` pill badges), Calendar (`render_calendar_tab`), Controls (`render_controls_tab` unified to active theme accent), Screenshot, Discord (`Voice members`, vector speaking dot instead of `"●"`), and Battery (`monospace` donut) tabs; tightened non-excluded idle motion (`zeta = 1.0` critically damped ease-out) and removed persistent idle mascot glow outside active media playback. **Excluded tabs preserved intact:** Overlay `Music` (Lyric), `Pomodoro` (Timer), and `System` (+ `src/ui/taskbar.rs`).
+- **Release Metadata & Packaging:** Version bumped **`0.3.6 -> 0.3.7`** across `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, and `README.md`.
+
+### Measured
+- `cargo test` **103 passed**, `cargo fmt --all` and `cargo clippy --all-targets -- -D warnings` clean. Wayland `--release` (`v0.3.7`, `wayland-1`, `/proc/<pid>/smaps_rollup`): Settings `--settings` `19,020 kB` RSS / `13,800 kB` PSS (`11,548 kB` Private_Dirty), overlay `--demo` `19,504 kB` RSS / `15,237 kB` PSS (`14,280 kB` Private_Dirty) — `< 10 MB` RAM target remains unmet.
+
 ## [0.3.6] - 2026-12-01
 
 *(Public release combining all v0.3.5 features & fixes plus the Rust 1.100 Clippy CI fix.)*
