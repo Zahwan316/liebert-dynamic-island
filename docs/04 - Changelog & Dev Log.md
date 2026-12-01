@@ -10,6 +10,10 @@ tags:
 
 ## 2026-12-01
 
+### Fixed (v0.3.6)
+
+- `src/ui/mod.rs`: **CI `clippy::needless_range_loop` Fix (Rust 1.100 Windows & Linux)** — mengganti loop indeks baris di `apply_karaoke_galley_fx` menjadi `gm_lit.rows.iter_mut().enumerate()` yang menyebabkan tag `v0.3.5` gagal di GitHub Actions `Run tests & clippy`. Versi dinaikkan **`0.3.5 → 0.3.6`** untuk rilis ulang ke `main`/`v0.3.6` serta publikasi aset Linux/Windows + Release Notes. Lihat [[03 - Catatan Rapat & Keputusan]] (ADR-043).
+
 ### Added (v0.3.5)
 
 - `src/config.rs`, `src/ui/settings.rs`, `src/ui/mod.rs`, `src/platform/{windows_settings,wayland_settings}.rs`: **Light & Dark Mode + 50 Tema Game & ColorHunt** — menambah `ThemeMode::Light` / `ThemeMode::Dark` lintas overlay/expanded/Settings beserta bar CSD Windows & Wayland (`SettingsPalette`, `apply_overlay_visuals`), serta memperluas `THEME_PRESETS` ke 50 palet terkoordinasi (bg, aksen, teks) dari palet game dan ColorHunt.

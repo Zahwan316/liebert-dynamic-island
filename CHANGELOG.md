@@ -5,6 +5,28 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.3.6] - 2026-12-01
+
+*(Public release combining all v0.3.5 features & fixes plus the Rust 1.100 Clippy CI fix.)*
+
+### Fixed
+- **CI Lint Compatibility (`src/ui/mod.rs`):** Replaced indexed row iteration in `apply_karaoke_galley_fx` with `iter_mut().enumerate()` to satisfy `clippy::needless_range_loop` on Rust 1.100 across Windows and Linux CI runners.
+- **Notch Mode Background Color (`src/ui/mod.rs`):** Fixed unmultiplied sRGBA extraction in `material_surface_colors` and removed dark material muddying and music wash overrides so Top Notch and pill surfaces strictly follow `bg_color`.
+- **Windows Settings Maximize & Fullscreen Glitch (`src/platform/windows_settings.rs`):** Fixed GDI `HDC` use-after-free in `DibSurface::ensure`, added `SetProcessDPIAware()`, dynamic `DWMWA_WINDOW_CORNER_PREFERENCE`, `ScreenToClient` / `GetClientRect` / `MONITOR_DEFAULTTOPRIMARY` bounds, and eliminated `WM_PAINT` `InvalidateRect` loops.
+
+### Added
+- **Light & Dark Mode (`src/config.rs`, `src/ui/{mod,settings}.rs`, `src/platform/{windows_settings,wayland_settings}.rs`):** Full Light and Dark mode across Settings, overlay/expanded tabs, and Windows/Wayland titlebars.
+- **50 Game & ColorHunt Theme Presets + Custom Presets (`src/config.rs`, `src/ui/settings.rs`):** Coordinated Dark & Light theme palettes from popular games and ColorHunt, plus saving, previewing swatches, applying, and deleting user custom presets.
+- **10 Custom Karaoke Animations (`src/config.rs`, `src/ui/{mod,settings}.rs`):** `Classic`, `NeonPulse`, `Rainbow`, `Bounce`, `Wave`, `Shake`, `Fire`, `Ice`, `Gold`, and `Ghost` effects in pill and expanded lyrics.
+- **Mandatory GitHub Release Notes (`AGENTS.md`, `.github/workflows/release.yml`):** Automated extraction of changelog release notes into every GitHub Release.
+
+### Changed
+- **Borderless Component Styling & Full-Card Lyric Album Cover & Taller Changelogs (`src/ui/{mod,settings,taskbar}.rs`):** Removed component/window borders across Settings, Overlay/Expand, and Taskbar; filled the entire Music/Lyrics card (including notch ears) when `Album cover image` is enabled; and enlarged the About → Changelogs panel (`460–480 px`).
+- **Release Metadata & Packaging:** Version bumped **`0.3.5 -> 0.3.6`** across `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, and `README.md`.
+
+### Measured
+- `cargo test` **104 passed**, `cargo fmt --all` and `cargo clippy --all-targets -- -D warnings` clean. Wayland `--release` (`v0.3.5`, `wayland-1`, `/proc/<pid>/smaps_rollup`): overlay `--demo` `18,508–18,512 kB` RSS / `14,171–14,175 kB` PSS, Settings `--settings` `19,940 kB` RSS / `14,775 kB` PSS (`< 10 MB` RAM target remains unmet).
+
 ## [0.3.5] - 2026-12-01
 
 ### Added
