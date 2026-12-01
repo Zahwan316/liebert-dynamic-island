@@ -3,6 +3,7 @@
 //! Replaces `eframe`/`wgpu`/`glow` for `--settings` on Windows so OpenGL/ANGLE/GPU shader
 //! compiler DLLs are not loaded into the Settings process, minimizing RAM usage.
 
+use crate::config::ThemeMode;
 use crate::ui::soft_render::SoftCanvas;
 use crate::ui::{SETTINGS_WINDOW_TITLE, StandaloneSettingsApp};
 use egui::{
@@ -12,16 +13,17 @@ use egui::{
 use std::ffi::c_void;
 use std::ptr::{copy_nonoverlapping, null_mut};
 use std::time::Instant;
-use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
-    DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
-    DwmSetWindowAttribute,
+    DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+    DWMWCP_ROUND, DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CreateCompatibleDC, CreateDIBSection,
     DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint, GetDC, GetDeviceCaps, GetMonitorInfoW,
-    HBITMAP, HDC, HGDIOBJ, InvalidateRect, LOGPIXELSX, MONITOR_DEFAULTTONEAREST, MONITORINFO,
-    MonitorFromWindow, PAINTSTRUCT, ReleaseDC, SRCCOPY, SelectObject,
+    HBITMAP, HDC, HGDIOBJ, InvalidateRect, LOGPIXELSX, MONITOR_DEFAULTTONEAREST,
+    MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, MonitorFromWindow, PAINTSTRUCT,
+    ReleaseDC, SRCCOPY, ScreenToClient, SelectObject,
 };
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
@@ -38,16 +40,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IDC_ARROW, IDC_HAND,
     IDC_IBEAM, IMAGE_ICON, IsZoomed, KillTimer, LR_LOADFROMFILE, LoadCursorW, LoadImageW,
     MINMAXINFO, MSG, MsgWaitForMultipleObjects, NCCALCSIZE_PARAMS, PM_REMOVE, PeekMessageW,
-    PostMessageW, PostQuitMessage, QS_ALLINPUT, RegisterClassExW, SPI_GETWORKAREA, SW_MAXIMIZE,
-    SW_MINIMIZE, SW_RESTORE, SW_SHOW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetCursor, SetTimer, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, SystemParametersInfoW, TranslateMessage, WM_CHAR, WM_CLOSE,
-    WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCCREATE, WM_NCHITTEST, WM_PAINT,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
-    WNDCLASSEXW, WS_EX_APPWINDOW, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_THICKFRAME,
-    WS_VISIBLE,
+    PostMessageW, PostQuitMessage, QS_ALLINPUT, RegisterClassExW, SIZE_MAXIMIZED, SIZE_RESTORED,
+    SPI_GETWORKAREA, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    SetCursor, SetProcessDPIAware, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    SystemParametersInfoW, TranslateMessage, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
+    WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE,
+    WM_NCCALCSIZE, WM_NCCREATE, WM_NCHITTEST, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR,
+    WM_SIZE, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW, WS_MAXIMIZEBOX,
+    WS_MINIMIZEBOX, WS_POPUP, WS_THICKFRAME, WS_VISIBLE,
 };
 use windows::core::PCWSTR;
 
@@ -65,6 +67,9 @@ const CF_UNICODETEXT_FMT: u32 = 13;
 
 /// Runs the standalone Settings window on Windows using CPU rasterization into a GDI DIB.
 pub fn run_windows_settings(app: StandaloneSettingsApp) -> Result<(), String> {
+    unsafe {
+        let _ = SetProcessDPIAware();
+    }
     let class_name = to_wide("LiebertDynamicIslandSettingsClass");
     let title_wide = to_wide(SETTINGS_WINDOW_TITLE);
 
@@ -135,6 +140,7 @@ pub fn run_windows_settings(app: StandaloneSettingsApp) -> Result<(), String> {
         tracking_leave: false,
         needs_paint: true,
         closing: false,
+        last_zoomed: false,
         cursor_icon: CursorIcon::Default,
         egui_events: Vec::with_capacity(16),
         start_time: Instant::now(),
@@ -166,7 +172,7 @@ pub fn run_windows_settings(app: StandaloneSettingsApp) -> Result<(), String> {
     unsafe {
         let state = &mut *state_ptr;
         state.hwnd = hwnd;
-        apply_borderless_dwm_style(hwnd);
+        apply_borderless_dwm_style(hwnd, false);
         let _ = SetWindowPos(
             hwnd,
             None,
@@ -182,7 +188,7 @@ pub fn run_windows_settings(app: StandaloneSettingsApp) -> Result<(), String> {
             state.height_px = (rc.bottom - rc.top).max(1) as u32;
         }
         let _ = ShowWindow(hwnd, SW_SHOW);
-        render_and_present(state);
+        let _ = render_and_present(state);
         crate::platform::light::trim_heap();
     }
 
@@ -204,24 +210,7 @@ pub fn run_windows_settings(app: StandaloneSettingsApp) -> Result<(), String> {
             }
             if state.needs_paint {
                 let action = render_and_present(state);
-                let _ = InvalidateRect(Some(hwnd), None, false);
-                match action {
-                    HeaderAction::None => {}
-                    HeaderAction::Minimize => {
-                        let _ = ShowWindow(state.hwnd, SW_MINIMIZE);
-                    }
-                    HeaderAction::ToggleMaximize => {
-                        let cmd = if IsZoomed(state.hwnd).as_bool() {
-                            SW_RESTORE
-                        } else {
-                            SW_MAXIMIZE
-                        };
-                        let _ = ShowWindow(state.hwnd, cmd);
-                    }
-                    HeaderAction::Close => {
-                        let _ = PostMessageW(Some(state.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
-                    }
-                }
+                apply_header_action(state.hwnd, action);
             }
 
             let wait_ms = if let Some(deadline) = state.next_repaint {
@@ -241,6 +230,26 @@ pub fn run_windows_settings(app: StandaloneSettingsApp) -> Result<(), String> {
     }
 }
 
+unsafe fn apply_header_action(hwnd: HWND, action: HeaderAction) {
+    match action {
+        HeaderAction::None => {}
+        HeaderAction::Minimize => {
+            let _ = unsafe { ShowWindow(hwnd, SW_MINIMIZE) };
+        }
+        HeaderAction::ToggleMaximize => {
+            let zoomed = unsafe { IsZoomed(hwnd).as_bool() };
+            let cmd = if zoomed { SW_RESTORE } else { SW_MAXIMIZE };
+            let _ = unsafe { ShowWindow(hwnd, cmd) };
+            let next_zoomed = unsafe { IsZoomed(hwnd).as_bool() };
+            apply_borderless_dwm_style(hwnd, next_zoomed);
+            let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
+        }
+        HeaderAction::Close => {
+            let _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+        }
+    }
+}
+
 struct DibSurface {
     mem_dc: HDC,
     bitmap: HBITMAP,
@@ -252,27 +261,72 @@ struct DibSurface {
 
 impl DibSurface {
     unsafe fn ensure(&mut self, screen_dc: HDC, width: u32, height: u32) -> bool {
-        if self.width == width && self.height == height && !self.bits.is_null() {
+        let width = width.max(1);
+        let height = height.max(1);
+        if self.width == width
+            && self.height == height
+            && !self.bits.is_null()
+            && !self.mem_dc.0.is_null()
+            && !self.bitmap.0.is_null()
+        {
             return true;
         }
-        unsafe {
-            let _ = SelectObject(self.mem_dc, self.old_bitmap);
-            let _ = DeleteObject(HGDIOBJ(self.bitmap.0));
+        if self.mem_dc.0.is_null() {
+            self.mem_dc = unsafe { CreateCompatibleDC(Some(screen_dc)) };
+            if self.mem_dc.0.is_null() {
+                return false;
+            }
         }
-        if let Some(next) = unsafe { create_dib(screen_dc, self.mem_dc, width, height) } {
-            *self = next;
-            true
-        } else {
-            self.bits = null_mut();
-            false
+        if !self.old_bitmap.0.is_null() {
+            unsafe {
+                let _ = SelectObject(self.mem_dc, self.old_bitmap);
+            }
+            self.old_bitmap = HGDIOBJ::default();
         }
+        if !self.bitmap.0.is_null() {
+            unsafe {
+                let _ = DeleteObject(HGDIOBJ(self.bitmap.0));
+            }
+            self.bitmap = HBITMAP::default();
+        }
+        self.bits = null_mut();
+        self.width = 0;
+        self.height = 0;
+
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width as i32,
+                biHeight: -(height as i32), // Top-down BGRA matches SoftCanvas bgr_order=true
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let mut bits: *mut c_void = null_mut();
+        let bitmap = match unsafe {
+            CreateDIBSection(Some(screen_dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0)
+        } {
+            Ok(bmp) if !bmp.0.is_null() && !bits.is_null() => bmp,
+            _ => return false,
+        };
+
+        self.old_bitmap = unsafe { SelectObject(self.mem_dc, HGDIOBJ(bitmap.0)) };
+        self.bitmap = bitmap;
+        self.bits = bits.cast::<u8>();
+        self.width = width;
+        self.height = height;
+        true
     }
 }
 
 impl Drop for DibSurface {
     fn drop(&mut self) {
         unsafe {
-            if !self.old_bitmap.0.is_null() {
+            if !self.mem_dc.0.is_null() && !self.old_bitmap.0.is_null() {
                 let _ = SelectObject(self.mem_dc, self.old_bitmap);
             }
             if !self.bitmap.0.is_null() {
@@ -285,58 +339,20 @@ impl Drop for DibSurface {
     }
 }
 
-unsafe fn create_dib(
-    screen_dc: HDC,
-    existing_dc: HDC,
-    width: u32,
-    height: u32,
-) -> Option<DibSurface> {
-    let mem_dc = if existing_dc.0.is_null() {
-        unsafe { CreateCompatibleDC(Some(screen_dc)) }
+unsafe fn create_dib(screen_dc: HDC, width: u32, height: u32) -> Option<DibSurface> {
+    let mut surface = DibSurface {
+        mem_dc: HDC::default(),
+        bitmap: HBITMAP::default(),
+        old_bitmap: HGDIOBJ::default(),
+        bits: null_mut(),
+        width: 0,
+        height: 0,
+    };
+    if unsafe { surface.ensure(screen_dc, width, height) } {
+        Some(surface)
     } else {
-        existing_dc
-    };
-    if mem_dc.0.is_null() {
-        return None;
+        None
     }
-
-    let bmi = BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER {
-            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: width as i32,
-            biHeight: -(height as i32), // Top-down BGRA matches SoftCanvas bgr_order=true
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB.0,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-
-    let mut bits: *mut c_void = null_mut();
-    let bitmap = match unsafe {
-        CreateDIBSection(Some(screen_dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0)
-    } {
-        Ok(bmp) => bmp,
-        Err(_) => {
-            if existing_dc.0.is_null() {
-                unsafe {
-                    let _ = DeleteDC(mem_dc);
-                }
-            }
-            return None;
-        }
-    };
-
-    let old_bitmap = unsafe { SelectObject(mem_dc, HGDIOBJ(bitmap.0)) };
-    Some(DibSurface {
-        mem_dc,
-        bitmap,
-        old_bitmap,
-        bits: bits.cast::<u8>(),
-        width,
-        height,
-    })
 }
 
 struct WinSettingsState {
@@ -351,12 +367,14 @@ struct WinSettingsState {
     tracking_leave: bool,
     needs_paint: bool,
     closing: bool,
+    last_zoomed: bool,
     cursor_icon: CursorIcon,
     egui_events: Vec<Event>,
     start_time: Instant,
     next_repaint: Option<Instant>,
 }
 
+#[derive(Clone, Copy)]
 enum HeaderAction {
     None,
     Minimize,
@@ -364,7 +382,7 @@ enum HeaderAction {
     Close,
 }
 
-unsafe fn render_and_present(state: &mut WinSettingsState) -> HeaderAction {
+unsafe fn render_to_dib(state: &mut WinSettingsState, ref_dc: HDC) -> HeaderAction {
     let width_px = state.width_px.max(1);
     let height_px = state.height_px.max(1);
     let scale = state.dpi_scale.max(1.0);
@@ -393,6 +411,27 @@ unsafe fn render_and_present(state: &mut WinSettingsState) -> HeaderAction {
     };
 
     let is_zoomed = unsafe { IsZoomed(state.hwnd).as_bool() };
+    let is_light = state.app.config.theme_mode == ThemeMode::Light;
+    let (bar_bg, title_col, btn_bg, btn_fg, close_bg, close_fg) = if is_light {
+        (
+            egui::Color32::from_rgb(235, 238, 245),
+            egui::Color32::from_rgb(28, 32, 42),
+            egui::Color32::from_rgb(216, 222, 234),
+            egui::Color32::from_rgb(30, 36, 48),
+            egui::Color32::from_rgb(236, 198, 204),
+            egui::Color32::from_rgb(148, 32, 46),
+        )
+    } else {
+        (
+            egui::Color32::from_rgb(16, 18, 24),
+            egui::Color32::from_rgb(212, 218, 228),
+            egui::Color32::from_rgb(30, 34, 44),
+            egui::Color32::from_rgb(214, 220, 232),
+            egui::Color32::from_rgb(66, 32, 38),
+            egui::Color32::from_rgb(242, 244, 250),
+        )
+    };
+
     let mut header_action = HeaderAction::None;
     let app = &mut state.app;
     let full_output = state.egui_ctx.run_ui(raw_input, |ui| {
@@ -401,7 +440,7 @@ unsafe fn render_and_present(state: &mut WinSettingsState) -> HeaderAction {
             .show_separator_line(false)
             .frame(
                 egui::Frame::NONE
-                    .fill(egui::Color32::from_rgb(16, 18, 24))
+                    .fill(bar_bg)
                     .inner_margin(egui::Margin::symmetric(10, 4)),
             )
             .show(ui, |ui| {
@@ -410,17 +449,15 @@ unsafe fn render_and_present(state: &mut WinSettingsState) -> HeaderAction {
                         egui::RichText::new(SETTINGS_WINDOW_TITLE)
                             .size(12.0)
                             .strong()
-                            .color(egui::Color32::from_rgb(212, 218, 228)),
+                            .color(title_col),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
                         let close_btn = egui::Button::new(
-                            egui::RichText::new("X")
-                                .size(11.0)
-                                .strong()
-                                .color(egui::Color32::from_rgb(242, 244, 250)),
+                            egui::RichText::new("X").size(11.0).strong().color(close_fg),
                         )
-                        .fill(egui::Color32::from_rgb(66, 32, 38))
+                        .fill(close_bg)
+                        .stroke(egui::Stroke::NONE)
                         .corner_radius(6.0);
                         if ui.add_sized([28.0, 20.0], close_btn).clicked() {
                             header_action = HeaderAction::Close;
@@ -431,21 +468,20 @@ unsafe fn render_and_present(state: &mut WinSettingsState) -> HeaderAction {
                             egui::RichText::new(max_glyph)
                                 .size(10.5)
                                 .strong()
-                                .color(egui::Color32::from_rgb(214, 220, 232)),
+                                .color(btn_fg),
                         )
-                        .fill(egui::Color32::from_rgb(30, 34, 44))
+                        .fill(btn_bg)
+                        .stroke(egui::Stroke::NONE)
                         .corner_radius(6.0);
                         if ui.add_sized([28.0, 20.0], max_btn).clicked() {
                             header_action = HeaderAction::ToggleMaximize;
                         }
 
                         let min_btn = egui::Button::new(
-                            egui::RichText::new("_")
-                                .size(11.0)
-                                .strong()
-                                .color(egui::Color32::from_rgb(214, 220, 232)),
+                            egui::RichText::new("_").size(11.0).strong().color(btn_fg),
                         )
-                        .fill(egui::Color32::from_rgb(30, 34, 44))
+                        .fill(btn_bg)
+                        .stroke(egui::Stroke::NONE)
                         .corner_radius(6.0);
                         if ui.add_sized([28.0, 20.0], min_btn).clicked() {
                             header_action = HeaderAction::Minimize;
@@ -454,19 +490,6 @@ unsafe fn render_and_present(state: &mut WinSettingsState) -> HeaderAction {
                 });
             });
         app.render_ui(ui);
-        let fg = ui.ctx().layer_painter(egui::LayerId::new(
-            egui::Order::Foreground,
-            egui::Id::unique("win_borderless_outline"),
-        ));
-        fg.rect_stroke(
-            Rect::from_min_size(Pos2::ZERO, Vec2::new(width_pt, height_pt)).shrink(0.5),
-            egui::CornerRadius::ZERO,
-            egui::Stroke::new(
-                1.0,
-                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 22),
-            ),
-            egui::StrokeKind::Inside,
-        );
     });
 
     state.cursor_icon = full_output.platform_output.cursor_icon;
@@ -480,14 +503,11 @@ unsafe fn render_and_present(state: &mut WinSettingsState) -> HeaderAction {
     state.soft.update_textures_before_paint(&mut textures_delta);
     let primitives = state.egui_ctx.tessellate(full_output.shapes, scale);
 
-    let screen_dc = unsafe { windows::Win32::Graphics::Gdi::GetDC(Some(state.hwnd)) };
-    if !screen_dc.0.is_null() {
+    if !ref_dc.0.is_null() {
         let ready = match state.dib.as_mut() {
-            Some(dib) => unsafe { dib.ensure(screen_dc, width_px, height_px) },
+            Some(dib) => unsafe { dib.ensure(ref_dc, width_px, height_px) },
             None => {
-                if let Some(created) =
-                    unsafe { create_dib(screen_dc, HDC::default(), width_px, height_px) }
-                {
+                if let Some(created) = unsafe { create_dib(ref_dc, width_px, height_px) } {
                     state.dib = Some(created);
                     true
                 } else {
@@ -504,22 +524,6 @@ unsafe fn render_and_present(state: &mut WinSettingsState) -> HeaderAction {
             state
                 .soft
                 .rasterize(width_px, height_px, scale, &primitives, out, true);
-            let _ = unsafe {
-                BitBlt(
-                    screen_dc,
-                    0,
-                    0,
-                    width_px as i32,
-                    height_px as i32,
-                    Some(dib.mem_dc),
-                    0,
-                    0,
-                    SRCCOPY,
-                )
-            };
-        }
-        unsafe {
-            let _ = windows::Win32::Graphics::Gdi::ReleaseDC(Some(state.hwnd), screen_dc);
         }
     }
 
@@ -547,6 +551,35 @@ unsafe fn render_and_present(state: &mut WinSettingsState) -> HeaderAction {
         }
     }
     header_action
+}
+
+unsafe fn render_and_present(state: &mut WinSettingsState) -> HeaderAction {
+    let screen_dc = unsafe { windows::Win32::Graphics::Gdi::GetDC(Some(state.hwnd)) };
+    if screen_dc.0.is_null() {
+        return HeaderAction::None;
+    }
+    let action = unsafe { render_to_dib(state, screen_dc) };
+    if let Some(dib) = &state.dib
+        && !dib.mem_dc.0.is_null()
+    {
+        let _ = unsafe {
+            BitBlt(
+                screen_dc,
+                0,
+                0,
+                state.width_px.max(1) as i32,
+                state.height_px.max(1) as i32,
+                Some(dib.mem_dc),
+                0,
+                0,
+                SRCCOPY,
+            )
+        };
+    }
+    unsafe {
+        let _ = windows::Win32::Graphics::Gdi::ReleaseDC(Some(state.hwnd), screen_dc);
+    }
+    action
 }
 
 unsafe extern "system" fn settings_wnd_proc(
@@ -595,7 +628,8 @@ unsafe extern "system" fn settings_wnd_proc(
             let sx = ((lparam.0 & 0xFFFF) as u16) as i16 as i32;
             let sy = (((lparam.0 >> 16) & 0xFFFF) as u16) as i16 as i32;
             let scale = state.dpi_scale.max(1.0);
-            if !unsafe { IsZoomed(hwnd).as_bool() } {
+            let is_zoomed = unsafe { IsZoomed(hwnd).as_bool() };
+            if !is_zoomed {
                 let edge = (RESIZE_BORDER_PT * scale).round() as i32;
                 let left = sx < rc.left + edge;
                 let right = sx >= rc.right - edge;
@@ -626,13 +660,19 @@ unsafe extern "system" fn settings_wnd_proc(
                     return LRESULT(HTBOTTOM as isize);
                 }
             }
-            let title_h = (CSD_BAR_HEIGHT_PT * scale).round() as i32;
-            let controls_w = (CSD_CONTROLS_WIDTH_PT * scale).round() as i32;
-            let cx = sx - rc.left;
-            let cy = sy - rc.top;
-            let win_w = rc.right - rc.left;
-            if (0..title_h).contains(&cy) && (0..(win_w - controls_w)).contains(&cx) {
-                return LRESULT(HTCAPTION as isize);
+            let mut client_pt = POINT { x: sx, y: sy };
+            let mut client_rc = RECT::default();
+            if unsafe { ScreenToClient(hwnd, &mut client_pt).as_bool() }
+                && unsafe { GetClientRect(hwnd, &mut client_rc) }.is_ok()
+            {
+                let title_h = (CSD_BAR_HEIGHT_PT * scale).round() as i32;
+                let controls_w = (CSD_CONTROLS_WIDTH_PT * scale).round() as i32;
+                let win_w = client_rc.right - client_rc.left;
+                if (0..title_h).contains(&client_pt.y)
+                    && (0..(win_w - controls_w)).contains(&client_pt.x)
+                {
+                    return LRESULT(HTCAPTION as isize);
+                }
             }
             LRESULT(HTCLIENT as isize)
         }
@@ -641,23 +681,54 @@ unsafe extern "system" fn settings_wnd_proc(
             let scale = state.dpi_scale.max(1.0);
             mmi.ptMinTrackSize.x = (MIN_WIDTH_PT as f32 * scale).round() as i32;
             mmi.ptMinTrackSize.y = (MIN_HEIGHT_PT as f32 * scale).round() as i32;
-            let mon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
-            let mut mi = MONITORINFO {
+            let pri_mon =
+                unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) };
+            let mut pri_mi = MONITORINFO {
                 cbSize: std::mem::size_of::<MONITORINFO>() as u32,
                 ..Default::default()
             };
-            if unsafe { GetMonitorInfoW(mon, &mut mi).as_bool() } {
-                mmi.ptMaxPosition.x = mi.rcWork.left - mi.rcMonitor.left;
-                mmi.ptMaxPosition.y = mi.rcWork.top - mi.rcMonitor.top;
-                mmi.ptMaxSize.x = mi.rcWork.right - mi.rcWork.left;
-                mmi.ptMaxSize.y = mi.rcWork.bottom - mi.rcWork.top;
+            if unsafe { GetMonitorInfoW(pri_mon, &mut pri_mi).as_bool() } {
+                mmi.ptMaxPosition.x = pri_mi.rcWork.left - pri_mi.rcMonitor.left;
+                mmi.ptMaxPosition.y = pri_mi.rcWork.top - pri_mi.rcMonitor.top;
+                mmi.ptMaxSize.x = pri_mi.rcWork.right - pri_mi.rcWork.left;
+                mmi.ptMaxSize.y = pri_mi.rcWork.bottom - pri_mi.rcWork.top;
+
+                let cur_mon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+                let mut cur_mi = MONITORINFO {
+                    cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                    ..Default::default()
+                };
+                if unsafe { GetMonitorInfoW(cur_mon, &mut cur_mi).as_bool() } {
+                    mmi.ptMaxTrackSize.x = (cur_mi.rcMonitor.right - cur_mi.rcMonitor.left)
+                        .max(pri_mi.rcMonitor.right - pri_mi.rcMonitor.left);
+                    mmi.ptMaxTrackSize.y = (cur_mi.rcMonitor.bottom - cur_mi.rcMonitor.top)
+                        .max(pri_mi.rcMonitor.bottom - pri_mi.rcMonitor.top);
+                }
             }
             LRESULT(0)
         }
         WM_SIZE => {
-            let w = (lparam.0 & 0xFFFF) as u32;
-            let h = ((lparam.0 >> 16) & 0xFFFF) as u32;
-            if w > 0 && h > 0 {
+            let mut rc = RECT::default();
+            let (w, h) = if unsafe { GetClientRect(hwnd, &mut rc) }.is_ok() {
+                (
+                    (rc.right - rc.left).max(0) as u32,
+                    (rc.bottom - rc.top).max(0) as u32,
+                )
+            } else {
+                (
+                    (lparam.0 & 0xFFFF) as u32,
+                    ((lparam.0 >> 16) & 0xFFFF) as u32,
+                )
+            };
+            let is_zoomed = unsafe { IsZoomed(hwnd).as_bool() };
+            if is_zoomed != state.last_zoomed {
+                state.last_zoomed = is_zoomed;
+                apply_borderless_dwm_style(hwnd, is_zoomed);
+            }
+            if (wparam.0 == SIZE_MAXIMIZED as usize || wparam.0 == SIZE_RESTORED as usize)
+                && w > 0
+                && h > 0
+            {
                 state.width_px = w;
                 state.height_px = h;
                 state.needs_paint = true;
@@ -683,25 +754,38 @@ unsafe extern "system" fn settings_wnd_proc(
                         SWP_NOZORDER | SWP_NOACTIVATE,
                     )
                 };
+                let mut rc = RECT::default();
+                if unsafe { GetClientRect(hwnd, &mut rc) }.is_ok() {
+                    let w = (rc.right - rc.left).max(1) as u32;
+                    let h = (rc.bottom - rc.top).max(1) as u32;
+                    state.width_px = w;
+                    state.height_px = h;
+                }
                 state.needs_paint = true;
+                unsafe {
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                }
             }
             LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
-            if state.needs_paint {
-                unsafe { render_and_present(state) };
-            }
             let mut ps = PAINTSTRUCT::default();
             let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
-            if let Some(dib) = &state.dib {
+            let mut deferred_action = HeaderAction::None;
+            if state.needs_paint || state.dib.is_none() {
+                deferred_action = unsafe { render_to_dib(state, hdc) };
+            }
+            if let Some(dib) = &state.dib
+                && !dib.mem_dc.0.is_null()
+            {
                 let _ = unsafe {
                     BitBlt(
                         hdc,
                         0,
                         0,
-                        state.width_px as i32,
-                        state.height_px as i32,
+                        state.width_px.max(1) as i32,
+                        state.height_px.max(1) as i32,
                         Some(dib.mem_dc),
                         0,
                         0,
@@ -712,13 +796,13 @@ unsafe extern "system" fn settings_wnd_proc(
             unsafe {
                 let _ = EndPaint(hwnd, &ps);
             }
+            if !matches!(deferred_action, HeaderAction::None) {
+                unsafe { apply_header_action(hwnd, deferred_action) };
+            }
             LRESULT(0)
         }
         WM_TIMER => {
             state.needs_paint = true;
-            unsafe {
-                let _ = InvalidateRect(Some(hwnd), None, false);
-            }
             LRESULT(0)
         }
         WM_SETCURSOR => {
@@ -749,7 +833,11 @@ unsafe extern "system" fn settings_wnd_proc(
                 }
             }
             let pos = lparam_pos(lparam, state.dpi_scale);
-            state.egui_events.push(Event::PointerMoved(pos));
+            if let Some(Event::PointerMoved(prev)) = state.egui_events.last_mut() {
+                *prev = pos;
+            } else {
+                state.egui_events.push(Event::PointerMoved(pos));
+            }
             state.needs_paint = true;
             LRESULT(0)
         }
@@ -875,8 +963,12 @@ unsafe extern "system" fn settings_wnd_proc(
     }
 }
 
-fn apply_borderless_dwm_style(hwnd: HWND) {
-    let corner = DWMWCP_ROUND;
+fn apply_borderless_dwm_style(hwnd: HWND, is_zoomed: bool) {
+    let corner = if is_zoomed {
+        DWMWCP_DONOTROUND
+    } else {
+        DWMWCP_ROUND
+    };
     let _ = unsafe {
         DwmSetWindowAttribute(
             hwnd,

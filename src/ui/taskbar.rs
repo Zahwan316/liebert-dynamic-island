@@ -1,4 +1,4 @@
-use egui::{self, Color32, CornerRadius, FontId, Rect, RichText, Stroke, StrokeKind, Vec2};
+use egui::{self, Color32, CornerRadius, FontId, Rect, RichText, Vec2};
 
 use crate::battery::format_remaining;
 use crate::config::{Config, TaskbarFormat, TaskbarPosition};
@@ -97,12 +97,9 @@ pub fn render_taskbar_ui(ui: &mut egui::Ui, config: &Config, metrics: &SystemMet
         config.text_color[2],
     );
     let muted = Color32::from_rgba_unmultiplied(text_col.r(), text_col.g(), text_col.b(), 165);
-    let border = Color32::from_rgba_unmultiplied(255, 255, 255, config.border_alpha.max(24));
 
     let corner = CornerRadius::same(10);
     ui.painter().rect_filled(rect, corner, bg);
-    ui.painter()
-        .rect_stroke(rect, corner, Stroke::new(1.0, border), StrokeKind::Inside);
 
     let inner = rect.shrink2(Vec2::new(9.0, 3.0));
     ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
@@ -274,7 +271,7 @@ fn draw_metric(
                 ui.painter().rect_filled(
                     bar_rect,
                     cr,
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 28),
+                    Color32::from_rgba_unmultiplied(text_col.r(), text_col.g(), text_col.b(), 34),
                 );
                 let fill_w = (bar_rect.width() * frac.clamp(0.0, 1.0)).max(2.0);
                 let fill_rect =

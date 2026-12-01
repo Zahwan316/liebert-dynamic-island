@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use chrono::Datelike;
 use egui::{
     self, Align2, Color32, ColorImage, CornerRadius, CursorIcon, FontId, Mesh, Pos2, Rect,
-    RichText, Sense, Shape, Stroke, StrokeKind, TextureHandle, TextureId, TextureOptions, Vec2,
+    RichText, Sense, Shape, Stroke, TextureHandle, TextureId, TextureOptions, Vec2,
     ViewportCommand,
     text::{LayoutJob, TextFormat},
 };
@@ -36,7 +36,8 @@ use crate::calendar::{
 };
 use crate::clock::format_clock;
 use crate::config::{
-    BackgroundMaterial, Config, IdleDisplayMode, KaraokeLyricMode, SliderShape, TextAlign,
+    BackgroundMaterial, Config, IdleDisplayMode, KaraokeAnimation, KaraokeLyricMode, SliderShape,
+    TextAlign, ThemeMode,
 };
 use crate::controls::{ControlsCommand, SystemControlsSnapshot};
 use crate::ipc::{DaemonSnapshot, UiToDaemon};
@@ -1510,11 +1511,6 @@ impl IslandApp {
         ctx.request_repaint();
     }
 
-    fn bg_color32(&self) -> Color32 {
-        let [r, g, b, a] = self.config.bg_color;
-        Color32::from_rgba_unmultiplied(r, g, b, a)
-    }
-
     fn effective_accent_rgb(&self) -> [u8; 3] {
         if self.config.dynamic_album_color
             && let Some(track) = &self.media
@@ -1642,15 +1638,30 @@ impl IslandApp {
         }
     }
 
+    fn is_light_surface(&self) -> bool {
+        self.config.theme_mode == ThemeMode::Light
+            || is_light_rgb([
+                self.config.bg_color[0],
+                self.config.bg_color[1],
+                self.config.bg_color[2],
+            ])
+    }
+
     fn text_color32(&self) -> Color32 {
         let [r, g, b] = self.config.text_color;
         if self.config.background_material == BackgroundMaterial::Solid {
             Color32::from_rgb(r, g, b)
+        } else if is_light_rgb([r, g, b]) {
+            Color32::from_rgb(
+                lerp_u8(r, 255, 0.14),
+                lerp_u8(g, 255, 0.14),
+                lerp_u8(b, 255, 0.14),
+            )
         } else {
             Color32::from_rgb(
-                lerp_u8(r, 255, 0.20),
-                lerp_u8(g, 255, 0.20),
-                lerp_u8(b, 255, 0.20),
+                lerp_u8(r, 12, 0.14),
+                lerp_u8(g, 14, 0.14),
+                lerp_u8(b, 18, 0.14),
             )
         }
     }
@@ -1658,13 +1669,20 @@ impl IslandApp {
     fn muted_color32(&self) -> Color32 {
         let [r, g, b] = self.config.text_color;
         if self.config.background_material == BackgroundMaterial::Solid {
-            Color32::from_rgba_unmultiplied(r, g, b, 175)
+            Color32::from_rgba_unmultiplied(r, g, b, 178)
+        } else if is_light_rgb([r, g, b]) {
+            Color32::from_rgba_unmultiplied(
+                lerp_u8(r, 240, 0.24),
+                lerp_u8(g, 242, 0.24),
+                lerp_u8(b, 248, 0.24),
+                210,
+            )
         } else {
             Color32::from_rgba_unmultiplied(
-                lerp_u8(r, 240, 0.30),
-                lerp_u8(g, 242, 0.30),
-                lerp_u8(b, 248, 0.30),
-                214,
+                lerp_u8(r, 30, 0.18),
+                lerp_u8(g, 34, 0.18),
+                lerp_u8(b, 44, 0.18),
+                205,
             )
         }
     }
@@ -2418,6 +2436,9 @@ impl IslandApp {
     pub fn render_island_ui(&mut self, ui: &mut egui::Ui, allow_inline_settings: bool) {
         let ctx = ui.ctx().clone();
         let now = Instant::now();
+        let is_light = self.is_light_surface();
+        let accent_rgb = self.effective_accent_rgb();
+        apply_overlay_visuals(ui, is_light, accent_rgb, self.text_color32());
 
         // Left/Right arrows switch tabs in expanded mode. Skip when a text field owns focus.
         if self.state.visual == IslandVisualState::Expanded && self.state.active.is_none() {
@@ -2482,6 +2503,9 @@ impl IslandApp {
             && self.state.active.is_none()
             && self.active_tab == IslandTab::Music
             && self.media.is_some();
+        if is_music_card {
+            self.sync_album_art_texture(&ctx);
+        }
 
         let ear_w = self.notch_ear_width();
         let vis = self.visibility_anim.clamp(0.0, 1.0);
@@ -2524,8 +2548,6 @@ impl IslandApp {
                     let bot_radius = raw_bot_radius.min(max_r);
                     let top_corner_factor = (1.0 - self.notch_morph * 2.0).clamp(0.0, 1.0);
                     let top_radius = ((bot_radius as f32) * top_corner_factor).round() as u8;
-                    let border_alpha =
-                        ((self.config.border_alpha as f32) * top_corner_factor * vis).round() as u8;
                     let material = self.config.background_material;
                     let surface_accent = self.effective_accent();
                     let docked = ear_w > 0.5;
@@ -2541,25 +2563,11 @@ impl IslandApp {
                     let idle_w_ref = self.config.idle_width * self.config.scale + ear_w * 2.0;
 
                     let (pad_x, pad_y) = if is_music_card {
-                        let floating_bg = [
-                            self.config.bg_color[0],
-                            self.config.bg_color[1],
-                            self.config.bg_color[2],
-                            self.config.bg_color[3].max(235),
-                        ];
-                        let docked_bg = [14, 15, 19, 252];
-                        let raw_bg = Color32::from_rgba_unmultiplied(
-                            lerp_u8(floating_bg[0], docked_bg[0], self.notch_morph),
-                            lerp_u8(floating_bg[1], docked_bg[1], self.notch_morph),
-                            lerp_u8(floating_bg[2], docked_bg[2], self.notch_morph),
-                            ((lerp_u8(floating_bg[3], docked_bg[3], self.notch_morph) as f32) * vis)
-                                .round() as u8,
-                        );
-                        let (fill, mat_border) =
+                        let [br, bg, bb, ba] = self.config.bg_color;
+                        let card_a = ((ba.max(228) as f32) * vis).round() as u8;
+                        let raw_bg = Color32::from_rgba_unmultiplied(br, bg, bb, card_a);
+                        let (fill, _) =
                             material_surface_colors(raw_bg, surface_accent, material, docked);
-                        let base_bg = [fill.r(), fill.g(), fill.b(), fill.a()];
-                        let accent_rgb = self.effective_accent_rgb();
-                        self.ensure_gradient_texture(&ctx, base_bg, accent_rgb, false);
                         paint_island_surface(
                             ui.painter(),
                             card_rect,
@@ -2568,11 +2576,10 @@ impl IslandApp {
                                 top_radius,
                                 bot_radius,
                                 fill,
-                                grad_tex: self.gradient_tex.as_ref(),
+                                grad_tex: None,
                                 grain_tex: self.acrylic_grain_tex.as_ref(),
                                 accent: surface_accent,
                                 material,
-                                border_alpha: border_alpha.max(mat_border),
                                 gooey_t: None,
                                 gooey_idle_w: idle_w_ref,
                                 scale: self.config.scale,
@@ -2580,70 +2587,53 @@ impl IslandApp {
                         );
                         if self.config.expanded_lyrics_album_background
                             && self.config.show_lyrics
-                            && self.media.as_ref().is_some_and(|m| m.is_playing)
                             && let Some(tex) = self.album_art_tex.as_ref()
                         {
-                            let content =
-                                card_rect.shrink2(Vec2::new(16.0 + ear_w, 2.0 * self.config.scale));
-                            let gap = 14.0 * self.config.scale;
-                            let left_w =
-                                ((content.width() - gap) * 0.5).max(148.0 * self.config.scale);
-                            let lyric_rect = Rect::from_min_max(
-                                Pos2::new(content.left() + left_w + gap, content.top()),
-                                content.max,
-                            );
-                            let mut painter = ui.painter().clone();
-                            painter.set_clip_rect(lyric_rect.intersect(card_rect));
-                            let radius = CornerRadius {
-                                nw: 0,
-                                ne: bot_radius,
-                                sw: 0,
-                                se: bot_radius,
+                            let cover_tint =
+                                Color32::from_rgba_unmultiplied(255, 255, 255, (228.0 * vis) as u8);
+                            let scrim_col = if is_light_color(self.text_color32()) {
+                                Color32::from_rgba_unmultiplied(8, 9, 13, (128.0 * vis) as u8)
+                            } else {
+                                Color32::from_rgba_unmultiplied(244, 246, 250, (168.0 * vis) as u8)
                             };
-                            painter.add(
-                                RectShape::filled(
-                                    lyric_rect,
-                                    radius,
-                                    Color32::from_rgba_unmultiplied(
-                                        255,
-                                        255,
-                                        255,
-                                        (190.0 * vis) as u8,
-                                    ),
-                                )
-                                .with_texture(
-                                    tex.id(),
-                                    cover_fill_uv(tex.size_vec2(), lyric_rect.size()),
-                                ),
-                            );
-                            // Scrim keeps white lyrics readable over bright cover art.
-                            painter.add(RectShape::filled(
-                                lyric_rect,
-                                radius,
-                                Color32::from_rgba_unmultiplied(8, 9, 13, (150.0 * vis) as u8),
-                            ));
+                            let uv_rect = cover_fill_uv(tex.size_vec2(), card_rect.size());
+                            let mut painter = ui.painter().clone();
+                            painter.set_clip_rect(card_rect);
+                            if ear_w > 0.5 {
+                                painter.add(Shape::mesh(build_notch_surface_mesh_uv(
+                                    card_rect,
+                                    ear_w,
+                                    bot_radius,
+                                    cover_tint,
+                                    Some((tex.id(), uv_rect)),
+                                )));
+                                painter.add(Shape::mesh(build_notch_surface_mesh(
+                                    card_rect, ear_w, bot_radius, scrim_col, None,
+                                )));
+                            } else {
+                                let radius = CornerRadius {
+                                    nw: top_radius,
+                                    ne: top_radius,
+                                    sw: bot_radius,
+                                    se: bot_radius,
+                                };
+                                painter.add(
+                                    RectShape::filled(card_rect, radius, cover_tint)
+                                        .with_texture(tex.id(), uv_rect),
+                                );
+                                painter.add(RectShape::filled(card_rect, radius, scrim_col));
+                            }
                         }
                         (16.0 + ear_w, 2.0 * self.config.scale)
                     } else {
-                        let base = self.bg_color32();
-                        let raw_fill = if self.state.visual == IslandVisualState::Idle {
-                            let a = ((lerp_u8(base.a(), 252, self.notch_morph) as f32) * vis)
-                                .round() as u8;
-                            Color32::from_rgba_unmultiplied(
-                                lerp_u8(base.r(), 10, self.notch_morph),
-                                lerp_u8(base.g(), 10, self.notch_morph),
-                                lerp_u8(base.b(), 13, self.notch_morph),
-                                a,
-                            )
-                        } else {
-                            Color32::from_rgba_unmultiplied(
-                                base.r(),
-                                base.g(),
-                                base.b(),
-                                ((base.a() as f32) * vis).round() as u8,
-                            )
-                        };
-                        let (fill, mat_border) =
+                        let [br, bg, bb, ba] = self.config.bg_color;
+                        let raw_fill = Color32::from_rgba_unmultiplied(
+                            br,
+                            bg,
+                            bb,
+                            ((ba as f32) * vis).round() as u8,
+                        );
+                        let (fill, _) =
                             material_surface_colors(raw_fill, surface_accent, material, docked);
                         let pill_album_gradient = self.config.pill_album_cover_color
                             && self.config.show_lyrics
@@ -2657,10 +2647,10 @@ impl IslandApp {
                                 .as_ref()
                                 .and_then(|m| m.album_art.as_ref())
                                 .and_then(|a| a.dominant_rgb)
-                                .unwrap_or_else(|| self.effective_accent_rgb());
+                                .unwrap_or(accent_rgb);
                             self.ensure_gradient_texture(
                                 &ctx,
-                                [fill.r(), fill.g(), fill.b(), fill.a()],
+                                fill.to_srgba_unmultiplied(),
                                 album_rgb,
                                 true,
                             );
@@ -2681,7 +2671,6 @@ impl IslandApp {
                                 grain_tex: self.acrylic_grain_tex.as_ref(),
                                 accent: surface_accent,
                                 material,
-                                border_alpha: border_alpha.max(mat_border),
                                 gooey_t,
                                 gooey_idle_w: idle_w_ref,
                                 scale: self.config.scale,
@@ -2852,15 +2841,23 @@ impl IslandApp {
                     let bars_reserve = if music_mascot { 28.0 * s } else { 22.0 * s };
                     let swapped = self.config.swap_pill_mascot_cover;
                     let play_secs = self.play_elapsed_secs(now);
+                    let is_light = self.is_light_surface();
+                    let karaoke_style = KaraokePaintStyle {
+                        anim: self.config.karaoke_animation,
+                        time_secs: ui.input(|i| i.time) as f32,
+                        accent,
+                        scale: s,
+                    };
+                    let calm_karaoke = KaraokePaintStyle {
+                        anim: KaraokeAnimation::Classic,
+                        ..karaoke_style
+                    };
                     let paint_cover = |ui: &mut egui::Ui| {
                         let (rect, _) =
                             ui.allocate_exact_size(Vec2::splat(badge_sz), Sense::hover());
                         let rad = CornerRadius::same((5.0 * s).round() as u8);
-                        ui.painter().rect_filled(
-                            rect,
-                            rad,
-                            Color32::from_rgba_unmultiplied(36, 36, 42, 235),
-                        );
+                        ui.painter()
+                            .rect_filled(rect, rad, surface_tint(is_light, 26));
                         if let Some(tex) = self.album_art_tex.as_ref() {
                             let mut p = ui.painter().clone();
                             p.set_clip_rect(rect);
@@ -2869,16 +2866,13 @@ impl IslandApp {
                                 Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
                             ));
                         } else {
-                            ui.painter().circle_filled(
-                                rect.center(),
-                                badge_sz * 0.34,
-                                Color32::from_rgba_unmultiplied(235, 235, 240, 225),
-                            );
+                            ui.painter()
+                                .circle_filled(rect.center(), badge_sz * 0.34, text_col);
                             paint_icon(
                                 ui.painter(),
                                 Rect::from_center_size(rect.center(), Vec2::splat(10.0 * s)),
                                 IconKind::MusicNote,
-                                Color32::from_rgb(20, 20, 24),
+                                contrast_fg(text_col),
                             );
                         }
                     };
@@ -2903,13 +2897,7 @@ impl IslandApp {
                                         mascot_music_motion(play_secs),
                                     );
                                 } else {
-                                    render_audio_bars(
-                                        ui,
-                                        secs,
-                                        track.is_playing,
-                                        Color32::from_gray(225),
-                                        s,
-                                    );
+                                    render_audio_bars(ui, secs, track.is_playing, text_col, s);
                                 }
                             },
                         );
@@ -2994,6 +2982,11 @@ impl IslandApp {
                                                     out_lit,
                                                     out_frac * shift_px,
                                                     align,
+                                                    if self.config.karaoke_lyrics {
+                                                        karaoke_style
+                                                    } else {
+                                                        calm_karaoke
+                                                    },
                                                 );
                                             }
                                             let in_dim = scale_color_alpha(muted, ease);
@@ -3013,11 +3006,22 @@ impl IslandApp {
                                                 in_lit,
                                                 in_frac * shift_px,
                                                 align,
+                                                if self.config.karaoke_lyrics {
+                                                    karaoke_style
+                                                } else {
+                                                    calm_karaoke
+                                                },
                                             );
                                         } else if self.config.karaoke_lyrics {
                                             render_karaoke_line(
-                                                ui, lyric_text, k.progress, font, muted, text_col,
+                                                ui,
+                                                lyric_text,
+                                                k.progress,
+                                                font,
+                                                muted,
+                                                text_col,
                                                 align,
+                                                karaoke_style,
                                             );
                                         } else {
                                             render_aligned_truncated_text(
@@ -3070,6 +3074,7 @@ impl IslandApp {
                                                 out_col,
                                                 out_frac * tr_shift,
                                                 align,
+                                                calm_karaoke,
                                             );
                                         }
                                         if let Some(tr) = pill_tr {
@@ -3084,6 +3089,7 @@ impl IslandApp {
                                                 in_col,
                                                 in_frac * tr_shift,
                                                 align,
+                                                calm_karaoke,
                                             );
                                         }
                                     }
@@ -3392,9 +3398,11 @@ impl IslandApp {
         };
         let accent = self.effective_accent();
         let brand = app_brand_color(&item.app_name, accent);
-        let readable_brand = readable_brand_color(brand);
+        let is_light = self.is_light_surface();
+        let readable_brand = readable_brand_color_for_bg(brand, is_light);
         let text_col = self.text_color32();
         let body_col = notif_body_color32(text_col);
+        let tint_28 = surface_tint(is_light, 28);
         // Notification layout always stays cleanly left-aligned regardless of config.text_align.
         let align = egui::Align::Min;
         let s = self.config.scale;
@@ -3488,15 +3496,6 @@ impl IslandApp {
                                                 brand.b(),
                                                 52,
                                             ))
-                                            .stroke(Stroke::new(
-                                                1.0,
-                                                Color32::from_rgba_unmultiplied(
-                                                    readable_brand.r(),
-                                                    readable_brand.g(),
-                                                    readable_brand.b(),
-                                                    95,
-                                                ),
-                                            ))
                                             .corner_radius(CornerRadius::same(6))
                                             .inner_margin(egui::Margin::symmetric(5, 1))
                                             .show(ui, |ui| {
@@ -3545,14 +3544,14 @@ impl IslandApp {
                             egui::Layout::right_to_left(egui::Align::Center),
                             |ui| {
                                 egui::Frame::new()
-                                    .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 28))
+                                    .fill(tint_28)
                                     .corner_radius(CornerRadius::same(10))
                                     .inner_margin(egui::Margin::symmetric(7, 2))
                                     .show(ui, |ui| {
                                         ui.label(
                                             RichText::new(format!("+{queued}"))
                                                 .font(ui_bold_font(10.2 * s))
-                                                .color(Color32::WHITE),
+                                                .color(text_col),
                                         );
                                     });
                             },
@@ -3571,11 +3570,7 @@ impl IslandApp {
                     Vec2::new(track_w, track_h),
                 );
                 let r = CornerRadius::same((track_h * 0.5).ceil().clamp(1.0, 4.0) as u8);
-                ui.painter().rect_filled(
-                    track_rect,
-                    r,
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 28),
-                );
+                ui.painter().rect_filled(track_rect, r, tint_28);
                 let fill_w = (track_w * frac).max(0.0);
                 if fill_w > 0.5 {
                     let fill_rect =
@@ -3625,6 +3620,7 @@ impl IslandApp {
         let accent = self.effective_accent();
         let text_col = self.text_color32();
         let muted = self.muted_color32();
+        let is_light = self.is_light_surface();
         let s = self.config.scale;
         let nav_card = ui.max_rect();
         let (tab_opacity, tab_dx) = match self.tab_switch {
@@ -3637,7 +3633,7 @@ impl IslandApp {
 
         if let Some(item) = &self.state.active {
             let brand = app_brand_color(&item.app_name, accent);
-            let readable_brand = readable_brand_color(brand);
+            let readable_brand = readable_brand_color_for_bg(brand, is_light);
             let body_col = notif_body_color32(text_col);
             let is_update_notif =
                 item.id.starts_with("update-v") && self.available_update.is_some();
@@ -3691,7 +3687,7 @@ impl IslandApp {
                             ui.label(
                                 RichText::new(format!("+{queued}"))
                                     .font(ui_bold_font(10.0 * s))
-                                    .color(Color32::WHITE),
+                                    .color(text_col),
                             );
                         }
                     },
@@ -3709,7 +3705,7 @@ impl IslandApp {
                             Vec2::new(26.0 * s, 23.0 * s),
                             13.0 * s,
                             muted,
-                            Color32::from_rgba_unmultiplied(255, 255, 255, 16),
+                            surface_tint(is_light, 16),
                             CornerRadius::same(10),
                         )
                         .on_hover_text("Open Settings")
@@ -3722,10 +3718,10 @@ impl IslandApp {
                                 egui::Button::new(
                                     RichText::new("Dismiss")
                                         .font(FontId::proportional(11.0 * s))
-                                        .color(Color32::WHITE),
+                                        .color(text_col),
                                 )
                                 .min_size(Vec2::new(56.0 * s, 23.0 * s))
-                                .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 24))
+                                .fill(surface_tint(is_light, 24))
                                 .corner_radius(CornerRadius::same(10)),
                             )
                             .on_hover_cursor(CursorIcon::PointingHand)
@@ -3741,7 +3737,7 @@ impl IslandApp {
                                         .color(text_col),
                                 )
                                 .min_size(Vec2::new(32.0 * s, 23.0 * s))
-                                .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 16))
+                                .fill(surface_tint(is_light, 16))
                                 .corner_radius(CornerRadius::same(10)),
                             )
                             .on_hover_cursor(CursorIcon::PointingHand)
@@ -3761,7 +3757,7 @@ impl IslandApp {
                                             "Update"
                                         })
                                         .font(ui_bold_font(10.5 * s))
-                                        .color(Color32::from_rgb(14, 16, 22)),
+                                        .color(contrast_fg(accent)),
                                     )
                                     .min_size(Vec2::new(56.0 * s, 23.0 * s))
                                     .fill(accent)
@@ -3777,11 +3773,7 @@ impl IslandApp {
             });
             ui.add_space(6.0 * s);
             let msg_frame = egui::Frame::new()
-                .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 14))
-                .stroke(Stroke::new(
-                    1.0,
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 24),
-                ))
+                .fill(surface_tint(is_light, 14))
                 .corner_radius(CornerRadius::same((11.0 * s).round() as u8))
                 .inner_margin(egui::Margin::symmetric(10, 8));
             msg_frame.show(ui, |ui| {
@@ -3797,7 +3789,7 @@ impl IslandApp {
                             ui,
                             &item.title,
                             ui_bold_font(13.8 * s),
-                            Color32::WHITE,
+                            text_col,
                             avail_w,
                             egui::Align::Min,
                         );
@@ -3887,9 +3879,9 @@ impl IslandApp {
                     .on_hover_cursor(CursorIcon::PointingHand)
                     .on_hover_text("Open Settings");
                 let gear_bg = if gear_resp.hovered() {
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 34)
+                    surface_tint(is_light, 34)
                 } else {
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 16)
+                    surface_tint(is_light, 16)
                 };
                 ui.painter()
                     .rect_filled(gear_rect, CornerRadius::same(10), gear_bg);
@@ -3936,7 +3928,9 @@ impl IslandApp {
             return;
         }
         let accent = self.effective_accent();
+        let text_col = self.text_color32();
         let muted = self.muted_color32();
+        let is_light = self.is_light_surface();
         let display_active = self
             .pending_tab_switch
             .map_or(self.active_tab, |p| p.target);
@@ -3973,16 +3967,7 @@ impl IslandApp {
         p.rect_filled(
             capsule_rect,
             capsule_r,
-            Color32::from_rgba_unmultiplied(255, 255, 255, (10.0 + 18.0 * h) as u8),
-        );
-        p.rect_stroke(
-            capsule_rect,
-            capsule_r,
-            Stroke::new(
-                1.0,
-                Color32::from_rgba_unmultiplied(255, 255, 255, (14.0 + 26.0 * h) as u8),
-            ),
-            StrokeKind::Inside,
+            surface_tint(is_light, (10.0 + 18.0 * h) as u8),
         );
 
         let dot_alpha = (1.0 - (h / 0.45)).clamp(0.0, 1.0);
@@ -4012,7 +3997,7 @@ impl IslandApp {
                     scale_color_alpha(accent, dot_alpha)
                 } else {
                     let alpha = if resp.hovered() { 190.0 } else { 92.0 };
-                    Color32::from_rgba_unmultiplied(255, 255, 255, (alpha * dot_alpha) as u8)
+                    scale_color_alpha(text_col, (alpha / 255.0) * dot_alpha)
                 };
                 p.circle_filled(slot_rect.center(), dot_r, col);
             }
@@ -4038,13 +4023,13 @@ impl IslandApp {
                     p.rect_filled(
                         chip_rect,
                         chip_r,
-                        Color32::from_rgba_unmultiplied(255, 255, 255, (28.0 * icon_alpha) as u8),
+                        surface_tint(is_light, (28.0 * icon_alpha) as u8),
                     );
                 }
                 let icon_col = if is_active {
                     scale_color_alpha(accent, icon_alpha)
                 } else if resp.hovered() {
-                    Color32::from_rgba_unmultiplied(255, 255, 255, (240.0 * icon_alpha) as u8)
+                    scale_color_alpha(text_col, (240.0 / 255.0) * icon_alpha)
                 } else {
                     scale_color_alpha(muted, icon_alpha)
                 };
@@ -4071,9 +4056,11 @@ impl IslandApp {
     /// replacing the old top tab strip and header chevrons.
     fn draw_side_nav(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, card: Rect) {
         let s = self.config.scale;
+        let is_light = self.is_light_surface();
+        let text_col = self.text_color32();
         let btn = Vec2::new(20.0 * s, 32.0 * s);
         let y = card.center().y - btn.y * 0.5;
-        let col = Color32::from_rgba_unmultiplied(255, 255, 255, 150);
+        let col = Color32::from_rgba_unmultiplied(text_col.r(), text_col.g(), text_col.b(), 155);
         for (kind, dir, x) in [
             (IconKind::ChevronLeft, -1, card.min.x + 2.0 * s),
             (IconKind::ChevronRight, 1, card.max.x - btn.x - 2.0 * s),
@@ -4085,9 +4072,9 @@ impl IslandApp {
                 Sense::click(),
             );
             let bg = if resp.hovered() {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 42)
+                surface_tint(is_light, 42)
             } else {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 16)
+                surface_tint(is_light, 16)
             };
             ui.painter()
                 .rect_filled(rect, CornerRadius::same((8.0 * s).round() as u8), bg);
@@ -4104,6 +4091,7 @@ impl IslandApp {
         let text_col = self.text_color32();
         let muted = self.muted_color32();
         let body_col = notif_body_color32(text_col);
+        let is_light = self.is_light_surface();
         let s = self.config.scale;
 
         let prev_lyric_opts = (
@@ -4131,7 +4119,7 @@ impl IslandApp {
                                     .font(FontId::proportional(9.5 * s))
                                     .color(text_col),
                             )
-                            .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 16))
+                            .fill(surface_tint(is_light, 16))
                             .corner_radius(CornerRadius::same(8)),
                         )
                         .on_hover_cursor(CursorIcon::PointingHand)
@@ -4145,9 +4133,9 @@ impl IslandApp {
                         egui::Button::new(
                             RichText::new("Test")
                                 .font(FontId::proportional(9.5 * s))
-                                .color(Color32::WHITE),
+                                .color(text_col),
                         )
-                        .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 22))
+                        .fill(surface_tint(is_light, 22))
                         .corner_radius(CornerRadius::same(8)),
                     )
                     .on_hover_cursor(CursorIcon::PointingHand)
@@ -4159,7 +4147,7 @@ impl IslandApp {
                 let dnd_fill = if paused {
                     Color32::from_rgba_unmultiplied(230, 148, 96, 54)
                 } else {
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 16)
+                    surface_tint(is_light, 16)
                 };
                 if ui
                     .add(
@@ -4167,7 +4155,11 @@ impl IslandApp {
                             RichText::new(if paused { "DND: On" } else { "DND: Off" })
                                 .font(FontId::proportional(9.5 * s))
                                 .color(if paused {
-                                    Color32::from_rgb(255, 200, 145)
+                                    if is_light {
+                                        Color32::from_rgb(168, 78, 18)
+                                    } else {
+                                        Color32::from_rgb(255, 200, 145)
+                                    }
                                 } else {
                                     text_col
                                 }),
@@ -4188,7 +4180,7 @@ impl IslandApp {
                 let pop_fill = if popups_on {
                     Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 52)
                 } else {
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 16)
+                    surface_tint(is_light, 16)
                 };
                 if ui
                     .add(
@@ -4200,7 +4192,7 @@ impl IslandApp {
                             })
                             .font(FontId::proportional(9.5 * s))
                             .color(if popups_on {
-                                Color32::WHITE
+                                text_col
                             } else {
                                 muted
                             }),
@@ -4230,7 +4222,7 @@ impl IslandApp {
             ui.painter().rect_filled(
                 rect,
                 CornerRadius::same((11.0 * s).round() as u8),
-                Color32::from_rgba_unmultiplied(255, 255, 255, 12),
+                surface_tint(is_light, 12),
             );
             paint_icon(
                 ui.painter(),
@@ -4252,8 +4244,7 @@ impl IslandApp {
         }
 
         let now_unix = chrono::Utc::now().timestamp().max(0) as u64;
-        let card_bg = Color32::from_rgba_unmultiplied(255, 255, 255, 18);
-        let card_border = Color32::from_rgba_unmultiplied(255, 255, 255, 32);
+        let card_bg = surface_tint(is_light, 18);
         let card_rad = CornerRadius::same((10.0 * s).round() as u8);
         let row_w = ui.available_width().max(120.0);
 
@@ -4278,7 +4269,7 @@ impl IslandApp {
                     ui.spacing_mut().item_spacing.y = 5.0 * s;
                     for item in &self.notification_history {
                         let brand = app_brand_color(&item.app_name, accent);
-                        let readable_brand = readable_brand_color(brand);
+                        let readable_brand = readable_brand_color_for_bg(brand, is_light);
                         let icon_tex = self.lookup_notif_icon(item);
                         let age_lbl = format_notif_age(now_unix, item.timestamp);
                         let has_body = !item.body.is_empty();
@@ -4352,12 +4343,6 @@ impl IslandApp {
 
                         let cp = p.with_clip_rect(slot_rect);
                         cp.rect_filled(card_rect, card_rad, scale_color_alpha(card_bg, fade));
-                        cp.rect_stroke(
-                            card_rect,
-                            card_rad,
-                            Stroke::new(1.0, scale_color_alpha(card_border, fade)),
-                            StrokeKind::Inside,
-                        );
                         let stripe_rect = Rect::from_min_size(
                             Pos2::new(card_rect.left() + 4.0 * s, card_rect.top() + 7.0 * s),
                             Vec2::new(2.8 * s, card_rect.height() - 14.0 * s),
@@ -4430,7 +4415,7 @@ impl IslandApp {
                         );
 
                         let title_font = ui_bold_font(11.6 * s);
-                        let title_faded = scale_color_alpha(Color32::WHITE, fade);
+                        let title_faded = scale_color_alpha(text_col, fade);
                         let shown_title = truncate_with_ellipsis(&item.title, |t| {
                             cp.layout_no_wrap(t.to_owned(), title_font.clone(), title_faded)
                                 .size()
@@ -4487,6 +4472,7 @@ impl IslandApp {
         let accent = self.effective_accent();
         let text_col = self.text_color32();
         let muted = self.muted_color32();
+        let is_light = self.is_light_surface();
         let s = self.config.scale;
         let ctx = ui.ctx().clone();
 
@@ -4494,11 +4480,10 @@ impl IslandApp {
         let avail_h = ui.available_height().max(132.0 * s);
         let gap = 6.5 * s;
 
-        let card_bg = Color32::from_rgba_unmultiplied(255, 255, 255, 11);
-        let card_hover = Color32::from_rgba_unmultiplied(255, 255, 255, 22);
-        let card_border = Color32::from_rgba_unmultiplied(255, 255, 255, 22);
-        let hero_well = Color32::from_rgba_unmultiplied(255, 255, 255, 15);
-        let track_col = Color32::from_rgba_unmultiplied(255, 255, 255, 24);
+        let card_bg = surface_tint(is_light, 11);
+        let card_hover = surface_tint(is_light, 22);
+        let hero_well = surface_tint(is_light, 15);
+        let track_col = surface_tint(is_light, 24);
         let radius = CornerRadius::same((12.0 * s).round() as u8);
 
         #[derive(Clone, Copy)]
@@ -4570,15 +4555,9 @@ impl IslandApp {
                 let _ = resp.clone().on_hover_cursor(CursorIcon::PointingHand);
             }
             let bg = if hovered { card_hover } else { card_bg };
-            let border = if hovered {
-                Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 116)
-            } else {
-                card_border
-            };
 
             let p = ui.painter();
             p.rect_filled(rect, radius, bg);
-            p.rect_stroke(rect, radius, Stroke::new(1.0, border), StrokeKind::Inside);
 
             let inner = rect.shrink2(Vec2::new(8.0 * s, 6.0 * s));
             if inner.width() < 24.0 || inner.height() < 24.0 {
@@ -5169,7 +5148,8 @@ impl IslandApp {
         highlight: Option<f32>,
     ) {
         let painter = ui.painter();
-        let track = Color32::from_rgba_unmultiplied(255, 255, 255, 30);
+        let is_light = !ui.visuals().dark_mode;
+        let track = surface_tint(is_light, 34);
         painter.circle_stroke(center, radius, Stroke::new(thickness, track));
         let frac = frac.clamp(0.0, 1.0);
         if frac > 0.0 {
@@ -5190,7 +5170,7 @@ impl IslandApp {
         if let Some(phase) = highlight {
             let angle = -TAU / 4.0 + TAU * phase.rem_euclid(1.0);
             let pos = center + Vec2::new(angle.cos(), angle.sin()) * radius;
-            painter.circle_filled(pos, thickness * 0.85, Color32::WHITE);
+            painter.circle_filled(pos, thickness * 0.85, ui.visuals().strong_text_color());
         }
     }
 
@@ -5458,7 +5438,7 @@ impl IslandApp {
         ui.painter().rect_filled(
             track,
             radius,
-            Color32::from_rgba_unmultiplied(255, 255, 255, 22),
+            Color32::from_rgba_unmultiplied(130, 136, 150, 36),
         );
         let frac = (*value as f32 / 100.0).clamp(0.0, 1.0);
         let usable = (track.width() - height).max(1.0);
@@ -5469,11 +5449,9 @@ impl IslandApp {
             Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 150),
         );
         let knob_x = track.left() + height * 0.5 + usable * frac;
-        ui.painter().circle_filled(
-            Pos2::new(knob_x, track.center().y),
-            height * 0.34,
-            Color32::WHITE,
-        );
+        let knob_col = contrast_fg(accent);
+        ui.painter()
+            .circle_filled(Pos2::new(knob_x, track.center().y), height * 0.34, knob_col);
         paint_icon(
             ui.painter(),
             Rect::from_center_size(
@@ -5481,14 +5459,14 @@ impl IslandApp {
                 Vec2::splat(height * 0.44),
             ),
             icon,
-            Color32::from_gray(30),
+            contrast_fg(accent),
         );
         ui.painter().text(
             Pos2::new(knob_x, track.center().y),
             Align2::CENTER_CENTER,
             format!("{label} {value}%"),
             FontId::proportional(11.0 * s),
-            Color32::from_gray(30),
+            contrast_fg(knob_col),
         );
         if (resp.dragged() || resp.clicked())
             && let Some(pos) = ui.input(|i| i.pointer.interact_pos())
@@ -5520,7 +5498,7 @@ impl IslandApp {
         ui.painter().rect_filled(
             track,
             radius,
-            Color32::from_rgba_unmultiplied(255, 255, 255, 22),
+            Color32::from_rgba_unmultiplied(130, 136, 150, 36),
         );
         let frac = (value as f32 / 100.0).clamp(0.0, 1.0);
         let usable = (track.width() - height).max(1.0);
@@ -5537,14 +5515,14 @@ impl IslandApp {
                 Vec2::splat(height * 0.44),
             ),
             icon,
-            Color32::from_gray(30),
+            contrast_fg(accent),
         );
         ui.painter().text(
             track.center(),
             Align2::CENTER_CENTER,
             format!("Volume {value}%"),
             FontId::proportional(11.0 * s),
-            Color32::from_gray(30),
+            contrast_fg(accent),
         );
         (resp.clicked(), rect)
     }
@@ -5563,7 +5541,7 @@ impl IslandApp {
         painter.rect_filled(
             rect,
             radius,
-            Color32::from_rgba_unmultiplied(255, 255, 255, 20),
+            Color32::from_rgba_unmultiplied(130, 136, 150, 32),
         );
         let knob_d = (24.0 * s).min(rect.height() * 0.32);
         let usable = (rect.height() - knob_d).max(1.0);
@@ -5580,7 +5558,7 @@ impl IslandApp {
         painter.circle_filled(
             Pos2::new(rect.center().x, knob_y),
             knob_d * 0.5,
-            Color32::WHITE,
+            contrast_fg(accent),
         );
         paint_icon(
             painter,
@@ -5615,6 +5593,8 @@ impl IslandApp {
         label: &str,
         active: bool,
         accent: Color32,
+        text_col: Color32,
+        is_light: bool,
         s: f32,
     ) -> bool {
         let resp = ui.interact(
@@ -5624,19 +5604,15 @@ impl IslandApp {
         );
         let radius = CornerRadius::same((12.0 * s).round() as u8);
         let painter = ui.painter();
-        let bg = if resp.hovered() {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 26)
+        let bg = if active {
+            Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 40)
+        } else if resp.hovered() {
+            surface_tint(is_light, 26)
         } else {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 13)
-        };
-        let border = if active {
-            accent
-        } else {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 22)
+            surface_tint(is_light, 14)
         };
         painter.rect_filled(rect, radius, bg);
-        painter.rect_stroke(rect, radius, Stroke::new(1.0, border), StrokeKind::Inside);
-        let col = if active { accent } else { Color32::WHITE };
+        let col = if active { accent } else { text_col };
         let icon_size = (rect.height() * 0.40).min(30.0 * s);
         paint_icon(
             painter,
@@ -5660,7 +5636,9 @@ impl IslandApp {
     fn render_controls_tab(&mut self, ui: &mut egui::Ui) {
         let s = self.config.scale;
         let accent = self.effective_accent();
+        let text_col = self.text_color32();
         let muted = self.muted_color32();
+        let is_light = self.is_light_surface();
         let snap = self.controls.clone();
         let tx = self.channels.controls_cmd_tx.clone().unwrap_or_else(|| {
             let (tx, _rx) = mpsc::channel();
@@ -5689,6 +5667,7 @@ impl IslandApp {
             &mut bright_val,
             IconKind::Sun,
             snap.brightness_available,
+            is_light,
             s,
         ) {
             self.controls.brightness_pct = Some(bright_val);
@@ -5708,6 +5687,7 @@ impl IslandApp {
             &mut vol_val,
             vol_icon,
             true,
+            is_light,
             s,
         ) {
             self.controls.volume_pct = vol_val;
@@ -5813,7 +5793,9 @@ impl IslandApp {
                 ),
                 Vec2::new(tile_w, tile_h),
             );
-            if Self::modern_control_tile(ui, r, idx, *icon, title, sub, *active, *badge_col, s) {
+            if Self::modern_control_tile(
+                ui, r, idx, *icon, title, sub, *active, *badge_col, text_col, muted, is_light, s,
+            ) {
                 match idx {
                     0 => {
                         self.controls_modal = Some(ControlsModal::Wifi);
@@ -5858,22 +5840,14 @@ impl IslandApp {
             ui.painter().rect_filled(
                 pop.expand(2.0 * s),
                 rad,
-                Color32::from_black_alpha((70.0 * ease) as u8),
+                Color32::from_black_alpha((54.0 * ease) as u8),
             );
-            ui.painter().rect_filled(
-                pop,
-                rad,
-                Color32::from_rgba_unmultiplied(18, 20, 27, (248.0 * ease) as u8),
-            );
-            ui.painter().rect_stroke(
-                pop,
-                rad,
-                Stroke::new(
-                    1.0,
-                    Color32::from_rgba_unmultiplied(255, 255, 255, (42.0 * ease) as u8),
-                ),
-                StrokeKind::Inside,
-            );
+            let modal_bg = if is_light {
+                Color32::from_rgba_unmultiplied(245, 247, 252, (248.0 * ease) as u8)
+            } else {
+                Color32::from_rgba_unmultiplied(18, 20, 27, (248.0 * ease) as u8)
+            };
+            ui.painter().rect_filled(pop, rad, modal_bg);
             let inner = pop.shrink(10.0 * s);
             let mut m_ui = ui.new_child(
                 egui::UiBuilder::new()
@@ -5895,7 +5869,7 @@ impl IslandApp {
                         RichText::new(heading)
                             .strong()
                             .size(12.0 * s)
-                            .color(Color32::WHITE),
+                            .color(text_col),
                     )
                     .truncate(),
                 );
@@ -5957,11 +5931,7 @@ impl IslandApp {
                                 ui.add(
                                     egui::Label::new(
                                         RichText::new(format!("{} ({}%)", net.ssid, net.signal))
-                                            .color(if net.connected {
-                                                Color32::WHITE
-                                            } else {
-                                                muted
-                                            })
+                                            .color(if net.connected { text_col } else { muted })
                                             .size(10.5 * s),
                                     )
                                     .truncate(),
@@ -6000,11 +5970,7 @@ impl IslandApp {
                                 ui.add(
                                     egui::Label::new(
                                         RichText::new(&dev.name)
-                                            .color(if dev.connected {
-                                                Color32::WHITE
-                                            } else {
-                                                muted
-                                            })
+                                            .color(if dev.connected { text_col } else { muted })
                                             .size(10.5 * s),
                                     )
                                     .truncate(),
@@ -6043,11 +6009,7 @@ impl IslandApp {
                                 ui.add(
                                     egui::Label::new(
                                         RichText::new(&dev.name)
-                                            .color(if dev.is_default {
-                                                Color32::WHITE
-                                            } else {
-                                                muted
-                                            })
+                                            .color(if dev.is_default { text_col } else { muted })
                                             .size(10.5 * s),
                                     )
                                     .truncate(),
@@ -6075,6 +6037,7 @@ impl IslandApp {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn tall_pill_slider(
         ui: &mut egui::Ui,
         id: &str,
@@ -6082,6 +6045,7 @@ impl IslandApp {
         value: &mut u8,
         icon: IconKind,
         enabled: bool,
+        is_light: bool,
         s: f32,
     ) -> bool {
         let resp = ui
@@ -6104,26 +6068,38 @@ impl IslandApp {
             }
         }
         let rad = CornerRadius::same((16.0 * s).round() as u8);
-        ui.painter().rect_filled(
-            rect,
-            rad,
-            Color32::from_rgba_unmultiplied(255, 255, 255, 22),
-        );
+        ui.painter()
+            .rect_filled(rect, rad, surface_tint(is_light, 22));
         let frac = (*value as f32 / 100.0).clamp(0.0, 1.0);
         let fill_h = (rect.height() * frac).max(24.0 * s);
         let fill_rect =
             Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - fill_h), rect.max);
-        ui.painter().with_clip_rect(rect).rect_filled(
-            fill_rect,
-            rad,
-            Color32::from_rgb(242, 240, 236),
-        );
+        let slider_fill = if is_light {
+            Color32::from_rgb(36, 42, 54)
+        } else {
+            Color32::from_rgb(242, 240, 236)
+        };
+        let slider_fg = if is_light {
+            Color32::WHITE
+        } else {
+            Color32::from_rgb(30, 30, 34)
+        };
+        let pct_fg = if frac > 0.78 {
+            slider_fg
+        } else if is_light {
+            Color32::from_rgb(36, 42, 54)
+        } else {
+            Color32::from_rgb(235, 237, 242)
+        };
+        ui.painter()
+            .with_clip_rect(rect)
+            .rect_filled(fill_rect, rad, slider_fill);
         ui.painter().text(
             Pos2::new(rect.center().x, rect.top() + 14.0 * s),
             Align2::CENTER_CENTER,
             format!("{}%", *value),
             FontId::proportional(9.5 * s),
-            Color32::from_rgb(42, 42, 46),
+            pct_fg,
         );
         paint_icon(
             ui.painter(),
@@ -6132,7 +6108,7 @@ impl IslandApp {
                 Vec2::splat(16.0 * s),
             ),
             icon,
-            Color32::from_rgb(30, 30, 34),
+            slider_fg,
         );
         changed
     }
@@ -6147,6 +6123,9 @@ impl IslandApp {
         sub: &str,
         active: bool,
         badge_col: Color32,
+        text_col: Color32,
+        muted: Color32,
+        is_light: bool,
         s: f32,
     ) -> bool {
         let resp = ui
@@ -6155,9 +6134,9 @@ impl IslandApp {
         let bg = if active {
             Color32::from_rgba_unmultiplied(badge_col.r(), badge_col.g(), badge_col.b(), 36)
         } else if resp.hovered() {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 24)
+            surface_tint(is_light, 24)
         } else {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 14)
+            surface_tint(is_light, 14)
         };
         let rad = CornerRadius::same((13.0 * s).round() as u8);
         ui.painter().rect_filled(rect, rad, bg);
@@ -6168,28 +6147,32 @@ impl IslandApp {
             if active {
                 badge_col
             } else {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 24)
+                surface_tint(is_light, 24)
             },
         );
         paint_icon(
             ui.painter(),
             Rect::from_center_size(badge_c, Vec2::splat(11.0 * s)),
             icon,
-            Color32::WHITE,
+            if active {
+                contrast_fg(badge_col)
+            } else {
+                text_col
+            },
         );
         ui.painter().text(
             Pos2::new(rect.left() + 8.0 * s, rect.bottom() - 21.0 * s),
             Align2::LEFT_CENTER,
             title,
             FontId::proportional(10.0 * s),
-            Color32::WHITE,
+            text_col,
         );
         ui.painter().text(
             Pos2::new(rect.left() + 8.0 * s, rect.bottom() - 9.5 * s),
             Align2::LEFT_CENTER,
             truncate_with_ellipsis(sub, |t| t.chars().count() <= 13),
             FontId::proportional(8.8 * s),
-            Color32::from_gray(175),
+            muted,
         );
         resp.clicked()
     }
@@ -6197,7 +6180,9 @@ impl IslandApp {
     fn render_screenshot_tab(&mut self, ui: &mut egui::Ui) {
         let s = self.config.scale;
         let accent = self.effective_accent();
+        let text_col = self.text_color32();
         let muted = self.muted_color32();
+        let is_light = self.is_light_surface();
         let snap = self.controls.clone();
         let tx = self.channels.controls_cmd_tx.clone().unwrap_or_else(|| {
             let (tx, _rx) = mpsc::channel();
@@ -6259,7 +6244,9 @@ impl IslandApp {
                     gallery_grid_layout(tiles.len(), grid.width(), grid.height(), 6.0 * s, s);
                 for (idx, (icon, label, cmd, active)) in tiles.iter().enumerate() {
                     let rect = placements[idx].1.translate(grid.min.to_vec2());
-                    if Self::control_tile(ui, rect, idx, *icon, label, *active, accent, s) {
+                    if Self::control_tile(
+                        ui, rect, idx, *icon, label, *active, accent, text_col, is_light, s,
+                    ) {
                         if matches!(
                             cmd,
                             ControlsCommand::CaptureArea | ControlsCommand::CaptureFullscreen
@@ -6292,7 +6279,9 @@ impl IslandApp {
 
     fn render_discord_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let s = self.config.scale;
+        let text_col = self.text_color32();
         let muted = self.muted_color32();
+        let is_light = self.is_light_surface();
         let client_id = self.config.discord_client_id.trim().to_owned();
         let configured = !client_id.is_empty();
         let want_cfg = (client_id, self.config.discord_client_secret.clone());
@@ -6346,12 +6335,12 @@ impl IslandApp {
                     RichText::new("Discord")
                         .strong()
                         .size(12.5 * s)
-                        .color(Color32::WHITE),
+                        .color(text_col),
                 );
                 let dot_col = if snap.connected {
                     Color32::from_rgb(76, 196, 118)
                 } else {
-                    Color32::from_gray(140)
+                    muted
                 };
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0 * s;
@@ -6367,7 +6356,7 @@ impl IslandApp {
                     Vec2::splat(24.0 * s),
                     13.0 * s,
                     muted,
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 16),
+                    surface_tint(is_light, 16),
                     CornerRadius::same(7),
                 )
                 .on_hover_text("Open Discord Settings")
@@ -6389,7 +6378,7 @@ impl IslandApp {
         if !configured {
             ui.add_space(10.0 * s);
             egui::Frame::new()
-                .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 12))
+                .fill(surface_tint(is_light, 12))
                 .corner_radius(CornerRadius::same(10))
                 .inner_margin(egui::Margin::symmetric(12, 10))
                 .show(ui, |ui| {
@@ -6398,7 +6387,7 @@ impl IslandApp {
                         RichText::new("Discord Client ID not set")
                             .strong()
                             .size(11.0 * s)
-                            .color(Color32::WHITE),
+                            .color(text_col),
                     );
                     ui.label(
                         RichText::new(
@@ -6426,7 +6415,7 @@ impl IslandApp {
             .as_deref()
             .unwrap_or("Join a voice channel in Discord or set Client ID in Settings");
         egui::Frame::new()
-            .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 14))
+            .fill(surface_tint(is_light, 14))
             .corner_radius(CornerRadius::same(10))
             .inner_margin(egui::Margin::symmetric(10, 7))
             .show(ui, |ui| {
@@ -6446,7 +6435,7 @@ impl IslandApp {
                             RichText::new(ch_name)
                                 .strong()
                                 .size(11.0 * s)
-                                .color(Color32::WHITE),
+                                .color(text_col),
                         );
                         ui.label(RichText::new(guild_name).size(9.5 * s).color(muted));
                     });
@@ -6465,9 +6454,9 @@ impl IslandApp {
                     egui::Button::new(
                         RichText::new(if snap.mic_on { "Mic on" } else { "Mic off" })
                             .size(10.0 * s)
-                            .color(Color32::WHITE),
+                            .color(text_col),
                     )
-                    .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 16))
+                    .fill(surface_tint(is_light, 16))
                     .corner_radius(CornerRadius::same(8)),
                 )
                 .clicked()
@@ -6485,9 +6474,9 @@ impl IslandApp {
                             "Deafened"
                         })
                         .size(10.0 * s)
-                        .color(Color32::WHITE),
+                        .color(text_col),
                     )
-                    .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 16))
+                    .fill(surface_tint(is_light, 16))
                     .corner_radius(CornerRadius::same(8)),
                 )
                 .clicked()
@@ -6498,11 +6487,11 @@ impl IslandApp {
             if ui
                 .add_sized(
                     [btn_w3, 28.0 * s],
-                    egui::Button::new(
-                        RichText::new("Leave")
-                            .size(10.0 * s)
-                            .color(Color32::from_rgb(235, 110, 110)),
-                    )
+                    egui::Button::new(RichText::new("Leave").size(10.0 * s).color(if is_light {
+                        Color32::from_rgb(176, 36, 46)
+                    } else {
+                        Color32::from_rgb(235, 110, 110)
+                    }))
                     .fill(Color32::from_rgba_unmultiplied(180, 48, 56, 48))
                     .corner_radius(CornerRadius::same(8)),
                 )
@@ -6527,9 +6516,9 @@ impl IslandApp {
                             "Share screen"
                         })
                         .size(9.8 * s)
-                        .color(Color32::WHITE),
+                        .color(text_col),
                     )
-                    .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 14))
+                    .fill(surface_tint(is_light, 14))
                     .corner_radius(CornerRadius::same(8)),
                 )
                 .clicked()
@@ -6547,9 +6536,9 @@ impl IslandApp {
                             "Toggle camera"
                         })
                         .size(9.8 * s)
-                        .color(Color32::WHITE),
+                        .color(text_col),
                     )
-                    .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 14))
+                    .fill(surface_tint(is_light, 14))
                     .corner_radius(CornerRadius::same(8)),
                 )
                 .clicked()
@@ -6581,7 +6570,7 @@ impl IslandApp {
                 .color(if member.speaking {
                     Color32::from_rgb(76, 196, 118)
                 } else {
-                    Color32::WHITE
+                    text_col
                 }),
             );
         }
@@ -6591,6 +6580,7 @@ impl IslandApp {
         let accent = self.effective_accent();
         let text_col = self.text_color32();
         let muted = self.muted_color32();
+        let is_light = self.is_light_surface();
         let s = self.config.scale;
         let Some(bat) = self.system_metrics.battery else {
             ui.vertical_centered(|ui| {
@@ -6644,7 +6634,11 @@ impl IslandApp {
                 RichText::new(bat.status.label())
                     .font(FontId::proportional(12.0 * s))
                     .color(if charging {
-                        Color32::from_rgb(220, 186, 132)
+                        if is_light {
+                            Color32::from_rgb(166, 114, 28)
+                        } else {
+                            Color32::from_rgb(220, 186, 132)
+                        }
                     } else {
                         text_col
                     }),
@@ -6670,7 +6664,7 @@ impl IslandApp {
                             .font(FontId::proportional(10.5 * s))
                             .color(muted),
                     )
-                    .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 14))
+                    .fill(surface_tint(is_light, 14))
                     .corner_radius(CornerRadius::same(10)),
                 )
                 .clicked()
@@ -6683,6 +6677,7 @@ impl IslandApp {
     fn render_system_tab(&mut self, ui: &mut egui::Ui, _ctx: &egui::Context) {
         let text_col = self.text_color32();
         let muted = self.muted_color32();
+        let is_light = self.is_light_surface();
         let s = self.config.scale;
         let m = &self.system_metrics;
         let gpu_pct = m.gpu_pct.unwrap_or(0.0);
@@ -6747,16 +6742,8 @@ impl IslandApp {
                 ui.painter().rect_filled(
                     rect,
                     rad,
-                    Color32::from_rgba_unmultiplied(255, 255, 255, if selected { 22 } else { 12 }),
+                    surface_tint(is_light, if selected { 26 } else { 12 }),
                 );
-                if selected {
-                    ui.painter().rect_stroke(
-                        rect,
-                        rad,
-                        Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 42)),
-                        StrokeKind::Inside,
-                    );
-                }
                 paint_icon(
                     ui.painter(),
                     Rect::from_center_size(
@@ -6771,7 +6758,7 @@ impl IslandApp {
                     Align2::CENTER_CENTER,
                     val,
                     FontId::proportional(13.0 * s),
-                    Color32::WHITE,
+                    text_col,
                 );
                 ui.painter().text(
                     Pos2::new(rect.center().x, rect.top() + 42.0 * s),
@@ -6787,7 +6774,7 @@ impl IslandApp {
                 ui.painter().rect_filled(
                     bar_rect,
                     CornerRadius::same(2),
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 24),
+                    surface_tint(is_light, 24),
                 );
                 if *frac > 0.01 {
                     let fw = (bar_rect.width() * *frac).max(3.0 * s);
@@ -6890,6 +6877,7 @@ impl IslandApp {
         let accent = self.effective_accent();
         let text_col = self.text_color32();
         let muted = self.muted_color32();
+        let is_light = self.is_light_surface();
         let s = self.config.scale;
         let phase_col = match self.pomodoro.phase {
             PomodoroPhase::Focus => accent,
@@ -6951,7 +6939,7 @@ impl IslandApp {
                             egui::Button::new(
                                 RichText::new(toggle_label)
                                     .font(FontId::proportional(11.5 * s))
-                                    .color(Color32::WHITE)
+                                    .color(contrast_fg(phase_col))
                                     .strong(),
                             )
                             .min_size(btn_size)
@@ -6971,7 +6959,7 @@ impl IslandApp {
                                     .color(text_col),
                             )
                             .min_size(btn_size)
-                            .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 22))
+                            .fill(surface_tint(is_light, 22))
                             .corner_radius(CornerRadius::same(12)),
                         )
                         .clicked()
@@ -6987,7 +6975,7 @@ impl IslandApp {
                                     .color(muted),
                             )
                             .min_size(btn_size)
-                            .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 14))
+                            .fill(surface_tint(is_light, 14))
                             .corner_radius(CornerRadius::same(12)),
                         )
                         .clicked()
@@ -7011,11 +6999,12 @@ impl IslandApp {
 
     fn render_music_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, now: Instant) {
         let accent = self.effective_accent();
-        let accent_rgb = self.effective_accent_rgb();
         let text_col = self.text_color32();
         let muted = self.muted_color32();
+        let is_light = self.is_light_surface();
         let align = self.text_align();
         let s = self.config.scale;
+        let anim_time_secs = ui.input(|i| i.time) as f32;
 
         self.ensure_bold_lyrics_fonts_loaded(ctx);
         self.ensure_lyrics_requested_for_media(ctx);
@@ -7069,16 +7058,8 @@ impl IslandApp {
                             );
                         ui.painter().add(shape);
                     } else {
-                        ui.painter().rect_filled(
-                            art_rect,
-                            art_radius,
-                            Color32::from_rgba_unmultiplied(45, 42, 44, 220),
-                        );
-                        ui.painter().circle_stroke(
-                            art_rect.center(),
-                            art_size * 0.24,
-                            Stroke::new(2.0 * s, accent),
-                        );
+                        ui.painter()
+                            .rect_filled(art_rect, art_radius, surface_tint(is_light, 28));
                         paint_icon(
                             ui.painter(),
                             Rect::from_center_size(art_rect.center(), Vec2::splat(22.0 * s)),
@@ -7185,8 +7166,8 @@ impl IslandApp {
                                 play_kind,
                                 play_sz,
                                 15.5 * s,
-                                Color32::WHITE,
-                                Color32::from_rgba_unmultiplied(255, 255, 255, 24),
+                                text_col,
+                                surface_tint(is_light, 26),
                                 CornerRadius::same((14.5 * s).round() as u8),
                             )
                             .on_hover_text("Play / Pause")
@@ -7254,9 +7235,11 @@ impl IslandApp {
                         if ui
                             .add_sized(
                                 [step_w, btn_h],
-                                egui::Button::new(RichText::new("-").size(11.0 * s).strong())
-                                    .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 16))
-                                    .corner_radius(rad),
+                                egui::Button::new(
+                                    RichText::new("-").size(11.0 * s).strong().color(text_col),
+                                )
+                                .fill(surface_tint(is_light, 16))
+                                .corner_radius(rad),
                             )
                             .clicked()
                         {
@@ -7278,9 +7261,9 @@ impl IslandApp {
                                     RichText::new(label)
                                         .size(10.5 * s)
                                         .strong()
-                                        .color(if muted_vol { muted } else { Color32::WHITE }),
+                                        .color(if muted_vol { muted } else { text_col }),
                                 )
-                                .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 22))
+                                .fill(surface_tint(is_light, 22))
                                 .corner_radius(rad),
                             )
                             .on_hover_text("Click to mute / unmute")
@@ -7292,9 +7275,11 @@ impl IslandApp {
                         if ui
                             .add_sized(
                                 [step_w, btn_h],
-                                egui::Button::new(RichText::new("+").size(11.0 * s).strong())
-                                    .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 16))
-                                    .corner_radius(rad),
+                                egui::Button::new(
+                                    RichText::new("+").size(11.0 * s).strong().color(text_col),
+                                )
+                                .fill(surface_tint(is_light, 16))
+                                .corner_radius(rad),
                             )
                             .clicked()
                         {
@@ -7352,9 +7337,7 @@ impl IslandApp {
                                                         .font(FontId::proportional(10.5 * s))
                                                         .color(text_col),
                                                 )
-                                                .fill(Color32::from_rgba_unmultiplied(
-                                                    255, 255, 255, 18,
-                                                ))
+                                                .fill(surface_tint(is_light, 18))
                                                 .corner_radius(CornerRadius::same(7)),
                                             )
                                             .on_hover_cursor(CursorIcon::PointingHand)
@@ -7379,23 +7362,29 @@ impl IslandApp {
                                         let curr_idx = active.as_ref().map(|k| k.line_index);
                                         let active_prog =
                                             active.as_ref().map(|k| k.progress).unwrap_or(0.0);
-                                        let dim_white =
-                                            Color32::from_rgba_unmultiplied(255, 255, 255, 90);
-                                        let lit_romaji = Color32::from_rgb(
-                                            accent_rgb[0],
-                                            accent_rgb[1],
-                                            accent_rgb[2],
+                                        let dim_white = Color32::from_rgba_unmultiplied(
+                                            text_col.r(),
+                                            text_col.g(),
+                                            text_col.b(),
+                                            105,
                                         );
-                                        let dim_romaji = Color32::from_rgba_unmultiplied(
-                                            (accent_rgb[0] as u16 / 2) as u8,
-                                            (accent_rgb[1] as u16 / 2) as u8,
-                                            (accent_rgb[2] as u16 / 2) as u8,
-                                            135,
-                                        );
+                                        let lit_romaji =
+                                            readable_brand_color_for_bg(accent, is_light);
+                                        let dim_romaji = scale_color_alpha(lit_romaji, 0.52);
                                         let orig_prog = if self.config.karaoke_lyrics {
                                             active_prog
                                         } else {
                                             1.0
+                                        };
+                                        let karaoke_style = KaraokePaintStyle {
+                                            anim: self.config.karaoke_animation,
+                                            time_secs: anim_time_secs,
+                                            accent: lit_romaji,
+                                            scale: s,
+                                        };
+                                        let calm_karaoke = KaraokePaintStyle {
+                                            anim: KaraokeAnimation::Classic,
+                                            ..karaoke_style
                                         };
                                         let cache_key = (
                                             track_key.0.clone(),
@@ -7463,6 +7452,11 @@ impl IslandApp {
                                                     dim_white,
                                                     wrap_w,
                                                     align,
+                                                    if self.config.karaoke_lyrics {
+                                                        karaoke_style
+                                                    } else {
+                                                        calm_karaoke
+                                                    },
                                                 );
                                                 if let Some(sub) = romaji_sub {
                                                     ui.add_space(2.0 * s);
@@ -7475,6 +7469,7 @@ impl IslandApp {
                                                         dim_romaji,
                                                         wrap_w,
                                                         align,
+                                                        calm_karaoke,
                                                     );
                                                 }
                                                 if let Some(tr) = trans_sub {
@@ -7483,7 +7478,7 @@ impl IslandApp {
                                                         ui,
                                                         tr,
                                                         FontId::proportional(10.5 * s),
-                                                        Color32::from_gray(215),
+                                                        muted,
                                                         wrap_w,
                                                         align,
                                                     );
@@ -7528,7 +7523,7 @@ impl IslandApp {
                                                         ui,
                                                         tr,
                                                         FontId::proportional(10.0 * s),
-                                                        Color32::from_gray(215),
+                                                        muted,
                                                         wrap_w,
                                                         align,
                                                         fade * 0.80,
@@ -7545,11 +7540,8 @@ impl IslandApp {
                                         ui.add_space(pad_v);
                                     }
                                     LyricsData::Plain(lines) => {
-                                        let lit_romaji = Color32::from_rgb(
-                                            accent_rgb[0],
-                                            accent_rgb[1],
-                                            accent_rgb[2],
-                                        );
+                                        let lit_romaji =
+                                            readable_brand_color_for_bg(accent, is_light);
                                         let cache_key = (
                                             track_key.0.clone(),
                                             track_key.1.clone(),
@@ -7615,7 +7607,7 @@ impl IslandApp {
                                                     ui,
                                                     tr,
                                                     FontId::proportional(10.0 * s),
-                                                    Color32::from_gray(215),
+                                                    muted,
                                                     wrap_w,
                                                     align,
                                                 );
@@ -7658,6 +7650,7 @@ impl IslandApp {
         let accent = self.effective_accent();
         let text_col = self.text_color32();
         let muted = self.muted_color32();
+        let is_light = self.is_light_surface();
         let align = self.text_align();
         let s = self.config.scale;
         let done_green = Color32::from_rgb(96, 186, 150);
@@ -7678,11 +7671,9 @@ impl IslandApp {
         let mut dirty = false;
 
         // Top hero summary card: completion donut, active/done pills, filter chips, and actions.
-        let hero_bg = Color32::from_rgba_unmultiplied(255, 255, 255, 11);
-        let hero_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 22));
+        let hero_bg = surface_tint(is_light, 12);
         egui::Frame::new()
             .fill(hero_bg)
-            .stroke(hero_stroke)
             .corner_radius(CornerRadius::same((10.0 * s).round() as u8))
             .inner_margin(egui::Margin::symmetric(9, 6))
             .show(ui, |ui| {
@@ -7749,7 +7740,7 @@ impl IslandApp {
                                 egui::Button::new(
                                     RichText::new("+ Manage")
                                         .font(ui_bold_font(10.0 * s))
-                                        .color(Color32::from_rgb(16, 18, 24)),
+                                        .color(contrast_fg(accent)),
                                 )
                                 .min_size(Vec2::new(66.0 * s, 22.0 * s))
                                 .fill(accent)
@@ -7769,7 +7760,7 @@ impl IslandApp {
                                             .color(muted),
                                     )
                                     .min_size(Vec2::new(42.0 * s, 22.0 * s))
-                                    .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 16))
+                                    .fill(surface_tint(is_light, 16))
                                     .corner_radius(CornerRadius::same(8)),
                                 )
                                 .on_hover_text("Clear completed tasks")
@@ -7792,17 +7783,9 @@ impl IslandApp {
             ] {
                 let active = self.todo_filter == flt;
                 let fill = if active {
-                    Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 36)
+                    Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 40)
                 } else {
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 10)
-                };
-                let stroke = if active {
-                    Stroke::new(
-                        1.0,
-                        Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 150),
-                    )
-                } else {
-                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 16))
+                    surface_tint(is_light, 12)
                 };
                 if ui
                     .add(
@@ -7812,7 +7795,6 @@ impl IslandApp {
                                 .color(if active { text_col } else { muted }),
                         )
                         .fill(fill)
-                        .stroke(stroke)
                         .corner_radius(CornerRadius::same(8))
                         .min_size(Vec2::new(54.0 * s, 19.0 * s)),
                     )
@@ -7854,11 +7836,7 @@ impl IslandApp {
                         "Switch filter above or add a new task."
                     };
                     egui::Frame::new()
-                        .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 8))
-                        .stroke(Stroke::new(
-                            1.0,
-                            Color32::from_rgba_unmultiplied(255, 255, 255, 18),
-                        ))
+                        .fill(surface_tint(is_light, 10))
                         .corner_radius(CornerRadius::same((10.0 * s).round() as u8))
                         .inner_margin(egui::Margin::symmetric(12, 14))
                         .show(ui, |ui| {
@@ -7906,39 +7884,12 @@ impl IslandApp {
                     let hovered = row_resp.hovered();
                     let row_cr = CornerRadius::same((9.0 * s).round() as u8);
                     let row_bg = if item.done {
-                        Color32::from_rgba_unmultiplied(255, 255, 255, if hovered { 13 } else { 7 })
+                        surface_tint(is_light, if hovered { 14 } else { 8 })
                     } else {
-                        Color32::from_rgba_unmultiplied(
-                            255,
-                            255,
-                            255,
-                            if hovered { 24 } else { 15 },
-                        )
-                    };
-                    let stripe_col = if item.done { done_green } else { accent };
-                    let row_border = if hovered {
-                        Color32::from_rgba_unmultiplied(
-                            stripe_col.r(),
-                            stripe_col.g(),
-                            stripe_col.b(),
-                            110,
-                        )
-                    } else {
-                        Color32::from_rgba_unmultiplied(
-                            255,
-                            255,
-                            255,
-                            if item.done { 12 } else { 22 },
-                        )
+                        surface_tint(is_light, if hovered { 24 } else { 15 })
                     };
                     let p = ui.painter();
                     p.rect_filled(card_rect, row_cr, row_bg);
-                    p.rect_stroke(
-                        card_rect,
-                        row_cr,
-                        Stroke::new(1.0, row_border),
-                        StrokeKind::Inside,
-                    );
 
                     // Left status accent pill bar.
                     let stripe_rect = Rect::from_min_size(
@@ -7976,7 +7927,7 @@ impl IslandApp {
                     if item.done {
                         p.circle_filled(chk_rect.center(), 6.8 * s, done_green);
                         let c = chk_rect.center();
-                        let st = Stroke::new((1.6 * s).max(1.2), Color32::WHITE);
+                        let st = Stroke::new((1.6 * s).max(1.2), contrast_fg(done_green));
                         p.line_segment(
                             [
                                 Pos2::new(c.x - 3.0 * s, c.y + 0.3 * s),
@@ -7992,21 +7943,15 @@ impl IslandApp {
                             st,
                         );
                     } else {
-                        let ring_col = if hovered || chk_resp.hovered() {
-                            accent
+                        let fill_col = if hovered || chk_resp.hovered() {
+                            Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 64)
                         } else {
-                            Color32::from_rgba_unmultiplied(
-                                text_col.r(),
-                                text_col.g(),
-                                text_col.b(),
-                                120,
-                            )
+                            surface_tint(is_light, 28)
                         };
-                        p.circle_stroke(
-                            chk_rect.center(),
-                            6.3 * s,
-                            Stroke::new((1.5 * s).max(1.1), ring_col),
-                        );
+                        p.circle_filled(chk_rect.center(), 6.5 * s, fill_col);
+                        if chk_resp.hovered() {
+                            p.circle_filled(chk_rect.center(), 2.6 * s, accent);
+                        }
                     }
 
                     // Delete button on the right.
@@ -8025,7 +7970,7 @@ impl IslandApp {
                     let del_bg = if del_resp.hovered() {
                         Color32::from_rgba_unmultiplied(236, 98, 102, 56)
                     } else {
-                        Color32::from_rgba_unmultiplied(255, 255, 255, 10)
+                        surface_tint(is_light, 12)
                     };
                     let del_col = if del_resp.hovered() {
                         Color32::from_rgb(248, 148, 150)
@@ -8143,6 +8088,7 @@ impl IslandApp {
         let accent = self.effective_accent();
         let text_col = self.text_color32();
         let muted = self.muted_color32();
+        let is_light = self.is_light_surface();
         let s = self.config.scale;
         let now_utc = chrono::Utc::now().timestamp();
         let today = chrono::Local::now().date_naive();
@@ -8164,7 +8110,7 @@ impl IslandApp {
         let gap = 10.0 * s;
         let cal_w = (avail_w * 0.45).clamp(156.0 * s, 198.0 * s);
         let right_w = (avail_w - cal_w - gap).max(120.0 * s);
-        let card_bg = Color32::from_rgba_unmultiplied(255, 255, 255, 10);
+        let card_bg = surface_tint(is_light, 12);
         let card_rad = CornerRadius::same((11.0 * s).round() as u8);
 
         ui.horizontal_top(|ui| {
@@ -8173,12 +8119,6 @@ impl IslandApp {
             // Left Column: Interactive Month Calendar Component
             let (cal_rect, _) = ui.allocate_exact_size(Vec2::new(cal_w, avail_h), Sense::hover());
             ui.painter().rect_filled(cal_rect, card_rad, card_bg);
-            ui.painter().rect_stroke(
-                cal_rect,
-                card_rad,
-                Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 20)),
-                StrokeKind::Inside,
-            );
             let cal_inner = cal_rect.shrink2(Vec2::new(7.0 * s, 5.0 * s));
 
             let nav_h = 18.0 * s;
@@ -8278,19 +8218,16 @@ impl IslandApp {
                 if is_selected {
                     ui.painter().rect_filled(pill_rect, r_cr, accent);
                 } else if is_today {
-                    ui.painter().rect_stroke(
-                        pill_rect,
-                        r_cr,
-                        Stroke::new(1.1, accent),
-                        StrokeKind::Inside,
-                    );
-                } else if d_resp.hovered() {
                     ui.painter().rect_filled(
                         pill_rect,
                         r_cr,
-                        Color32::from_rgba_unmultiplied(255, 255, 255, 20),
+                        Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 46),
                     );
+                } else if d_resp.hovered() {
+                    ui.painter()
+                        .rect_filled(pill_rect, r_cr, surface_tint(is_light, 22));
                 }
+                let sel_fg = contrast_fg(accent);
                 ui.painter().text(
                     pill_rect.center() - Vec2::new(0.0, 0.5 * s),
                     Align2::CENTER_CENTER,
@@ -8301,7 +8238,7 @@ impl IslandApp {
                         FontId::proportional(8.4 * s)
                     },
                     if is_selected {
-                        Color32::from_rgb(12, 13, 18)
+                        sel_fg
                     } else if is_today {
                         accent
                     } else {
@@ -8312,11 +8249,7 @@ impl IslandApp {
                     ui.painter().circle_filled(
                         Pos2::new(pill_rect.center().x, pill_rect.bottom() - 2.0 * s),
                         1.4 * s,
-                        if is_selected {
-                            Color32::from_rgb(12, 13, 18)
-                        } else {
-                            accent
-                        },
+                        if is_selected { sel_fg } else { accent },
                     );
                 }
                 if d_resp.clicked() {
@@ -8355,7 +8288,7 @@ impl IslandApp {
                                             .font(FontId::proportional(9.0 * s))
                                             .color(muted),
                                     )
-                                    .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 14))
+                                    .fill(surface_tint(is_light, 14))
                                     .corner_radius(CornerRadius::same(7)),
                                 )
                                 .on_hover_cursor(CursorIcon::PointingHand)
@@ -8371,7 +8304,7 @@ impl IslandApp {
                                                 .font(FontId::proportional(9.0 * s))
                                                 .color(text_col),
                                         )
-                                        .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 18))
+                                        .fill(surface_tint(is_light, 18))
                                         .corner_radius(CornerRadius::same(7)),
                                     )
                                     .on_hover_cursor(CursorIcon::PointingHand)
@@ -8673,6 +8606,333 @@ fn render_blurred_aligned_text(
     resp
 }
 
+fn is_light_rgb(rgb: [u8; 3]) -> bool {
+    let lum = 0.299 * f32::from(rgb[0]) + 0.587 * f32::from(rgb[1]) + 0.114 * f32::from(rgb[2]);
+    lum >= 145.0
+}
+
+fn is_light_color(c: Color32) -> bool {
+    let [r, g, b, _] = c.to_srgba_unmultiplied();
+    is_light_rgb([r, g, b])
+}
+
+fn contrast_fg(bg: Color32) -> Color32 {
+    if is_light_color(bg) {
+        Color32::from_rgb(16, 18, 26)
+    } else {
+        Color32::WHITE
+    }
+}
+
+fn surface_tint(is_light: bool, alpha: u8) -> Color32 {
+    if is_light {
+        Color32::from_rgba_unmultiplied(18, 24, 38, alpha.saturating_add(4))
+    } else {
+        Color32::from_rgba_unmultiplied(255, 255, 255, alpha)
+    }
+}
+
+fn apply_overlay_visuals(ui: &mut egui::Ui, is_light: bool, accent: [u8; 3], text_col: Color32) {
+    let mut visuals = if is_light {
+        egui::Visuals::light()
+    } else {
+        egui::Visuals::dark()
+    };
+    let accent_col = Color32::from_rgb(accent[0], accent[1], accent[2]);
+    visuals.override_text_color = Some(text_col);
+    visuals.window_stroke = Stroke::NONE;
+    visuals.selection.bg_fill =
+        Color32::from_rgba_unmultiplied(accent[0], accent[1], accent[2], 70);
+    visuals.selection.stroke = Stroke::NONE;
+    visuals.hyperlink_color = accent_col;
+    visuals.widgets.noninteractive.bg_stroke = Stroke::NONE;
+    visuals.widgets.inactive.bg_stroke = Stroke::NONE;
+    visuals.widgets.hovered.bg_stroke = Stroke::NONE;
+    visuals.widgets.active.bg_stroke = Stroke::NONE;
+    visuals.widgets.open.bg_stroke = Stroke::NONE;
+    let tint = surface_tint(is_light, 16);
+    let hover = surface_tint(is_light, 28);
+    visuals.widgets.inactive.bg_fill = tint;
+    visuals.widgets.inactive.weak_bg_fill = tint;
+    visuals.widgets.hovered.bg_fill = hover;
+    visuals.widgets.hovered.weak_bg_fill = hover;
+    visuals.widgets.active.bg_fill = hover;
+    visuals.widgets.active.weak_bg_fill = hover;
+    ui.ctx().set_visuals(visuals);
+}
+
+#[derive(Clone, Copy, Debug)]
+struct KaraokePaintStyle {
+    anim: KaraokeAnimation,
+    time_secs: f32,
+    accent: Color32,
+    scale: f32,
+}
+
+impl Default for KaraokePaintStyle {
+    fn default() -> Self {
+        Self {
+            anim: KaraokeAnimation::Classic,
+            time_secs: 0.0,
+            accent: Color32::from_rgb(110, 195, 255),
+            scale: 1.0,
+        }
+    }
+}
+
+fn hue_rgb(hue_turns: f32, sat: f32, val: f32) -> [u8; 3] {
+    let h = hue_turns.rem_euclid(1.0) * 6.0;
+    let i = h.floor() as u8;
+    let f = h - h.floor();
+    let p = val * (1.0 - sat);
+    let q = val * (1.0 - f * sat);
+    let t = val * (1.0 - (1.0 - f) * sat);
+    let (r, g, b) = match i % 6 {
+        0 => (val, t, p),
+        1 => (q, val, p),
+        2 => (p, val, t),
+        3 => (p, q, val),
+        4 => (t, p, val),
+        _ => (val, p, q),
+    };
+    [
+        (r * 255.0).round().clamp(0.0, 255.0) as u8,
+        (g * 255.0).round().clamp(0.0, 255.0) as u8,
+        (b * 255.0).round().clamp(0.0, 255.0) as u8,
+    ]
+}
+
+fn lerp_rgb(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
+    [
+        lerp_u8(a[0], b[0], t),
+        lerp_u8(a[1], b[1], t),
+        lerp_u8(a[2], b[2], t),
+    ]
+}
+
+fn karaoke_halo_galley(
+    src: &Arc<egui::Galley>,
+    halo_col: Color32,
+    offset: Vec2,
+) -> Arc<egui::Galley> {
+    let mut g = src.clone();
+    let gm = Arc::make_mut(&mut g);
+    for placed in &mut gm.rows {
+        let row = Arc::make_mut(&mut placed.row);
+        let range = row.visuals.glyph_vertex_range.clone();
+        row.visuals.mesh_bounds = row.visuals.mesh_bounds.translate(offset).expand(2.0);
+        for (vi, v) in row.visuals.mesh.vertices.iter_mut().enumerate() {
+            if range.contains(&vi) {
+                v.pos += offset;
+                let a = ((f32::from(v.color.a()) / 255.0) * f32::from(halo_col.a()))
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                v.color =
+                    Color32::from_rgba_unmultiplied(halo_col.r(), halo_col.g(), halo_col.b(), a);
+            }
+        }
+    }
+    g
+}
+
+fn apply_karaoke_galley_fx(
+    lit_galley: &mut Arc<egui::Galley>,
+    dim_galley: Option<&mut Arc<egui::Galley>>,
+    style: KaraokePaintStyle,
+    lit_base: Color32,
+    progress: f32,
+) -> Option<Arc<egui::Galley>> {
+    if style.anim == KaraokeAnimation::Classic {
+        return None;
+    }
+    let t = style.time_secs;
+    let s = style.scale.max(0.6);
+    let dark_bg = is_light_color(lit_base);
+    let mut glyph_ordinal = 0usize;
+    let total_glyphs: usize = lit_galley
+        .rows
+        .iter()
+        .map(|r| {
+            r.row
+                .glyphs
+                .iter()
+                .filter(|g| !g.chr.is_whitespace())
+                .count()
+        })
+        .sum::<usize>()
+        .max(1);
+
+    // Collect geometric displacement per (row_idx, vtx_idx) so dim_galley tracks lit_galley identically.
+    let mut dim_mut = dim_galley;
+    let gm_lit = Arc::make_mut(lit_galley);
+    let row_count = gm_lit.rows.len();
+
+    for row_idx in 0..row_count {
+        let placed_lit = &mut gm_lit.rows[row_idx];
+        let row_lit = Arc::make_mut(&mut placed_lit.row);
+        let v_range = row_lit.visuals.glyph_vertex_range.clone();
+        let glyphs_len = row_lit.glyphs.len();
+        row_lit.visuals.mesh_bounds = row_lit.visuals.mesh_bounds.expand(5.0 * s);
+
+        let mut offsets: Vec<(usize, usize, Vec2)> = Vec::with_capacity(glyphs_len);
+
+        for gi in 0..glyphs_len {
+            let glyph = row_lit.glyphs[gi];
+            let v_start = (glyph.first_vertex as usize).clamp(v_range.start, v_range.end);
+            let v_end = row_lit
+                .glyphs
+                .get(gi + 1)
+                .map(|g| g.first_vertex as usize)
+                .unwrap_or(v_range.end)
+                .clamp(v_start, v_range.end);
+            if v_start >= v_end {
+                continue;
+            }
+            let gf = glyph_ordinal as f32;
+            let frac = gf / total_glyphs as f32;
+            glyph_ordinal += 1;
+
+            let (dx, dy, col_opt) = match style.anim {
+                KaraokeAnimation::Classic => (0.0, 0.0, None),
+                KaraokeAnimation::NeonPulse => {
+                    let pulse = 0.5 + 0.5 * (t * 4.4 - gf * 0.18).sin();
+                    let base = [lit_base.r(), lit_base.g(), lit_base.b()];
+                    let acc = [style.accent.r(), style.accent.g(), style.accent.b()];
+                    let target = lerp_rgb(base, acc, 0.35 + 0.45 * pulse);
+                    (0.0, 0.0, Some((target, 255)))
+                }
+                KaraokeAnimation::Rainbow => {
+                    let sat = if dark_bg { 0.78 } else { 0.88 };
+                    let val = if dark_bg { 1.0 } else { 0.72 };
+                    let rgb = hue_rgb(gf * 0.065 - t * 0.55, sat, val);
+                    (0.0, 0.0, Some((rgb, 255)))
+                }
+                KaraokeAnimation::Bounce => {
+                    let cursor = progress.clamp(0.0, 1.0);
+                    let dist = (frac - cursor).abs();
+                    let crest = (1.0 - (dist * 5.2).clamp(0.0, 1.0)).powi(2);
+                    let beat = (t * 6.5 - gf * 0.42).sin().max(0.0).powi(2) * 0.45;
+                    let lift = -(crest * 3.4 + beat * 1.8) * s;
+                    (0.0, lift, None)
+                }
+                KaraokeAnimation::Wave => {
+                    let wy = (t * 4.6 + gf * 0.55).sin() * 2.3 * s;
+                    let mix = 0.5 + 0.5 * (t * 3.2 - gf * 0.35).cos();
+                    let base = [lit_base.r(), lit_base.g(), lit_base.b()];
+                    let acc = [style.accent.r(), style.accent.g(), style.accent.b()];
+                    (0.0, wy, Some((lerp_rgb(base, acc, mix * 0.45), 255)))
+                }
+                KaraokeAnimation::Shake => {
+                    let active_band = 1.0 - ((frac - progress).abs() * 4.0).clamp(0.0, 1.0);
+                    let amp = (0.45 + active_band * 0.95) * s;
+                    let sx = (t * 29.0 + gf * 1.73).sin() * amp;
+                    let sy = (t * 34.0 + gf * 2.41).cos() * amp;
+                    (sx, sy, None)
+                }
+                KaraokeAnimation::Fire => {
+                    let flicker = 0.5 + 0.5 * (t * 8.5 + gf * 0.85).sin();
+                    let ember = if dark_bg {
+                        lerp_rgb([255, 92, 42], [255, 224, 112], flicker)
+                    } else {
+                        lerp_rgb([188, 42, 16], [230, 118, 22], flicker)
+                    };
+                    let heat_dy = -((t * 10.0 + gf * 1.1).sin().max(0.0)) * 1.4 * s;
+                    (0.0, heat_dy, Some((ember, 255)))
+                }
+                KaraokeAnimation::Ice => {
+                    let frost = 0.5 + 0.5 * (t * 3.6 - gf * 0.48).cos();
+                    let rgb = if dark_bg {
+                        lerp_rgb([116, 208, 255], [238, 252, 255], frost)
+                    } else {
+                        lerp_rgb([28, 108, 178], [74, 166, 226], frost)
+                    };
+                    (0.0, 0.0, Some((rgb, 255)))
+                }
+                KaraokeAnimation::Gold => {
+                    let sparkle_wave = ((gf * 0.14 - t * 0.95).rem_euclid(1.0) - 0.5).abs() * 2.0;
+                    let glints = (1.0 - sparkle_wave).powi(3);
+                    let rgb = if dark_bg {
+                        lerp_rgb([245, 182, 54], [255, 248, 212], glints)
+                    } else {
+                        lerp_rgb([162, 108, 14], [218, 152, 24], glints)
+                    };
+                    (0.0, -glints * 1.2 * s, Some((rgb, 255)))
+                }
+                KaraokeAnimation::Ghost => {
+                    let drift = (t * 2.4 + gf * 0.42).sin() * 1.8 * s;
+                    let fade = (0.72 + 0.28 * (t * 3.0 - gf * 0.35).cos()).clamp(0.60, 1.0);
+                    let base = [lit_base.r(), lit_base.g(), lit_base.b()];
+                    let target = if dark_bg {
+                        lerp_rgb(base, [205, 224, 255], 0.30)
+                    } else {
+                        lerp_rgb(base, [96, 108, 138], 0.30)
+                    };
+                    (0.0, drift, Some((target, (fade * 255.0).round() as u8)))
+                }
+            };
+
+            let off = Vec2::new(dx, dy);
+            if off != Vec2::ZERO {
+                offsets.push((v_start, v_end, off));
+            }
+            for v in &mut row_lit.visuals.mesh.vertices[v_start..v_end] {
+                v.pos += off;
+                if !glyph.is_color
+                    && let Some((rgb, mul_a)) = col_opt
+                {
+                    let a = ((f32::from(v.color.a()) / 255.0) * f32::from(mul_a))
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
+                    v.color = Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], a);
+                }
+            }
+        }
+
+        if !offsets.is_empty()
+            && let Some(dm) = dim_mut.as_deref_mut()
+            && let Some(placed_dim) = Arc::make_mut(dm).rows.get_mut(row_idx)
+        {
+            let row_dim = Arc::make_mut(&mut placed_dim.row);
+            row_dim.visuals.mesh_bounds = row_dim.visuals.mesh_bounds.expand(5.0 * s);
+            let max_v = row_dim.visuals.mesh.vertices.len();
+            for (v_start, v_end, off) in offsets {
+                let s_idx = v_start.min(max_v);
+                let e_idx = v_end.min(max_v);
+                for v in &mut row_dim.visuals.mesh.vertices[s_idx..e_idx] {
+                    v.pos += off;
+                }
+            }
+        }
+    }
+
+    match style.anim {
+        KaraokeAnimation::NeonPulse => {
+            let pulse = 0.5 + 0.5 * (t * 4.4).sin();
+            let halo_a = (62.0 + 44.0 * pulse).round() as u8;
+            let acc = style.accent;
+            Some(karaoke_halo_galley(
+                lit_galley,
+                Color32::from_rgba_unmultiplied(acc.r(), acc.g(), acc.b(), halo_a),
+                Vec2::ZERO,
+            ))
+        }
+        KaraokeAnimation::Ghost => {
+            let trail = Color32::from_rgba_unmultiplied(
+                lit_base.r(),
+                lit_base.g(),
+                lit_base.b(),
+                if dark_bg { 48 } else { 34 },
+            );
+            Some(karaoke_halo_galley(
+                lit_galley,
+                trail,
+                Vec2::new(-1.8 * s, 0.8 * s),
+            ))
+        }
+        _ => None,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_wrapped_karaoke(
     ui: &mut egui::Ui,
@@ -8683,16 +8943,17 @@ fn render_wrapped_karaoke(
     dim_color: Color32,
     max_width: f32,
     align: egui::Align,
+    karaoke: KaraokePaintStyle,
 ) -> egui::Response {
     let wrap_w = max_width.max(40.0);
-    let dim_galley = ui.painter().layout_job(make_aligned_job(
+    let mut dim_galley = ui.painter().layout_job(make_aligned_job(
         text,
         font.clone(),
         dim_color,
         wrap_w,
         align,
     ));
-    let lit_galley = ui
+    let mut lit_galley = ui
         .painter()
         .layout_job(make_aligned_job(text, font, lit_color, wrap_w, align));
     let alloc_h = dim_galley.size().y.max(1.0);
@@ -8700,8 +8961,20 @@ fn render_wrapped_karaoke(
     if !ui.is_rect_visible(rect) {
         return resp;
     }
+    let halo_galley = apply_karaoke_galley_fx(
+        &mut lit_galley,
+        Some(&mut dim_galley),
+        karaoke,
+        lit_color,
+        progress,
+    );
     let draw_pos = galley_draw_pos(rect, wrap_w, &dim_galley, align);
-    let clip = ui.clip_rect();
+    let pad_y = if karaoke.anim == KaraokeAnimation::Classic {
+        2.0
+    } else {
+        5.0 * karaoke.scale.max(0.8)
+    };
+    let clip = ui.clip_rect().expand2(Vec2::new(3.0, pad_y));
     let p = progress.clamp(0.0, 1.0);
 
     if p <= 0.001 {
@@ -8711,9 +8984,11 @@ fn render_wrapped_karaoke(
         return resp;
     }
     if p >= 0.999 {
-        ui.painter()
-            .with_clip_rect(clip)
-            .galley(draw_pos, lit_galley, Color32::TRANSPARENT);
+        let clipped = ui.painter().with_clip_rect(clip);
+        if let Some(halo) = halo_galley {
+            clipped.galley(draw_pos, halo, Color32::TRANSPARENT);
+        }
+        clipped.galley(draw_pos, lit_galley, Color32::TRANSPARENT);
         return resp;
     }
 
@@ -8724,7 +8999,7 @@ fn render_wrapped_karaoke(
     for (idx, placed) in dim_galley.rows.iter().enumerate() {
         let rr = placed.rect().translate(draw_pos.to_vec2());
         let band_top = if idx == 0 {
-            rect.top().min(rr.top()) - 2.0
+            rect.top().min(rr.top()) - pad_y
         } else {
             let prev_rr = dim_galley.rows[idx - 1]
                 .rect()
@@ -8732,7 +9007,7 @@ fn render_wrapped_karaoke(
             (prev_rr.bottom() + rr.top()) * 0.5
         };
         let band_bot = if idx + 1 >= row_count {
-            rect.bottom().max(rr.bottom()) + 2.0
+            rect.bottom().max(rr.bottom()) + pad_y
         } else {
             let next_rr = dim_galley.rows[idx + 1]
                 .rect()
@@ -8746,8 +9021,8 @@ fn render_wrapped_karaoke(
 
         if lit_w <= 0.5 {
             let dim_band = Rect::from_min_max(
-                Pos2::new(rect.left().min(rr.left()) - 2.0, band_top),
-                Pos2::new(rect.right().max(rr.right()) + 2.0, band_bot),
+                Pos2::new(rect.left().min(rr.left()) - 3.0, band_top),
+                Pos2::new(rect.right().max(rr.right()) + 3.0, band_bot),
             )
             .intersect(clip);
             if dim_band.width() > 0.0 && dim_band.height() > 0.0 {
@@ -8759,35 +9034,35 @@ fn render_wrapped_karaoke(
             }
         } else if lit_w >= rw - 0.5 {
             let lit_band = Rect::from_min_max(
-                Pos2::new(rect.left().min(rr.left()) - 2.0, band_top),
-                Pos2::new(rect.right().max(rr.right()) + 2.0, band_bot),
+                Pos2::new(rect.left().min(rr.left()) - 3.0, band_top),
+                Pos2::new(rect.right().max(rr.right()) + 3.0, band_bot),
             )
             .intersect(clip);
             if lit_band.width() > 0.0 && lit_band.height() > 0.0 {
-                ui.painter().with_clip_rect(lit_band).galley(
-                    draw_pos,
-                    lit_galley.clone(),
-                    Color32::TRANSPARENT,
-                );
+                let cp = ui.painter().with_clip_rect(lit_band);
+                if let Some(halo) = &halo_galley {
+                    cp.galley(draw_pos, halo.clone(), Color32::TRANSPARENT);
+                }
+                cp.galley(draw_pos, lit_galley.clone(), Color32::TRANSPARENT);
             }
         } else {
             // Mutually exclusive split on the active row prevents alpha double-blending on edges.
             let split_x = rr.left() + lit_w;
             let lit_band = Rect::from_min_max(
-                Pos2::new(rect.left().min(rr.left()) - 2.0, band_top),
+                Pos2::new(rect.left().min(rr.left()) - 3.0, band_top),
                 Pos2::new(split_x, band_bot),
             )
             .intersect(clip);
             if lit_band.width() > 0.0 && lit_band.height() > 0.0 {
-                ui.painter().with_clip_rect(lit_band).galley(
-                    draw_pos,
-                    lit_galley.clone(),
-                    Color32::TRANSPARENT,
-                );
+                let cp = ui.painter().with_clip_rect(lit_band);
+                if let Some(halo) = &halo_galley {
+                    cp.galley(draw_pos, halo.clone(), Color32::TRANSPARENT);
+                }
+                cp.galley(draw_pos, lit_galley.clone(), Color32::TRANSPARENT);
             }
             let dim_band = Rect::from_min_max(
                 Pos2::new(split_x, band_top),
-                Pos2::new(rect.right().max(rr.right()) + 2.0, band_bot),
+                Pos2::new(rect.right().max(rr.right()) + 3.0, band_bot),
             )
             .intersect(clip);
             if dim_band.width() > 0.0 && dim_band.height() > 0.0 {
@@ -8899,7 +9174,6 @@ struct SurfaceStyle<'a> {
     grain_tex: Option<&'a TextureHandle>,
     accent: Color32,
     material: BackgroundMaterial,
-    border_alpha: u8,
     gooey_t: Option<f32>,
     gooey_idle_w: f32,
     scale: f32,
@@ -8911,56 +9185,62 @@ fn material_surface_colors(
     material: BackgroundMaterial,
     docked: bool,
 ) -> (Color32, u8) {
-    let a = base.a() as f32;
+    let [br, bg, bb, ba] = base.to_srgba_unmultiplied();
+    let [ar, ag, ab, _] = accent.to_srgba_unmultiplied();
+    let a = f32::from(ba);
+    let light_base = is_light_rgb([br, bg, bb]);
+    // Keep the user's configured unmultiplied RGB hue intact across all materials & docked notch mode;
+    // modulate opacity cleanly and apply only a subtle 4-8% frost/accent tint with zero border.
     match material {
         BackgroundMaterial::Solid => (base, 0),
         BackgroundMaterial::Acrylic => {
-            let mul = if docked { 0.92 } else { 0.86 };
-            let min_a = if docked { 222.0 } else { 194.0 };
-            let out_a = (a * mul).round().clamp(min_a, 248.0) as u8;
+            let mul = if docked { 0.94 } else { 0.90 };
+            let out_a = (a * mul).round().clamp(0.0, 248.0) as u8;
             let tinted = Color32::from_rgba_unmultiplied(
-                lerp_u8(base.r(), accent.r(), 0.08),
-                lerp_u8(base.g(), accent.g(), 0.08),
-                lerp_u8(base.b(), accent.b(), 0.08),
+                lerp_u8(br, ar, 0.05),
+                lerp_u8(bg, ag, 0.05),
+                lerp_u8(bb, ab, 0.05),
                 out_a,
             );
-            (tinted, 42)
+            (tinted, 0)
         }
         BackgroundMaterial::FrostedGlass => {
-            let mul = if docked { 0.90 } else { 0.84 };
-            let min_a = if docked { 216.0 } else { 188.0 };
-            let out_a = (a * mul).round().clamp(min_a, 244.0) as u8;
+            let mul = if docked { 0.92 } else { 0.88 };
+            let out_a = (a * mul).round().clamp(0.0, 244.0) as u8;
+            let frost = if light_base {
+                [248, 250, 255]
+            } else {
+                [218, 228, 244]
+            };
             let tinted = Color32::from_rgba_unmultiplied(
-                lerp_u8(base.r(), 24, 0.34),
-                lerp_u8(base.g(), 30, 0.34),
-                lerp_u8(base.b(), 40, 0.36),
+                lerp_u8(br, frost[0], if light_base { 0.10 } else { 0.04 }),
+                lerp_u8(bg, frost[1], if light_base { 0.10 } else { 0.04 }),
+                lerp_u8(bb, frost[2], if light_base { 0.10 } else { 0.05 }),
                 out_a,
             );
-            (tinted, 58)
+            (tinted, 0)
         }
         BackgroundMaterial::LiquidGlass => {
-            let mul = if docked { 0.88 } else { 0.82 };
-            let min_a = if docked { 210.0 } else { 178.0 };
-            let out_a = (a * mul).round().clamp(min_a, 242.0) as u8;
+            let mul = if docked { 0.92 } else { 0.86 };
+            let out_a = (a * mul).round().clamp(0.0, 242.0) as u8;
             let tinted = Color32::from_rgba_unmultiplied(
-                lerp_u8(base.r(), accent.r(), 0.06),
-                lerp_u8(base.g(), accent.g(), 0.06),
-                lerp_u8(base.b(), accent.b().max(42), 0.14),
+                lerp_u8(br, ar, 0.05),
+                lerp_u8(bg, ag, 0.05),
+                lerp_u8(bb, ab.max(42), 0.08),
                 out_a,
             );
-            (tinted, 80)
+            (tinted, 0)
         }
         BackgroundMaterial::Glassmorphism => {
-            let mul = if docked { 0.92 } else { 0.86 };
-            let min_a = if docked { 224.0 } else { 196.0 };
-            let out_a = (a * mul).round().clamp(min_a, 246.0) as u8;
+            let mul = if docked { 0.94 } else { 0.90 };
+            let out_a = (a * mul).round().clamp(0.0, 246.0) as u8;
             let tinted = Color32::from_rgba_unmultiplied(
-                lerp_u8(base.r(), 16, 0.30),
-                lerp_u8(base.g(), 20, 0.30),
-                lerp_u8(base.b(), 32, 0.36),
+                lerp_u8(br, ar, 0.04),
+                lerp_u8(bg, ag, 0.04),
+                lerp_u8(bb, ab, 0.06),
                 out_a,
             );
-            (tinted, 78)
+            (tinted, 0)
         }
     }
 }
@@ -8970,13 +9250,21 @@ fn paint_material_surface_fx(
     body_rect: Rect,
     body_corners: CornerRadius,
     grain_tex: Option<&TextureHandle>,
+    fill: Color32,
     accent: Color32,
     material: BackgroundMaterial,
-    docked: bool,
 ) {
     if body_rect.width() <= 2.0 || body_rect.height() <= 2.0 {
         return;
     }
+    let light_bg = is_light_color(fill);
+    let mist = |alpha: u8| {
+        if light_bg {
+            Color32::from_rgba_unmultiplied(255, 255, 255, alpha)
+        } else {
+            Color32::from_rgba_unmultiplied(240, 244, 255, alpha / 2)
+        }
+    };
     match material {
         BackgroundMaterial::Solid => {}
         BackgroundMaterial::Acrylic => {
@@ -8986,21 +9274,13 @@ fn paint_material_surface_fx(
                 let shape = RectShape::filled(
                     body_rect,
                     body_corners,
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 18),
+                    Color32::from_rgba_unmultiplied(255, 255, 255, if light_bg { 26 } else { 14 }),
                 )
                 .with_texture(
                     grain.id(),
                     Rect::from_min_max(Pos2::ZERO, Pos2::new(u_rep, v_rep)),
                 );
                 painter.add(shape);
-            }
-            if !docked {
-                painter.rect_stroke(
-                    body_rect.shrink(1.0),
-                    body_corners,
-                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 22)),
-                    StrokeKind::Inside,
-                );
             }
         }
         BackgroundMaterial::FrostedGlass => {
@@ -9009,32 +9289,10 @@ fn paint_material_surface_fx(
                 body_rect.min,
                 Pos2::new(body_rect.max.x, body_rect.min.y + body_rect.height() * 0.34),
             );
-            clipped.rect_filled(
-                top_mist,
-                body_corners,
-                Color32::from_rgba_unmultiplied(220, 232, 255, 12),
-            );
-            clipped.rect_filled(
-                body_rect,
-                body_corners,
-                Color32::from_rgba_unmultiplied(8, 10, 14, 34),
-            );
-            if !docked {
-                painter.rect_stroke(
-                    body_rect.shrink(1.0),
-                    body_corners,
-                    Stroke::new(1.1, Color32::from_rgba_unmultiplied(235, 245, 255, 34)),
-                    StrokeKind::Inside,
-                );
-            }
+            clipped.rect_filled(top_mist, body_corners, mist(18));
         }
         BackgroundMaterial::LiquidGlass => {
             let clipped = painter.with_clip_rect(body_rect);
-            clipped.rect_filled(
-                body_rect,
-                body_corners,
-                Color32::from_rgba_unmultiplied(6, 8, 12, 30),
-            );
             let sheen_h = (body_rect.height() * 0.24).clamp(4.0, 28.0);
             let top_sheen = Rect::from_min_max(
                 Pos2::new(body_rect.left() + 2.0, body_rect.top() + 1.0),
@@ -9046,11 +9304,7 @@ fn paint_material_surface_fx(
                 sw: (sheen_h * 0.4).min(12.0) as u8,
                 se: (sheen_h * 0.4).min(12.0) as u8,
             };
-            clipped.rect_filled(
-                top_sheen,
-                sheen_r,
-                Color32::from_rgba_unmultiplied(255, 255, 255, 16),
-            );
+            clipped.rect_filled(top_sheen, sheen_r, mist(22));
             let caustic_w = (body_rect.width() * 0.56).max(16.0);
             let caustic_cx = body_rect.left() + body_rect.width() * 0.36;
             clipped.rect_filled(
@@ -9059,7 +9313,7 @@ fn paint_material_surface_fx(
                     Pos2::new(caustic_cx + caustic_w * 0.5, body_rect.top() + 2.8),
                 ),
                 CornerRadius::same(2),
-                Color32::from_rgba_unmultiplied(255, 255, 255, 86),
+                mist(64),
             );
             clipped.rect_filled(
                 Rect::from_min_max(
@@ -9067,16 +9321,8 @@ fn paint_material_surface_fx(
                     Pos2::new(body_rect.right() - 8.0, body_rect.bottom() - 1.0),
                 ),
                 CornerRadius::same(2),
-                Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 46),
+                Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 38),
             );
-            if !docked {
-                painter.rect_stroke(
-                    body_rect.shrink(1.0),
-                    body_corners,
-                    Stroke::new(1.1, Color32::from_rgba_unmultiplied(255, 255, 255, 48)),
-                    StrokeKind::Inside,
-                );
-            }
         }
         BackgroundMaterial::Glassmorphism => {
             let clipped = painter.with_clip_rect(body_rect);
@@ -9086,7 +9332,7 @@ fn paint_material_surface_fx(
                     body_rect.top() + body_rect.height() * 0.22,
                 ),
                 (body_rect.height() * 0.65).max(20.0),
-                Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 32),
+                Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 24),
             );
             clipped.circle_filled(
                 Pos2::new(
@@ -9094,13 +9340,7 @@ fn paint_material_surface_fx(
                     body_rect.bottom() - body_rect.height() * 0.18,
                 ),
                 (body_rect.height() * 0.60).max(18.0),
-                Color32::from_rgba_unmultiplied(110, 175, 255, 26),
-            );
-            // Dark readability scrim so overlaid typography stays high contrast over the glass bloom.
-            clipped.rect_filled(
-                body_rect,
-                body_corners,
-                Color32::from_rgba_unmultiplied(8, 10, 16, 48),
+                Color32::from_rgba_unmultiplied(110, 175, 255, 20),
             );
             let spec_h = (body_rect.height() * 0.20).clamp(3.0, 20.0);
             clipped.rect_filled(
@@ -9109,16 +9349,8 @@ fn paint_material_surface_fx(
                     Pos2::new(body_rect.right() - 4.0, body_rect.top() + spec_h),
                 ),
                 CornerRadius::same(4),
-                Color32::from_rgba_unmultiplied(255, 255, 255, 16),
+                mist(20),
             );
-            if !docked {
-                painter.rect_stroke(
-                    body_rect.shrink(0.8),
-                    body_corners,
-                    Stroke::new(1.2, Color32::from_rgba_unmultiplied(255, 255, 255, 76)),
-                    StrokeKind::Inside,
-                );
-            }
         }
     }
 }
@@ -9139,6 +9371,17 @@ fn build_notch_surface_mesh(
     fill: Color32,
     grad_tex_id: Option<TextureId>,
 ) -> Mesh {
+    let tex_uv = grad_tex_id.map(|id| (id, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0))));
+    build_notch_surface_mesh_uv(rect, ear_w, bot_radius, fill, tex_uv)
+}
+
+fn build_notch_surface_mesh_uv(
+    rect: Rect,
+    ear_w: f32,
+    bot_radius: u8,
+    fill: Color32,
+    tex_uv: Option<(TextureId, Rect)>,
+) -> Mesh {
     let top_y = if cfg!(windows) {
         rect.top() - 1.0
     } else {
@@ -9147,6 +9390,7 @@ fn build_notch_surface_mesh(
     // Leave 0.5px inside rect.bottom() for anti-aliasing fringe so GL viewport never clips it.
     let bottom_y = (rect.bottom() - 0.5).max(top_y + 1.0);
     let total_h = (bottom_y - top_y).max(1.0);
+    let total_w = rect.width().max(1.0);
     let ear_r = ear_w
         .min(total_h * 0.45)
         .min((rect.width() * 0.25).max(0.0));
@@ -9208,14 +9452,24 @@ fn build_notch_surface_mesh(
         }
     }
 
-    let (mut mesh, inner_color) = if let Some(tex_id) = grad_tex_id {
-        (Mesh::with_texture(tex_id), Color32::WHITE)
+    let (mut mesh, inner_color) = if let Some((tex_id, _)) = tex_uv {
+        let col = if fill == Color32::WHITE {
+            Color32::WHITE
+        } else {
+            fill
+        };
+        (Mesh::with_texture(tex_id), col)
     } else {
         (Mesh::default(), fill)
     };
-    let uv_for_y = |y: f32| -> Pos2 {
-        if grad_tex_id.is_some() {
-            Pos2::new(0.5, ((y - top_y) / total_h).clamp(0.0, 1.0))
+    let uv_for_pos = |pos: Pos2| -> Pos2 {
+        if let Some((_, uv_rect)) = tex_uv {
+            let nx = ((pos.x - rect.left()) / total_w).clamp(0.0, 1.0);
+            let ny = ((pos.y - top_y) / total_h).clamp(0.0, 1.0);
+            Pos2::new(
+                uv_rect.left() + uv_rect.width() * nx,
+                uv_rect.top() + uv_rect.height() * ny,
+            )
         } else {
             WHITE_UV
         }
@@ -9232,9 +9486,10 @@ fn build_notch_surface_mesh(
             (row.x_right + feather * row.n_right.x).clamp(rect.left(), rect.right()),
             (row.y + feather * row.n_right.y).clamp(top_y, rect.bottom()),
         );
-        let uv_i = uv_for_y(row.y);
-        let uv_lo = uv_for_y(p_lo.y);
-        let uv_ro = uv_for_y(p_ro.y);
+        let uv_li = uv_for_pos(p_li);
+        let uv_ri = uv_for_pos(p_ri);
+        let uv_lo = uv_for_pos(p_lo);
+        let uv_ro = uv_for_pos(p_ro);
 
         mesh.vertices.push(Vertex {
             pos: p_lo,
@@ -9243,12 +9498,12 @@ fn build_notch_surface_mesh(
         });
         mesh.vertices.push(Vertex {
             pos: p_li,
-            uv: uv_i,
+            uv: uv_li,
             color: inner_color,
         });
         mesh.vertices.push(Vertex {
             pos: p_ri,
-            uv: uv_i,
+            uv: uv_ri,
             color: inner_color,
         });
         mesh.vertices.push(Vertex {
@@ -9282,17 +9537,18 @@ fn build_notch_surface_mesh(
         let li_last = last_base + 1;
         let ri_last = last_base + 2;
         let bot_y_outer = (last.y + feather).min(rect.bottom());
-        let uv_bot = uv_for_y(bot_y_outer);
+        let p_bl = Pos2::new(last.x_left, bot_y_outer);
+        let p_br = Pos2::new(last.x_right, bot_y_outer);
         let bl_out = mesh.vertices.len() as u32;
         mesh.vertices.push(Vertex {
-            pos: Pos2::new(last.x_left, bot_y_outer),
-            uv: uv_bot,
+            pos: p_bl,
+            uv: uv_for_pos(p_bl),
             color: Color32::TRANSPARENT,
         });
         let br_out = mesh.vertices.len() as u32;
         mesh.vertices.push(Vertex {
-            pos: Pos2::new(last.x_right, bot_y_outer),
-            uv: uv_bot,
+            pos: p_br,
+            uv: uv_for_pos(p_br),
             color: Color32::TRANSPARENT,
         });
         mesh.add_triangle(li_last, ri_last, br_out);
@@ -9516,10 +9772,9 @@ fn paint_island_surface(painter: &egui::Painter, rect: Rect, style: SurfaceStyle
         grain_tex,
         accent,
         material,
-        border_alpha,
         gooey_t,
         gooey_idle_w: _,
-        scale,
+        scale: _,
     } = style;
 
     let max_r = ((rect.height() * 0.5)
@@ -9532,16 +9787,6 @@ fn paint_island_surface(painter: &egui::Painter, rect: Rect, style: SurfaceStyle
     if let Some(t) = gooey_t {
         let mesh = build_gooey_drop_surface_mesh(rect, t, &style);
         painter.add(Shape::mesh(mesh));
-        if border_alpha > 0 && ear_w <= 0.5 {
-            // Subtle liquid specular highlight along the descending drop edge.
-            let highlight_col = Color32::from_rgba_unmultiplied(255, 255, 255, border_alpha / 2);
-            let drop_r = (14.0 * scale).min(rect.height() * 0.35);
-            painter.circle_stroke(
-                Pos2::new(rect.center().x, rect.bottom() - drop_r - 1.0),
-                drop_r * 0.72,
-                Stroke::new(1.0, highlight_col),
-            );
-        }
         return;
     }
 
@@ -9564,9 +9809,9 @@ fn paint_island_surface(painter: &egui::Painter, rect: Rect, style: SurfaceStyle
             inner_body,
             notch_corners,
             grain_tex,
+            fill,
             accent,
             material,
-            true,
         );
         return;
     }
@@ -9595,22 +9840,10 @@ fn paint_island_surface(painter: &egui::Painter, rect: Rect, style: SurfaceStyle
         body_rect,
         body_corners,
         grain_tex,
+        fill,
         accent,
         material,
-        false,
     );
-
-    if border_alpha > 0 {
-        painter.rect_stroke(
-            body_rect,
-            body_corners,
-            Stroke::new(
-                1.0,
-                Color32::from_rgba_unmultiplied(255, 255, 255, border_alpha),
-            ),
-            StrokeKind::Inside,
-        );
-    }
 }
 
 fn app_brand_color(app_name: &str, fallback: Color32) -> Color32 {
@@ -9642,30 +9875,51 @@ fn app_brand_color(app_name: &str, fallback: Color32) -> Color32 {
     }
 }
 
-/// Ensures brand badge hues maintain clear contrast over dark card backgrounds.
-fn readable_brand_color(brand: Color32) -> Color32 {
-    let lum =
-        0.299 * f32::from(brand.r()) + 0.587 * f32::from(brand.g()) + 0.114 * f32::from(brand.b());
-    if lum >= 152.0 {
+/// Ensures brand badge hues maintain clear contrast over dark or light card backgrounds.
+fn readable_brand_color_for_bg(brand: Color32, is_light: bool) -> Color32 {
+    let [r, g, b, _] = brand.to_srgba_unmultiplied();
+    let lum = 0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b);
+    if is_light {
+        if lum <= 135.0 {
+            brand
+        } else {
+            let mix = ((lum - 115.0) / 140.0).clamp(0.32, 0.65);
+            Color32::from_rgb(
+                lerp_u8(r, 20, mix),
+                lerp_u8(g, 24, mix),
+                lerp_u8(b, 36, mix),
+            )
+        }
+    } else if lum >= 152.0 {
         brand
     } else {
         let mix = ((165.0 - lum) / 145.0).clamp(0.28, 0.58);
         Color32::from_rgb(
-            lerp_u8(brand.r(), 245, mix),
-            lerp_u8(brand.g(), 247, mix),
-            lerp_u8(brand.b(), 255, mix),
+            lerp_u8(r, 245, mix),
+            lerp_u8(g, 247, mix),
+            lerp_u8(b, 255, mix),
         )
     }
 }
 
-/// High-contrast notification body color blended toward bright white so descriptions stay legible.
+/// High-contrast notification body color blended toward bright white or crisp ink.
 fn notif_body_color32(text_col: Color32) -> Color32 {
-    Color32::from_rgba_unmultiplied(
-        lerp_u8(text_col.r(), 248, 0.25),
-        lerp_u8(text_col.g(), 250, 0.25),
-        lerp_u8(text_col.b(), 255, 0.25),
-        228,
-    )
+    let [r, g, b, _] = text_col.to_srgba_unmultiplied();
+    if is_light_rgb([r, g, b]) {
+        Color32::from_rgba_unmultiplied(
+            lerp_u8(r, 248, 0.25),
+            lerp_u8(g, 250, 0.25),
+            lerp_u8(b, 255, 0.25),
+            228,
+        )
+    } else {
+        Color32::from_rgba_unmultiplied(
+            lerp_u8(r, 18, 0.22),
+            lerp_u8(g, 22, 0.22),
+            lerp_u8(b, 32, 0.22),
+            232,
+        )
+    }
 }
 
 fn render_audio_bars(
@@ -9714,12 +9968,6 @@ fn paint_notif_avatar_in_rect(
             RectShape::filled(rect, cr, Color32::WHITE)
                 .with_texture(id, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0))),
         );
-        painter.rect_stroke(
-            rect,
-            cr,
-            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 28)),
-            StrokeKind::Inside,
-        );
         return;
     }
     let initial = app_name
@@ -9728,18 +9976,14 @@ fn paint_notif_avatar_in_rect(
         .unwrap_or('L')
         .to_uppercase()
         .to_string();
-    painter.circle_filled(
-        rect.center(),
-        size * 0.5,
-        Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 46),
-    );
-    painter.circle_stroke(rect.center(), size * 0.5, Stroke::new(1.0, accent));
+    let badge_fill = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 210);
+    painter.circle_filled(rect.center(), size * 0.5, badge_fill);
     painter.text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
         initial,
         ui_bold_font((size * 0.46).max(8.5 * scale)),
-        Color32::WHITE,
+        contrast_fg(accent),
     );
 }
 
@@ -10161,10 +10405,11 @@ fn paint_karaoke_in_rect(
     lit_color: Color32,
     y_offset: f32,
     align: egui::Align,
+    karaoke: KaraokePaintStyle,
 ) {
     let avail_w = rect.width().max(24.0);
     let p = progress.clamp(0.0, 1.0);
-    let lit_galley = painter.layout_no_wrap(text.to_owned(), font.clone(), lit_color);
+    let mut lit_galley = painter.layout_no_wrap(text.to_owned(), font.clone(), lit_color);
     let full_w = lit_galley.size().x;
     let shown_w = full_w.min(avail_w);
     let scroll_x = if full_w > avail_w {
@@ -10176,14 +10421,30 @@ fn paint_karaoke_in_rect(
     let draw_y = rect.center().y - lit_galley.size().y * 0.5 + y_offset;
     let draw_x = aligned_galley_x(rect.left(), avail_w, shown_w, align) + scroll_x;
     let draw_pos = Pos2::new(draw_x, draw_y);
-    let clipped = painter.with_clip_rect(rect);
+    let expand_y = if karaoke.anim == KaraokeAnimation::Classic {
+        0.0
+    } else {
+        4.0 * karaoke.scale.max(0.8)
+    };
+    let outer_rect = rect.expand2(Vec2::new(2.0, expand_y));
+    let mut dim_galley = painter.layout_no_wrap(text.to_owned(), font, dim_color);
+    let halo_galley = apply_karaoke_galley_fx(
+        &mut lit_galley,
+        Some(&mut dim_galley),
+        karaoke,
+        lit_color,
+        p,
+    );
+    let clipped = painter.with_clip_rect(outer_rect);
 
     if p <= 0.001 {
-        let dim_galley = painter.layout_no_wrap(text.to_owned(), font, dim_color);
         clipped.galley(draw_pos, dim_galley, Color32::TRANSPARENT);
         return;
     }
     if p >= 0.999 {
+        if let Some(halo) = halo_galley {
+            clipped.galley(draw_pos, halo, Color32::TRANSPARENT);
+        }
         clipped.galley(draw_pos, lit_galley, Color32::TRANSPARENT);
         return;
     }
@@ -10191,21 +10452,25 @@ fn paint_karaoke_in_rect(
     // Use full unclipped galley width so scrolled long lines track the exact character
     // progress, and split mutually exclusively at split_x to prevent double-blended edges.
     let split_x = draw_x + full_w * p;
-    let lit_clip = Rect::from_min_max(rect.min, Pos2::new(split_x, rect.bottom())).intersect(rect);
+    let lit_clip = Rect::from_min_max(outer_rect.min, Pos2::new(split_x, outer_rect.bottom()))
+        .intersect(outer_rect);
     if lit_clip.width() > 0.0 && lit_clip.height() > 0.0 {
-        painter
-            .with_clip_rect(lit_clip)
-            .galley(draw_pos, lit_galley, Color32::TRANSPARENT);
+        let cp = painter.with_clip_rect(lit_clip);
+        if let Some(halo) = halo_galley {
+            cp.galley(draw_pos, halo, Color32::TRANSPARENT);
+        }
+        cp.galley(draw_pos, lit_galley, Color32::TRANSPARENT);
     }
-    let dim_clip = Rect::from_min_max(Pos2::new(split_x, rect.top()), rect.max).intersect(rect);
+    let dim_clip = Rect::from_min_max(Pos2::new(split_x, outer_rect.top()), outer_rect.max)
+        .intersect(outer_rect);
     if dim_clip.width() > 0.0 && dim_clip.height() > 0.0 {
-        let dim_galley = painter.layout_no_wrap(text.to_owned(), font, dim_color);
         painter
             .with_clip_rect(dim_clip)
             .galley(draw_pos, dim_galley, Color32::TRANSPARENT);
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_karaoke_line(
     ui: &mut egui::Ui,
     text: &str,
@@ -10214,6 +10479,7 @@ fn render_karaoke_line(
     dim_color: Color32,
     lit_color: Color32,
     align: egui::Align,
+    karaoke: KaraokePaintStyle,
 ) {
     let avail_w = ui.available_width().max(24.0);
     let row_h = 16.0f32.max(font.size + 3.0);
@@ -10228,6 +10494,7 @@ fn render_karaoke_line(
         lit_color,
         0.0,
         align,
+        karaoke,
     );
 }
 
@@ -10264,6 +10531,11 @@ fn paint_shaped_progress_bar(
             color,
         );
     }
+    let knob_col = if is_light_color(empty) {
+        Color32::WHITE
+    } else {
+        Color32::from_rgb(24, 28, 38)
+    };
     paint_slider_shape(
         painter,
         Rect::from_center_size(
@@ -10271,7 +10543,7 @@ fn paint_shaped_progress_bar(
             Vec2::splat(11.0 * scale),
         ),
         shape,
-        Color32::WHITE,
+        knob_col,
     );
 }
 
@@ -10331,7 +10603,7 @@ fn render_playbar(
                 bar_w * frac,
                 shape,
                 accent,
-                Color32::from_rgba_unmultiplied(255, 255, 255, 42),
+                surface_tint(!is_light_color(muted), 44),
                 scale,
             );
 
@@ -10701,6 +10973,7 @@ mod tests {
                 Color32::WHITE,
                 0.0,
                 egui::Align::LEFT,
+                KaraokePaintStyle::default(),
             );
             render_wrapped_karaoke(
                 ui,
@@ -10711,7 +10984,26 @@ mod tests {
                 Color32::GRAY,
                 140.0,
                 egui::Align::Center,
+                KaraokePaintStyle::default(),
             );
+            for (idx, anim) in KaraokeAnimation::ALL.iter().enumerate() {
+                let st = KaraokePaintStyle {
+                    anim: *anim,
+                    time_secs: 0.75 + idx as f32 * 0.2,
+                    accent: Color32::from_rgb(110, 195, 255),
+                    scale: 1.0,
+                };
+                render_karaoke_line(
+                    ui,
+                    "Lyrics FX",
+                    0.6,
+                    FontId::proportional(12.0),
+                    Color32::GRAY,
+                    Color32::WHITE,
+                    egui::Align::Center,
+                    st,
+                );
+            }
         });
         assert!(!out.shapes.is_empty());
         out.textures_delta.clear();
@@ -10793,7 +11085,6 @@ mod tests {
             grain_tex: None,
             accent: Color32::WHITE,
             material: BackgroundMaterial::Solid,
-            border_alpha: 0,
             gooey_t: Some(0.35),
             gooey_idle_w: 190.0,
             scale: 1.0,
@@ -10805,7 +11096,14 @@ mod tests {
         );
         assert!(!gooey_mid.vertices.is_empty());
         assert!(!gooey_mid.indices.is_empty());
-        assert!(readable_brand_color(Color32::from_rgb(0, 120, 212)).g() > 140);
+        assert!(readable_brand_color_for_bg(Color32::from_rgb(0, 120, 212), false).g() > 140);
+        assert!(readable_brand_color_for_bg(Color32::from_rgb(245, 245, 250), true).r() < 160);
+        assert!(is_light_rgb([245, 242, 236]));
+        assert!(!is_light_rgb([16, 16, 20]));
+        assert_eq!(
+            contrast_fg(Color32::from_rgb(245, 245, 250)),
+            Color32::from_rgb(16, 18, 26)
+        );
         let (glass_fill, glass_border) = material_surface_colors(
             Color32::from_rgba_unmultiplied(12, 13, 18, 220),
             Color32::from_rgb(96, 175, 255),
@@ -10813,7 +11111,27 @@ mod tests {
             false,
         );
         assert!(glass_fill.a() >= 196);
-        assert!(glass_border >= 70);
+        assert_eq!(glass_border, 0);
+        let (notch_light, notch_border) = material_surface_colors(
+            Color32::from_rgba_unmultiplied(245, 238, 230, 240),
+            Color32::from_rgb(110, 195, 255),
+            BackgroundMaterial::FrostedGlass,
+            true,
+        );
+        let [nr, ng, _, _] = notch_light.to_srgba_unmultiplied();
+        assert!(nr >= 235 && ng >= 230);
+        assert_eq!(notch_border, 0);
+        let uv_mesh = build_notch_surface_mesh_uv(
+            Rect::from_min_size(Pos2::ZERO, Vec2::new(320.0, 180.0)),
+            10.0,
+            18,
+            Color32::WHITE,
+            Some((
+                TextureId::Managed(1),
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            )),
+        );
+        assert!(!uv_mesh.vertices.is_empty());
 
         let ctx = egui::Context::default();
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
