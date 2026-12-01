@@ -207,6 +207,22 @@ impl WaylandSettingsState {
         };
 
         let is_csd = self.decoration_mode == DecorationMode::Client;
+        let is_light = self.app.config.theme_mode == crate::config::ThemeMode::Light;
+        let (bar_bg, title_col, close_bg, close_fg) = if is_light {
+            (
+                egui::Color32::from_rgb(235, 238, 245),
+                egui::Color32::from_rgb(28, 32, 42),
+                egui::Color32::from_rgb(236, 198, 204),
+                egui::Color32::from_rgb(148, 32, 46),
+            )
+        } else {
+            (
+                egui::Color32::from_rgb(18, 20, 26),
+                egui::Color32::from_rgb(208, 214, 224),
+                egui::Color32::from_rgb(56, 32, 38),
+                egui::Color32::from_rgb(235, 238, 245),
+            )
+        };
         let mut csd_close_clicked = false;
         let app = &mut self.app;
         let full_output = self.egui_ctx.run_ui(raw_input, |ui| {
@@ -216,7 +232,7 @@ impl WaylandSettingsState {
                     .show_separator_line(false)
                     .frame(
                         egui::Frame::NONE
-                            .fill(egui::Color32::from_rgb(18, 20, 26))
+                            .fill(bar_bg)
                             .inner_margin(egui::Margin::symmetric(12, 4)),
                     )
                     .show(ui, |ui| {
@@ -225,7 +241,7 @@ impl WaylandSettingsState {
                                 egui::RichText::new(SETTINGS_WINDOW_TITLE)
                                     .size(12.0)
                                     .strong()
-                                    .color(egui::Color32::from_rgb(208, 214, 224)),
+                                    .color(title_col),
                             );
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
@@ -234,9 +250,10 @@ impl WaylandSettingsState {
                                         egui::RichText::new("X")
                                             .size(11.5)
                                             .strong()
-                                            .color(egui::Color32::from_rgb(235, 238, 245)),
+                                            .color(close_fg),
                                     )
-                                    .fill(egui::Color32::from_rgb(56, 32, 38))
+                                    .fill(close_bg)
+                                    .stroke(egui::Stroke::NONE)
                                     .corner_radius(6.0);
                                     if ui.add_sized([26.0, 20.0], close_btn).clicked() {
                                         csd_close_clicked = true;

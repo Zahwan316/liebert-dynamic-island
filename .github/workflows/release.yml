@@ -122,8 +122,21 @@ jobs:
           VERSION="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
           tar -C packaging/aur -czf "release-assets/liebert-dynamic-island-aur-${VERSION}.tar.gz" PKGBUILD .SRCINFO
 
+      - name: Generate release notes from CHANGELOG.md
+        run: |
+          VERSION="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
+          awk -v ver="$VERSION" '
+            $0 ~ "^## \\[" ver "\\]" { in_sec = 1 }
+            in_sec && /^## \[/ && $0 !~ "^## \\[" ver "\\]" { exit }
+            in_sec { print }
+          ' CHANGELOG.md > release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo "## Release v${VERSION}" > release-notes.md
+          fi
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          body_path: release-notes.md
           generate_release_notes: true
           files: release-assets/*

@@ -13,8 +13,9 @@ use crate::calendar_types::{
 };
 use crate::clock_light::{format_clock, is_valid_timezone};
 use crate::config::{
-    BackgroundMaterial, COMMON_TIMEZONES, Config, IdleDisplayMode, KaraokeLyricMode, SliderShape,
-    TRANSLATE_LANGUAGES, TaskbarFormat, TaskbarPosition, TextAlign,
+    BackgroundMaterial, COMMON_TIMEZONES, Config, IdleDisplayMode, KaraokeAnimation,
+    KaraokeLyricMode, SliderShape, TRANSLATE_LANGUAGES, TaskbarFormat, TaskbarPosition, TextAlign,
+    ThemeMode,
 };
 use crate::platform::light::{self as platform_light, InstalledFont};
 use crate::todo::TodoStore;
@@ -28,58 +29,137 @@ use crate::updater::{
 
 const EMBEDDED_CHANGELOG_MD: &str = include_str!("../../CHANGELOG.md");
 
-fn tab_overview_image(tab: SettingsTab) -> (&'static str, &'static [u8]) {
-    // One mascot-derived 256px thumbnail keeps every overview tiny and consistent.
-    let mascot = include_bytes!("../../assets/liebert-dynamic-island.png");
-    match tab {
-        SettingsTab::Appearance => ("overview-home", mascot),
-        SettingsTab::Lyrics => ("overview-lyrics", mascot),
-        SettingsTab::Features => ("overview-timer", mascot),
-        SettingsTab::Updates => ("overview-updates", mascot),
-        SettingsTab::System => ("overview-settings", mascot),
-        SettingsTab::Battery => ("overview-battery", mascot),
-        SettingsTab::Todo => ("overview-todo", mascot),
-        SettingsTab::Calendar => ("overview-calendar", mascot),
-        SettingsTab::About => ("overview-about", mascot),
+#[derive(Clone, Copy)]
+struct SettingsPalette {
+    is_light: bool,
+    panel_solid: Color32,
+    window_fill: Color32,
+    card_bg: Color32,
+    subcard_bg: Color32,
+    rail_bg_rgb: [u8; 3],
+    widget_inactive: Color32,
+    widget_hovered: Color32,
+    text: Color32,
+    text_strong: Color32,
+    muted: Color32,
+    subtle: Color32,
+    tint_rgb: [u8; 3],
+}
+
+impl SettingsPalette {
+    fn from_mode(is_light: bool) -> Self {
+        if is_light {
+            Self {
+                is_light: true,
+                panel_solid: Color32::from_rgb(242, 244, 249),
+                window_fill: Color32::from_rgb(250, 251, 254),
+                card_bg: Color32::from_rgba_unmultiplied(255, 255, 255, 240),
+                subcard_bg: Color32::from_rgb(233, 237, 245),
+                rail_bg_rgb: [255, 255, 255],
+                widget_inactive: Color32::from_rgb(228, 232, 241),
+                widget_hovered: Color32::from_rgb(214, 220, 233),
+                text: Color32::from_rgb(26, 30, 42),
+                text_strong: Color32::from_rgb(16, 18, 26),
+                muted: Color32::from_rgb(92, 100, 118),
+                subtle: Color32::from_rgb(120, 128, 145),
+                tint_rgb: [20, 26, 40],
+            }
+        } else {
+            Self {
+                is_light: false,
+                panel_solid: Color32::from_rgb(14, 15, 19),
+                window_fill: Color32::from_rgb(22, 24, 30),
+                card_bg: Color32::from_rgba_unmultiplied(19, 21, 28, 236),
+                subcard_bg: Color32::from_rgb(26, 28, 36),
+                rail_bg_rgb: [19, 20, 26],
+                widget_inactive: Color32::from_rgb(31, 33, 41),
+                widget_hovered: Color32::from_rgb(44, 47, 58),
+                text: Color32::from_rgb(232, 236, 244),
+                text_strong: Color32::WHITE,
+                muted: Color32::from_rgb(154, 160, 174),
+                subtle: Color32::from_rgb(138, 144, 158),
+                tint_rgb: [255, 255, 255],
+            }
+        }
+    }
+
+    fn of(ui: &egui::Ui) -> Self {
+        Self::from_mode(!ui.visuals().dark_mode)
+    }
+
+    fn tint(&self, alpha: u8) -> Color32 {
+        let [r, g, b] = self.tint_rgb;
+        let a = if self.is_light {
+            alpha.saturating_add(6)
+        } else {
+            alpha
+        };
+        Color32::from_rgba_unmultiplied(r, g, b, a)
+    }
+
+    fn contrast_on(&self, bg: Color32) -> Color32 {
+        let lum = 0.299 * f32::from(bg.r()) + 0.587 * f32::from(bg.g()) + 0.114 * f32::from(bg.b());
+        if lum >= 145.0 {
+            Color32::from_rgb(18, 22, 30)
+        } else {
+            Color32::WHITE
+        }
+    }
+
+    fn readable_accent(&self, accent: [u8; 3]) -> Color32 {
+        let lum = 0.299 * f32::from(accent[0])
+            + 0.587 * f32::from(accent[1])
+            + 0.114 * f32::from(accent[2]);
+        if self.is_light && lum > 150.0 {
+            let mix = ((lum - 135.0) / 120.0).clamp(0.25, 0.58);
+            Color32::from_rgb(
+                ((f32::from(accent[0]) * (1.0 - mix)) + 20.0 * mix).round() as u8,
+                ((f32::from(accent[1]) * (1.0 - mix)) + 26.0 * mix).round() as u8,
+                ((f32::from(accent[2]) * (1.0 - mix)) + 40.0 * mix).round() as u8,
+            )
+        } else {
+            Color32::from_rgb(accent[0], accent[1], accent[2])
+        }
     }
 }
 
+fn is_light_settings(config: &Config) -> bool {
+    config.theme_mode == ThemeMode::Light
+}
+
 fn setting_overview(ui: &mut egui::Ui, text: &str) {
-    ui.add(
-        egui::Label::new(
-            RichText::new(text)
-                .size(10.0)
-                .color(Color32::from_rgb(148, 154, 168)),
-        )
-        .wrap(),
-    );
+    let pal = SettingsPalette::of(ui);
+    ui.add(egui::Label::new(RichText::new(text).size(10.0).color(pal.muted)).wrap());
 }
 
 fn setting_field_header(ui: &mut egui::Ui, title: &str, desc: &str) {
+    let pal = SettingsPalette::of(ui);
     ui.add_space(4.0);
-    ui.label(
-        RichText::new(title)
-            .size(11.5)
-            .strong()
-            .color(Color32::from_rgb(232, 236, 244)),
-    );
+    ui.label(RichText::new(title).size(11.5).strong().color(pal.text));
     if !desc.is_empty() {
         setting_overview(ui, desc);
     }
 }
 
 fn setting_new_badge(ui: &mut egui::Ui, text: &str, color: Color32) {
+    let pal = SettingsPalette::of(ui);
+    let bg = Color32::from_rgba_unmultiplied(
+        color.r(),
+        color.g(),
+        color.b(),
+        if pal.is_light { 215 } else { 52 },
+    );
+    let fg = if pal.is_light {
+        pal.contrast_on(color)
+    } else {
+        Color32::WHITE
+    };
     egui::Frame::new()
-        .fill(Color32::from_rgba_unmultiplied(
-            color.r(),
-            color.g(),
-            color.b(),
-            42,
-        ))
+        .fill(bg)
         .corner_radius(CornerRadius::same(5))
         .inner_margin(egui::Margin::symmetric(5, 1))
         .show(ui, |ui| {
-            ui.label(RichText::new(text).size(8.5).strong().color(Color32::WHITE));
+            ui.label(RichText::new(text).size(8.5).strong().color(fg));
         });
 }
 
@@ -371,6 +451,39 @@ fn shared_settings_state() -> &'static Arc<Mutex<Option<DeferredSettingsState>>>
 
 pub(crate) fn settings_panel_fill(config: &Config) -> Color32 {
     let wayland_alpha = cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some();
+    if is_light_settings(config) {
+        return match config.background_material {
+            BackgroundMaterial::Solid => Color32::from_rgb(242, 244, 249),
+            BackgroundMaterial::Acrylic => {
+                if wayland_alpha {
+                    Color32::from_rgba_unmultiplied(240, 243, 249, 232)
+                } else {
+                    Color32::from_rgb(240, 243, 249)
+                }
+            }
+            BackgroundMaterial::FrostedGlass => {
+                if wayland_alpha {
+                    Color32::from_rgba_unmultiplied(238, 242, 250, 224)
+                } else {
+                    Color32::from_rgb(238, 242, 250)
+                }
+            }
+            BackgroundMaterial::LiquidGlass => {
+                if wayland_alpha {
+                    Color32::from_rgba_unmultiplied(236, 241, 250, 218)
+                } else {
+                    Color32::from_rgb(236, 241, 250)
+                }
+            }
+            BackgroundMaterial::Glassmorphism => {
+                if wayland_alpha {
+                    Color32::from_rgba_unmultiplied(238, 242, 250, 222)
+                } else {
+                    Color32::from_rgb(238, 242, 250)
+                }
+            }
+        };
+    }
     match config.background_material {
         BackgroundMaterial::Solid => Color32::from_rgb(14, 15, 19),
         BackgroundMaterial::Acrylic => {
@@ -408,6 +521,7 @@ fn paint_settings_material_backdrop(ui: &egui::Ui, config: &Config) {
     let rect = ui.max_rect().expand(10.0);
     let painter = ui.painter();
     let [ar, ag, ab] = config.accent_color;
+    let light = is_light_settings(config);
     match config.background_material {
         BackgroundMaterial::Solid => {}
         BackgroundMaterial::Acrylic => {
@@ -417,19 +531,24 @@ fn paint_settings_material_backdrop(ui: &egui::Ui, config: &Config) {
                     rect.top() + rect.height() * 0.18,
                 ),
                 rect.width() * 0.34,
-                Color32::from_rgba_unmultiplied(ar, ag, ab, 16),
+                Color32::from_rgba_unmultiplied(ar, ag, ab, if light { 22 } else { 16 }),
             );
-            // Subtle micro-stipple acrylic grain pattern.
-            let step = 16.0;
-            let mut y = rect.top() + 8.0;
+            // Coarse acrylic micro-grain (step=48) keeps CPU/vertex load tiny when maximized.
+            let step = 48.0;
+            let mut y = rect.top() + 12.0;
             let mut row = 0u32;
+            let dot_col = if light {
+                Color32::from_rgba_unmultiplied(24, 32, 48, 8)
+            } else {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 7)
+            };
             while y < rect.bottom() {
-                let mut x = rect.left() + if row.is_multiple_of(2) { 6.0 } else { 14.0 };
+                let mut x = rect.left() + if row.is_multiple_of(2) { 10.0 } else { 34.0 };
                 while x < rect.right() {
                     painter.rect_filled(
-                        Rect::from_min_size(Pos2::new(x, y), Vec2::splat(1.0)),
+                        Rect::from_min_size(Pos2::new(x, y), Vec2::splat(1.2)),
                         CornerRadius::ZERO,
-                        Color32::from_rgba_unmultiplied(255, 255, 255, 7),
+                        dot_col,
                     );
                     x += step;
                 }
@@ -445,7 +564,7 @@ fn paint_settings_material_backdrop(ui: &egui::Ui, config: &Config) {
             painter.rect_filled(
                 top_band,
                 CornerRadius::ZERO,
-                Color32::from_rgba_unmultiplied(210, 224, 248, 12),
+                Color32::from_rgba_unmultiplied(210, 224, 248, if light { 26 } else { 12 }),
             );
             painter.circle_filled(
                 Pos2::new(
@@ -454,12 +573,6 @@ fn paint_settings_material_backdrop(ui: &egui::Ui, config: &Config) {
                 ),
                 rect.width() * 0.30,
                 Color32::from_rgba_unmultiplied(ar, ag, ab, 18),
-            );
-            painter.rect_stroke(
-                rect.shrink(1.0),
-                CornerRadius::same(12),
-                Stroke::new(1.5, Color32::from_rgba_unmultiplied(255, 255, 255, 34)),
-                egui::StrokeKind::Inside,
             );
         }
         BackgroundMaterial::LiquidGlass => {
@@ -470,7 +583,7 @@ fn paint_settings_material_backdrop(ui: &egui::Ui, config: &Config) {
             painter.rect_filled(
                 top_sheen,
                 CornerRadius::ZERO,
-                Color32::from_rgba_unmultiplied(255, 255, 255, 16),
+                Color32::from_rgba_unmultiplied(255, 255, 255, if light { 40 } else { 16 }),
             );
             painter.circle_filled(
                 Pos2::new(rect.left() + rect.width() * 0.25, rect.top() + 18.0),
@@ -480,13 +593,7 @@ fn paint_settings_material_backdrop(ui: &egui::Ui, config: &Config) {
             painter.circle_filled(
                 Pos2::new(rect.right() - rect.width() * 0.22, rect.bottom() - 24.0),
                 rect.width() * 0.24,
-                Color32::from_rgba_unmultiplied(150, 200, 255, 16),
-            );
-            painter.rect_stroke(
-                rect.shrink(1.0),
-                CornerRadius::same(12),
-                Stroke::new(1.2, Color32::from_rgba_unmultiplied(255, 255, 255, 52)),
-                egui::StrokeKind::Inside,
+                Color32::from_rgba_unmultiplied(150, 200, 255, if light { 28 } else { 16 }),
             );
         }
         BackgroundMaterial::Glassmorphism => {
@@ -509,13 +616,11 @@ fn paint_settings_material_backdrop(ui: &egui::Ui, config: &Config) {
             painter.rect_filled(
                 rect,
                 CornerRadius::ZERO,
-                Color32::from_rgba_unmultiplied(10, 12, 18, 56),
-            );
-            painter.rect_stroke(
-                rect.shrink(1.0),
-                CornerRadius::same(12),
-                Stroke::new(1.2, Color32::from_rgba_unmultiplied(255, 255, 255, 64)),
-                egui::StrokeKind::Inside,
+                if light {
+                    Color32::from_rgba_unmultiplied(248, 250, 255, 42)
+                } else {
+                    Color32::from_rgba_unmultiplied(10, 12, 18, 56)
+                },
             );
         }
     }
@@ -530,13 +635,10 @@ fn bento_card(
     badge: Option<(&str, Color32)>,
     add_contents: impl FnOnce(&mut egui::Ui),
 ) {
+    let pal = SettingsPalette::of(ui);
     let w = width.max(160.0);
     let frame = egui::Frame::new()
-        .fill(Color32::from_rgba_unmultiplied(19, 21, 28, 236))
-        .stroke(Stroke::new(
-            1.0,
-            Color32::from_rgba_unmultiplied(255, 255, 255, 26),
-        ))
+        .fill(pal.card_bg)
         .corner_radius(CornerRadius::same(13))
         .inner_margin(egui::Margin::same(11));
     ui.allocate_ui_with_layout(
@@ -554,10 +656,15 @@ fn bento_card(
                     RichText::new(title)
                         .strong()
                         .size(12.5)
-                        .color(Color32::from_rgb(240, 242, 248)),
+                        .color(pal.text_strong),
                 );
                 if let Some((subtitle, badge_col)) = badge {
-                    ui.label(RichText::new(subtitle).size(10.0).color(badge_col).weak());
+                    let b_col = if pal.is_light {
+                        pal.readable_accent([badge_col.r(), badge_col.g(), badge_col.b()])
+                    } else {
+                        badge_col
+                    };
+                    ui.label(RichText::new(subtitle).size(10.0).color(b_col).weak());
                 }
                 ui.add_space(5.0);
                 add_contents(ui);
@@ -589,11 +696,11 @@ fn paint_settings_pill_bar(
     frac: f32,
     fill_col: Color32,
 ) {
+    let pal = SettingsPalette::of(ui);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width.max(24.0), height), Sense::hover());
     let r = (height * 0.5).ceil().clamp(1.0, 16.0) as u8;
     let cr = CornerRadius::same(r);
-    ui.painter()
-        .rect_filled(rect, cr, Color32::from_rgba_unmultiplied(255, 255, 255, 22));
+    ui.painter().rect_filled(rect, cr, pal.tint(22));
     let f = frac.clamp(0.0, 1.0);
     if f > 0.01 {
         let fw = (rect.width() * f).max(height.min(rect.width()));
@@ -612,27 +719,26 @@ fn pill_toggle_chip(
     accent: [u8; 3],
     min_size: Vec2,
 ) -> egui::Response {
+    let pal = SettingsPalette::of(ui);
     let [ar, ag, ab] = accent;
     let fill = if selected {
-        Color32::from_rgba_unmultiplied(ar, ag, ab, 64)
+        Color32::from_rgba_unmultiplied(ar, ag, ab, if pal.is_light { 220 } else { 64 })
     } else {
-        Color32::from_rgb(31, 33, 41)
-    };
-    let stroke = if selected {
-        Stroke::new(1.3, Color32::from_rgb(ar, ag, ab))
-    } else {
-        Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 20))
+        pal.widget_inactive
     };
     let text_col = if selected {
-        Color32::WHITE
+        if pal.is_light {
+            pal.contrast_on(Color32::from_rgb(ar, ag, ab))
+        } else {
+            Color32::WHITE
+        }
     } else {
-        Color32::from_rgb(180, 184, 196)
+        pal.muted
     };
     ui.add(
         egui::Button::new(RichText::new(label).color(text_col).size(11.5))
             .min_size(min_size)
             .fill(fill)
-            .stroke(stroke)
             .corner_radius(CornerRadius::same(9)),
     )
     .on_hover_cursor(CursorIcon::PointingHand)
@@ -664,17 +770,15 @@ fn render_settings_header_card(
     ui: &mut egui::Ui,
     main_w: f32,
     st: &mut SettingsBodyState<'_>,
-    accent_col: Color32,
+    _accent_col: Color32,
     ar: u8,
     ag: u8,
     ab: u8,
 ) {
+    let pal = SettingsPalette::of(ui);
+    let accent_c = Color32::from_rgb(ar, ag, ab);
     let header_frame = egui::Frame::new()
-        .fill(Color32::from_rgb(19, 20, 26))
-        .stroke(Stroke::new(
-            1.0,
-            Color32::from_rgba_unmultiplied(255, 255, 255, 16),
-        ))
+        .fill(pal.card_bg)
         .corner_radius(CornerRadius::same(13))
         .inner_margin(egui::Margin::symmetric(12, 8));
     header_frame.show(ui, |ui| {
@@ -688,38 +792,60 @@ fn render_settings_header_card(
                     RichText::new(st.tab.label())
                         .strong()
                         .size(15.0)
-                        .color(Color32::WHITE),
+                        .color(pal.text_strong),
                 );
                 ui.add(
-                    egui::Label::new(
-                        RichText::new(st.tab.subtitle())
-                            .size(10.5)
-                            .color(Color32::from_gray(148)),
-                    )
-                    .wrap(),
+                    egui::Label::new(RichText::new(st.tab.subtitle()).size(10.5).color(pal.muted))
+                        .wrap(),
                 );
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let test_fill = if pal.is_light {
+                    Color32::from_rgba_unmultiplied(ar, ag, ab, 215)
+                } else {
+                    Color32::from_rgba_unmultiplied(ar, ag, ab, 60)
+                };
+                let test_fg = if pal.is_light {
+                    pal.contrast_on(accent_c)
+                } else {
+                    Color32::WHITE
+                };
                 if ui
                     .add(
-                        egui::Button::new(
-                            RichText::new("Test Popup").size(11.0).color(Color32::WHITE),
-                        )
-                        .fill(Color32::from_rgba_unmultiplied(ar, ag, ab, 55))
-                        .stroke(Stroke::new(1.0, accent_col))
-                        .corner_radius(CornerRadius::same(9)),
+                        egui::Button::new(RichText::new("Test Popup").size(11.0).color(test_fg))
+                            .fill(test_fill)
+                            .corner_radius(CornerRadius::same(9)),
                     )
                     .on_hover_cursor(CursorIcon::PointingHand)
                     .clicked()
                 {
                     *st.test_notification_requested = true;
                 }
-                let (uri, bytes) = tab_overview_image(*st.tab);
-                ui.add(
-                    egui::Image::from_bytes(format!("{uri}-{}", st.tab.label()), bytes)
-                        .max_width((main_w * 0.28).clamp(90.0, 150.0))
-                        .max_height(52.0)
-                        .corner_radius(8.0),
+                let (badge_rect, _) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::hover());
+                ui.painter().rect_filled(
+                    badge_rect,
+                    CornerRadius::same(10),
+                    if pal.is_light {
+                        pal.subcard_bg
+                    } else {
+                        Color32::from_rgb(10, 10, 14)
+                    },
+                );
+                let eye_dir = ui
+                    .input(|i| i.pointer.hover_pos())
+                    .map(|p| {
+                        let d = p - badge_rect.center();
+                        Vec2::new(
+                            (d.x / 180.0).clamp(-1.0, 1.0),
+                            (d.y / 180.0).clamp(-1.0, 1.0),
+                        )
+                    })
+                    .unwrap_or(Vec2::ZERO);
+                paint_mascot(
+                    ui.painter(),
+                    Rect::from_center_size(badge_rect.center(), Vec2::splat(22.0)),
+                    eye_dir,
+                    pal.text_strong,
                 );
             });
         });
@@ -780,8 +906,9 @@ pub(crate) fn render_settings_tabs_body(ui: &mut egui::Ui, st: &mut SettingsBody
         *st.tab = tabs[next];
     }
 
+    let pal = SettingsPalette::of(ui);
     let [ar, ag, ab] = st.config.accent_color;
-    let accent_col = Color32::from_rgb(ar, ag, ab);
+    let accent_col = pal.readable_accent(st.config.accent_color);
     let avail_w = ui.available_width();
     let total_h = ui.available_height().max(240.0);
     let rail_alpha = match st.config.background_material {
@@ -791,20 +918,12 @@ pub(crate) fn render_settings_tabs_body(ui: &mut egui::Ui, st: &mut SettingsBody
         BackgroundMaterial::LiquidGlass => 206,
         BackgroundMaterial::Glassmorphism => 214,
     };
-    let rail_stroke_alpha = match st.config.background_material {
-        BackgroundMaterial::LiquidGlass => 50,
-        BackgroundMaterial::Glassmorphism => 66,
-        _ => 24,
-    };
-
+    let [rr, rg, rb] = pal.rail_bg_rgb;
+    let rail_fill = Color32::from_rgba_unmultiplied(rr, rg, rb, rail_alpha);
     if avail_w < 580.0 {
         // Compact responsive navigation strip for narrow Settings viewports.
         let nav_frame = egui::Frame::new()
-            .fill(Color32::from_rgba_unmultiplied(19, 20, 26, rail_alpha))
-            .stroke(Stroke::new(
-                1.0,
-                Color32::from_rgba_unmultiplied(255, 255, 255, rail_stroke_alpha),
-            ))
+            .fill(rail_fill)
             .corner_radius(CornerRadius::same(12))
             .inner_margin(egui::Margin::symmetric(8, 6));
         nav_frame.show(ui, |ui| {
@@ -845,11 +964,7 @@ pub(crate) fn render_settings_tabs_body(ui: &mut egui::Ui, st: &mut SettingsBody
         ui.spacing_mut().item_spacing.x = gap;
         // Left Dashboard Sidebar Rail.
         let rail_frame = egui::Frame::new()
-            .fill(Color32::from_rgba_unmultiplied(19, 20, 26, rail_alpha))
-            .stroke(Stroke::new(
-                1.0,
-                Color32::from_rgba_unmultiplied(255, 255, 255, rail_stroke_alpha),
-            ))
+            .fill(rail_fill)
             .corner_radius(CornerRadius::same(14))
             .inner_margin(egui::Margin::same(8));
         ui.allocate_ui_with_layout(
@@ -862,7 +977,7 @@ pub(crate) fn render_settings_tabs_body(ui: &mut egui::Ui, st: &mut SettingsBody
 
                     // Brand pill with live mini Mascot.
                     let brand_frame = egui::Frame::new()
-                        .fill(Color32::from_rgb(26, 28, 36))
+                        .fill(pal.subcard_bg)
                         .corner_radius(CornerRadius::same(11))
                         .inner_margin(egui::Margin::symmetric(8, 7));
                     brand_frame.show(ui, |ui| {
@@ -873,7 +988,11 @@ pub(crate) fn render_settings_tabs_body(ui: &mut egui::Ui, st: &mut SettingsBody
                             ui.painter().rect_filled(
                                 m_rect,
                                 CornerRadius::same(6),
-                                Color32::from_rgb(10, 10, 13),
+                                if pal.is_light {
+                                    pal.widget_inactive
+                                } else {
+                                    Color32::from_rgb(10, 10, 13)
+                                },
                             );
                             let eye_dir = ui
                                 .input(|i| i.pointer.hover_pos())
@@ -889,7 +1008,7 @@ pub(crate) fn render_settings_tabs_body(ui: &mut egui::Ui, st: &mut SettingsBody
                                 ui.painter(),
                                 Rect::from_center_size(m_rect.center(), Vec2::splat(16.0)),
                                 eye_dir,
-                                Color32::WHITE,
+                                pal.text_strong,
                             );
                             ui.vertical(|ui| {
                                 ui.spacing_mut().item_spacing.y = 0.0;
@@ -897,13 +1016,9 @@ pub(crate) fn render_settings_tabs_body(ui: &mut egui::Ui, st: &mut SettingsBody
                                     RichText::new("Liebert")
                                         .strong()
                                         .size(12.0)
-                                        .color(Color32::WHITE),
+                                        .color(pal.text_strong),
                                 );
-                                ui.label(
-                                    RichText::new("Dashboard")
-                                        .size(9.5)
-                                        .color(Color32::from_gray(145)),
-                                );
+                                ui.label(RichText::new("Dashboard").size(9.5).color(pal.muted));
                             });
                         });
                     });
@@ -922,9 +1037,14 @@ pub(crate) fn render_settings_tabs_body(ui: &mut egui::Ui, st: &mut SettingsBody
                                     ui.allocate_exact_size(Vec2::new(row_w, 29.0), Sense::click());
                                 let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
                                 let fill = if selected {
-                                    Color32::from_rgba_unmultiplied(ar, ag, ab, 48)
+                                    Color32::from_rgba_unmultiplied(
+                                        ar,
+                                        ag,
+                                        ab,
+                                        if pal.is_light { 38 } else { 48 },
+                                    )
                                 } else if resp.hovered() {
-                                    Color32::from_rgba_unmultiplied(255, 255, 255, 14)
+                                    pal.tint(14)
                                 } else {
                                     Color32::TRANSPARENT
                                 };
@@ -940,21 +1060,13 @@ pub(crate) fn render_settings_tabs_body(ui: &mut egui::Ui, st: &mut SettingsBody
                                         accent_col,
                                     );
                                 }
-                                let icon_col = if selected {
-                                    accent_col
-                                } else {
-                                    Color32::from_gray(150)
-                                };
+                                let icon_col = if selected { accent_col } else { pal.muted };
                                 let icon_rect = Rect::from_center_size(
                                     Pos2::new(rect.left() + 18.0, rect.center().y),
                                     Vec2::splat(12.0),
                                 );
                                 paint_icon(ui.painter(), icon_rect, tab.icon(), icon_col);
-                                let text_col = if selected {
-                                    Color32::WHITE
-                                } else {
-                                    Color32::from_gray(185)
-                                };
+                                let text_col = if selected { pal.text_strong } else { pal.muted };
                                 ui.painter().text(
                                     Pos2::new(rect.left() + 32.0, rect.center().y),
                                     egui::Align2::LEFT_CENTER,
@@ -975,16 +1087,12 @@ pub(crate) fn render_settings_tabs_body(ui: &mut egui::Ui, st: &mut SettingsBody
                             "Mode: Floating"
                         };
                         egui::Frame::new()
-                            .fill(Color32::from_rgb(26, 28, 36))
+                            .fill(pal.subcard_bg)
                             .corner_radius(CornerRadius::same(10))
                             .inner_margin(egui::Margin::symmetric(8, 6))
                             .show(ui, |ui| {
                                 ui.set_min_width(sidebar_w - 34.0);
-                                ui.label(
-                                    RichText::new(mode_str)
-                                        .size(10.0)
-                                        .color(Color32::from_gray(190)),
-                                );
+                                ui.label(RichText::new(mode_str).size(10.0).color(pal.muted));
                                 let (preview, tz_lbl) = format_clock(
                                     chrono::Utc::now(),
                                     &st.config.clock_timezone,
@@ -1131,7 +1239,7 @@ pub fn render_settings_viewport(ctx: &egui::Context, st: SettingsWindowState<'_>
                 ds.dirty_from_ui = true;
             }
 
-            apply_settings_theme(ui, ds.config.accent_color);
+            apply_settings_theme(ui, ds.config.accent_color, is_light_settings(&ds.config));
             let panel_frame = egui::Frame::new()
                 .fill(settings_panel_fill(&ds.config))
                 .inner_margin(egui::Margin::same(10));
@@ -1274,7 +1382,11 @@ impl StandaloneSettingsApp {
     }
 
     pub fn render_ui(&mut self, ui: &mut egui::Ui) {
-        apply_settings_theme(ui, self.config.accent_color);
+        apply_settings_theme(
+            ui,
+            self.config.accent_color,
+            is_light_settings(&self.config),
+        );
         let panel_frame = egui::Frame::new()
             .fill(settings_panel_fill(&self.config))
             .inner_margin(egui::Margin::same(10));
@@ -1709,46 +1821,81 @@ fn render_display_tab(
                     );
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        ui.label("Mode:");
+                        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+                            let selected = config.theme_mode == mode;
+                            if pill_toggle_chip(
+                                ui,
+                                mode.label(),
+                                selected,
+                                accent,
+                                Vec2::new(62.0, 23.0),
+                            )
+                            .clicked()
+                                && !selected
+                            {
+                                config.apply_theme_mode(mode);
+                                changed = true;
+                            }
+                        }
+                    });
+                    setting_overview(
+                        ui,
+                        "Switch the island between dark and light palettes; presets below follow the active mode.",
+                    );
+                    let pal = SettingsPalette::of(ui);
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
                         ui.label("Theme:");
+                        let active_mode = config.theme_mode;
                         let current_preset = config.matching_preset();
                         let selected_label = current_preset.map_or("Custom", |p| p.name);
                         let selected_accent =
                             current_preset.map_or(config.accent_color, |p| p.accent_color);
-                        let sel_sw = Color32::from_rgb(
-                            selected_accent[0],
-                            selected_accent[1],
-                            selected_accent[2],
-                        );
+                        let sel_sw = pal.readable_accent(selected_accent);
+                        let mut clicked_preset: Option<&'static str> = None;
                         egui::ComboBox::from_id_salt("theme_preset_select")
                             .width((ui.available_width() - 6.0).clamp(120.0, 220.0))
                             .selected_text(
                                 RichText::new(format!("●  {selected_label}")).color(sel_sw),
                             )
                             .show_ui(ui, |ui| {
-                                for preset in crate::config::THEME_PRESETS {
+                                for preset in crate::config::THEME_PRESETS
+                                    .iter()
+                                    .filter(|p| p.mode == active_mode)
+                                {
                                     let is_sel = current_preset.is_some_and(|p| p.id == preset.id);
                                     let sw = Color32::from_rgb(
                                         preset.accent_color[0],
                                         preset.accent_color[1],
                                         preset.accent_color[2],
                                     );
+                                    let txt_col = if pal.is_light {
+                                        pal.readable_accent(preset.accent_color)
+                                    } else {
+                                        sw
+                                    };
                                     let txt = if is_sel {
                                         RichText::new(format!("●  {}", preset.name))
                                             .strong()
-                                            .color(sw)
+                                            .color(txt_col)
                                     } else {
-                                        RichText::new(format!("●  {}", preset.name)).color(sw)
+                                        RichText::new(format!("●  {}", preset.name)).color(txt_col)
                                     };
                                     if ui.selectable_label(is_sel, txt).clicked() {
-                                        config.apply_preset(preset.id);
-                                        changed = true;
+                                        clicked_preset = Some(preset.id);
                                     }
                                 }
                             });
+                        if let Some(id) = clicked_preset {
+                            config.apply_preset(id);
+                            changed = true;
+                        }
                     });
                     setting_overview(
                         ui,
-                        "Coordinated color presets updating background, accent, and typography together.",
+                        "Coordinated game, ColorHunt, and classic palettes with matching background, accent, and text colors.",
                     );
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
@@ -1777,6 +1924,93 @@ fn render_display_tab(
                         ui,
                         "Customize base background tint, active highlight accent, and foreground text color.",
                     );
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("Custom Presets").size(11.0).color(pal.muted));
+                    let name_id = ui.make_persistent_id("custom_theme_name_input");
+                    let mut theme_name =
+                        ui.data(|d| d.get_temp::<String>(name_id).unwrap_or_default());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut theme_name)
+                                .hint_text("My theme name")
+                                .desired_width((ui.available_width() - 96.0).clamp(90.0, 180.0)),
+                        );
+                        if ui.button("Save Preset").clicked() {
+                            let final_name = if theme_name.trim().is_empty() {
+                                format!("Custom {}", config.custom_themes.len() + 1)
+                            } else {
+                                theme_name.trim().to_owned()
+                            };
+                            config.save_custom_theme(&final_name);
+                            theme_name.clear();
+                            changed = true;
+                        }
+                    });
+                    ui.data_mut(|d| d.insert_temp(name_id, theme_name));
+                    let mut apply_custom: Option<usize> = None;
+                    let mut delete_custom: Option<usize> = None;
+                    for (idx, theme) in config.custom_themes.iter().enumerate() {
+                        egui::Frame::new()
+                            .fill(pal.tint(10))
+                            .corner_radius(CornerRadius::same(8))
+                            .inner_margin(egui::Margin::symmetric(7, 4))
+                            .show(ui, |ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 5.0;
+                                    for c in [
+                                        Color32::from_rgb(
+                                            theme.bg_color[0],
+                                            theme.bg_color[1],
+                                            theme.bg_color[2],
+                                        ),
+                                        Color32::from_rgb(
+                                            theme.accent_color[0],
+                                            theme.accent_color[1],
+                                            theme.accent_color[2],
+                                        ),
+                                        Color32::from_rgb(
+                                            theme.text_color[0],
+                                            theme.text_color[1],
+                                            theme.text_color[2],
+                                        ),
+                                    ] {
+                                        let (sw_r, _) = ui
+                                            .allocate_exact_size(Vec2::splat(9.0), Sense::hover());
+                                        ui.painter().rect_filled(sw_r, CornerRadius::same(3), c);
+                                    }
+                                    ui.label(
+                                        RichText::new(&theme.name)
+                                            .size(11.0)
+                                            .strong()
+                                            .color(pal.text),
+                                    );
+                                    ui.label(
+                                        RichText::new(theme.mode.label())
+                                            .size(9.5)
+                                            .color(pal.muted),
+                                    );
+                                    if ui.small_button("Apply").clicked() {
+                                        apply_custom = Some(idx);
+                                    }
+                                    if ui.small_button("Delete").clicked() {
+                                        delete_custom = Some(idx);
+                                    }
+                                });
+                            });
+                        ui.add_space(3.0);
+                    }
+                    if let Some(idx) = apply_custom {
+                        config.apply_custom_theme(idx);
+                        changed = true;
+                    }
+                    if let Some(idx) = delete_custom {
+                        config.custom_themes.remove(idx);
+                        changed = true;
+                    }
+                    setting_overview(
+                        ui,
+                        "Save the current background, accent, and text colors as your own preset, then reapply or delete it anytime.",
+                    );
                     setting_field_header(
                         ui,
                         "Background Opacity",
@@ -1788,18 +2022,6 @@ fn render_display_tab(
                     setting_overview(
                         ui,
                         "Opacity alpha (60-255) of the island pill surface fill.",
-                    );
-                    setting_field_header(
-                        ui,
-                        "Border Opacity",
-                        "Subtlety of the outer glass rim stroke.",
-                    );
-                    changed |= ui
-                        .add(egui::Slider::new(&mut config.border_alpha, 0..=160))
-                        .changed();
-                    setting_overview(
-                        ui,
-                        "Brightness/alpha of the subtle luminous outer border stroke.",
                     );
                 },
             );
@@ -1837,8 +2059,9 @@ fn render_display_tab(
                         ui,
                         "Horizontal justification for synced lyrics and multi-line cards (headers stay balanced).",
                     );
+                    let pal = SettingsPalette::of(ui);
                     ui.add_space(6.0);
-                    ui.label(RichText::new("Device Font").size(11.0).color(Color32::GRAY));
+                    ui.label(RichText::new("Device Font").size(11.0).color(pal.muted));
                     ui.add(
                         egui::TextEdit::singleline(font_search)
                             .hint_text("Filter fonts...")
@@ -1900,30 +2123,42 @@ fn render_display_tab(
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(5.0, 5.0);
                 setting_new_badge(ui, &slider_badge, accent_col);
+                let pal = SettingsPalette::of(ui);
+                let shape_accent = pal.readable_accent(accent);
                 for shape in SliderShape::ALL {
                     let selected = config.slider_shape == shape;
                     let (rect, resp) =
                         ui.allocate_exact_size(Vec2::new(72.0, 24.0), Sense::click());
                     let fill = if selected {
-                        Color32::from_rgba_unmultiplied(accent[0], accent[1], accent[2], 64)
+                        Color32::from_rgba_unmultiplied(
+                            accent[0],
+                            accent[1],
+                            accent[2],
+                            if pal.is_light { 215 } else { 64 },
+                        )
                     } else if resp.hovered() {
-                        Color32::from_rgba_unmultiplied(255, 255, 255, 18)
+                        pal.tint(18)
                     } else {
-                        Color32::from_rgba_unmultiplied(255, 255, 255, 8)
+                        pal.tint(8)
                     };
                     ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
                     let preview = Rect::from_center_size(
                         Pos2::new(rect.left() + 11.0, rect.center().y),
                         Vec2::splat(14.0),
                     );
+                    let sel_fg = if pal.is_light {
+                        pal.contrast_on(accent_col)
+                    } else {
+                        Color32::WHITE
+                    };
                     paint_slider_shape(
                         ui.painter(),
                         preview,
                         shape,
                         if selected {
-                            accent_col
+                            if pal.is_light { sel_fg } else { shape_accent }
                         } else {
-                            Color32::from_gray(190)
+                            pal.muted
                         },
                     );
                     ui.painter().text(
@@ -1931,11 +2166,7 @@ fn render_display_tab(
                         Align2::LEFT_CENTER,
                         shape.label(),
                         FontId::proportional(9.5),
-                        if selected {
-                            Color32::WHITE
-                        } else {
-                            Color32::from_gray(185)
-                        },
+                        if selected { sel_fg } else { pal.muted },
                     );
                     if resp.clicked() && !selected {
                         config.slider_shape = shape;
@@ -2025,12 +2256,9 @@ fn render_lyrics_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
                         ui,
                         "Emphasize the active line synced with playback and soften upcoming lines.",
                     );
+                    let pal = SettingsPalette::of(ui);
                     ui.add_space(4.0);
-                    ui.label(
-                        RichText::new("Karaoke Mode")
-                            .size(11.0)
-                            .color(Color32::GRAY),
-                    );
+                    ui.label(RichText::new("Karaoke Mode").size(11.0).color(pal.muted));
                     ui.add_enabled_ui(config.karaoke_lyrics, |ui| {
                         let combo_w = (ui.available_width() - 8.0).clamp(120.0, 220.0);
                         egui::ComboBox::from_id_salt("karaoke_lyric_mode")
@@ -2058,6 +2286,37 @@ fn render_lyrics_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
                     setting_overview(
                         ui,
                         "Pick which line receives active karaoke glow: Original script, Romaji, or Translation.",
+                    );
+                    let pal = SettingsPalette::of(ui);
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new("Karaoke Animation")
+                            .size(11.0)
+                            .color(pal.muted),
+                    );
+                    ui.add_enabled_ui(config.karaoke_lyrics, |ui| {
+                        let combo_w = (ui.available_width() - 8.0).clamp(120.0, 220.0);
+                        egui::ComboBox::from_id_salt("karaoke_animation")
+                            .width(combo_w)
+                            .selected_text(config.karaoke_animation.label())
+                            .show_ui(ui, |ui| {
+                                for anim in KaraokeAnimation::ALL {
+                                    if ui
+                                        .selectable_value(
+                                            &mut config.karaoke_animation,
+                                            anim,
+                                            anim.label(),
+                                        )
+                                        .changed()
+                                    {
+                                        changed = true;
+                                    }
+                                }
+                            });
+                    });
+                    setting_overview(
+                        ui,
+                        "Ten highlight styles: wipe, neon pulse, rainbow, bounce, wave, shake, fire, ice, gold, and ghost.",
                     );
                 });
             }
@@ -2414,13 +2673,14 @@ fn render_updates_tab(
                 {
                     *check_update_requested = true;
                 }
+                let pal = SettingsPalette::of(ui);
                 if let Some(info) = &update_ui.available
                     && ui
                         .add_enabled(
                             !update_ui.installing,
                             egui::Button::new(
                                 RichText::new(format!("Update to v{}", info.version))
-                                    .color(Color32::WHITE)
+                                    .color(pal.contrast_on(accent_col))
                                     .strong(),
                             )
                             .fill(accent_col),
@@ -2439,11 +2699,12 @@ fn render_updates_tab(
                 }
             });
             ui.add_space(3.0);
+            let st_pal = SettingsPalette::of(ui);
             ui.add(
                 egui::Label::new(
                     RichText::new(&update_ui.status)
                         .size(10.5)
-                        .color(Color32::from_rgb(198, 206, 222)),
+                        .color(st_pal.muted),
                 )
                 .wrap(),
             );
@@ -2545,10 +2806,11 @@ fn render_todo_tab(
             });
             ui.add_space(4.0);
 
+            let pal = SettingsPalette::of(ui);
             let mut toggle_id = None;
             let mut remove_id = None;
             if todos.items.is_empty() {
-                ui.label(RichText::new("No tasks yet.").color(Color32::GRAY));
+                ui.label(RichText::new("No tasks yet.").color(pal.muted));
             }
             for (idx, item) in todos.items.iter().enumerate() {
                 let done_green = Color32::from_rgb(96, 186, 150);
@@ -2563,21 +2825,7 @@ fn render_todo_tab(
                     Color32::from_rgb(accent[0], accent[1], accent[2])
                 };
                 egui::Frame::new()
-                    .fill(Color32::from_rgba_unmultiplied(
-                        255,
-                        255,
-                        255,
-                        if item.done { 8 } else { 15 },
-                    ))
-                    .stroke(Stroke::new(
-                        1.0,
-                        Color32::from_rgba_unmultiplied(
-                            255,
-                            255,
-                            255,
-                            if item.done { 14 } else { 24 },
-                        ),
-                    ))
+                    .fill(pal.tint(if item.done { 8 } else { 15 }))
                     .corner_radius(CornerRadius::same(9))
                     .inner_margin(egui::Margin::symmetric(8, 5))
                     .show(ui, |ui| {
@@ -2588,11 +2836,9 @@ fn render_todo_tab(
                                 .rect_filled(bar_r, CornerRadius::same(2), stripe);
                             let mut item_done = item.done;
                             let txt = if item.done {
-                                RichText::new(&item.text)
-                                    .color(Color32::from_gray(155))
-                                    .strikethrough()
+                                RichText::new(&item.text).color(pal.muted).strikethrough()
                             } else {
-                                RichText::new(&item.text).strong().color(Color32::WHITE)
+                                RichText::new(&item.text).strong().color(pal.text_strong)
                             };
                             if ui
                                 .push_id(("settings_todo", item.id, idx), |ui| {
@@ -2611,8 +2857,8 @@ fn render_todo_tab(
                                         IconKind::Close,
                                         Vec2::splat(22.0),
                                         11.0,
-                                        Color32::from_gray(200),
-                                        Color32::from_rgba_unmultiplied(255, 255, 255, 14),
+                                        pal.muted,
+                                        pal.tint(14),
                                         CornerRadius::same(6),
                                     )
                                     .on_hover_text("Remove task")
@@ -2666,22 +2912,43 @@ fn render_todo_tab(
     dirty
 }
 
-pub(crate) fn apply_settings_theme(ui: &mut egui::Ui, accent: [u8; 3]) {
+pub(crate) fn apply_settings_theme(ui: &mut egui::Ui, accent: [u8; 3], is_light: bool) {
+    let pal = SettingsPalette::from_mode(is_light);
     let style = ui.style_mut();
-    style.visuals = egui::Visuals::dark();
-    style.visuals.panel_fill = Color32::from_rgb(14, 15, 19);
-    style.visuals.window_fill = Color32::from_rgb(22, 24, 30);
-    style.visuals.widgets.inactive.bg_fill = Color32::from_rgb(31, 33, 41);
-    style.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(31, 33, 41);
+    style.visuals = if is_light {
+        egui::Visuals::light()
+    } else {
+        egui::Visuals::dark()
+    };
+    style.visuals.override_text_color = Some(pal.text);
+    style.visuals.panel_fill = pal.panel_solid;
+    style.visuals.window_fill = pal.window_fill;
+    style.visuals.widgets.inactive.bg_fill = pal.widget_inactive;
+    style.visuals.widgets.inactive.weak_bg_fill = pal.widget_inactive;
     style.visuals.widgets.inactive.corner_radius = CornerRadius::same(8);
-    style.visuals.widgets.hovered.bg_fill = Color32::from_rgb(44, 47, 58);
-    style.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(44, 47, 58);
+    style.visuals.widgets.hovered.bg_fill = pal.widget_hovered;
+    style.visuals.widgets.hovered.weak_bg_fill = pal.widget_hovered;
     style.visuals.widgets.hovered.corner_radius = CornerRadius::same(8);
+    style.visuals.widgets.active.bg_fill = pal.widget_hovered;
+    style.visuals.widgets.active.weak_bg_fill = pal.widget_hovered;
     style.visuals.widgets.active.corner_radius = CornerRadius::same(8);
-    style.visuals.selection.bg_fill =
-        Color32::from_rgba_unmultiplied(accent[0], accent[1], accent[2], 175);
-    style.visuals.selection.stroke =
-        Stroke::new(1.0, Color32::from_rgb(accent[0], accent[1], accent[2]));
+    style.visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(
+        accent[0],
+        accent[1],
+        accent[2],
+        if is_light { 125 } else { 175 },
+    );
+    style.visuals.selection.stroke = Stroke::NONE;
+    style.visuals.window_stroke = Stroke::NONE;
+    for widget in [
+        &mut style.visuals.widgets.noninteractive,
+        &mut style.visuals.widgets.inactive,
+        &mut style.visuals.widgets.hovered,
+        &mut style.visuals.widgets.active,
+        &mut style.visuals.widgets.open,
+    ] {
+        widget.bg_stroke = Stroke::NONE;
+    }
     style.spacing.item_spacing = egui::vec2(6.0, 4.0);
 }
 
@@ -2826,14 +3093,16 @@ fn render_calendar_tab(ui: &mut egui::Ui, st: &mut SettingsBodyState<'_>) {
         "Upcoming Events",
         None,
         |ui| {
+            let pal = SettingsPalette::of(ui);
+            let cal_acc = pal.readable_accent(accent);
             let now_utc = chrono::Utc::now().timestamp();
             let upcoming = upcoming_events(st.calendar_events, now_utc, 8);
             if upcoming.is_empty() {
-                ui.label(RichText::new("No upcoming events loaded.").color(Color32::GRAY));
+                ui.label(RichText::new("No upcoming events loaded.").color(pal.muted));
             } else {
                 for ev in upcoming {
                     egui::Frame::new()
-                        .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 10))
+                        .fill(pal.tint(10))
                         .corner_radius(CornerRadius::same(8))
                         .inner_margin(egui::Margin::symmetric(8, 4))
                         .show(ui, |ui| {
@@ -2842,7 +3111,7 @@ fn render_calendar_tab(ui: &mut egui::Ui, st: &mut SettingsBodyState<'_>) {
                                     RichText::new(format_local_time(ev.start_utc))
                                         .monospace()
                                         .strong()
-                                        .color(accent_col),
+                                        .color(cal_acc),
                                 );
                                 ui.label(&ev.summary);
                                 ui.with_layout(
@@ -2855,7 +3124,7 @@ fn render_calendar_tab(ui: &mut egui::Ui, st: &mut SettingsBodyState<'_>) {
                                                 now_utc,
                                             ))
                                             .small()
-                                            .color(Color32::GRAY),
+                                            .color(pal.muted),
                                         );
                                     },
                                 );
@@ -3057,13 +3326,14 @@ fn render_battery_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 "Device Battery",
                 status_badge,
                 |ui| {
+                    let pal = SettingsPalette::of(ui);
                     if let Some(bat) = battery {
                         ui.label(
                             RichText::new(format!("{}%", bat.percent))
                                 .size(22.0)
                                 .strong()
                                 .monospace()
-                                .color(Color32::WHITE),
+                                .color(pal.text_strong),
                         );
                         paint_settings_pill_bar(
                             ui,
@@ -3077,19 +3347,19 @@ fn render_battery_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                             ui.label(
                                 RichText::new(format!("{} remaining", format_remaining(rem)))
                                     .small()
-                                    .color(Color32::GRAY),
+                                    .color(pal.muted),
                             );
                         }
                     } else {
                         ui.label(
                             RichText::new("No battery detected")
                                 .size(13.0)
-                                .color(Color32::GRAY),
+                                .color(pal.muted),
                         );
                         ui.label(
                             RichText::new("Desktop PC or unsupported power_supply device.")
                                 .small()
-                                .color(Color32::from_gray(130)),
+                                .color(pal.subtle),
                         );
                     }
                 },
@@ -3171,8 +3441,9 @@ fn render_about_tab(
     config: &Config,
     about_changelogs: &mut AboutChangelogState,
 ) {
+    let pal = SettingsPalette::of(ui);
     let accent = config.accent_color;
-    let accent_col = Color32::from_rgb(accent[0], accent[1], accent[2]);
+    let accent_col = pal.readable_accent(accent);
     let version = concat!("v", env!("CARGO_PKG_VERSION"));
     let repo_url = "https://github.com/Zahwan316/liebert-dynamic-island";
     let gap = 8.0;
@@ -3188,8 +3459,15 @@ fn render_about_tab(
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
                 let (m_rect, _) = ui.allocate_exact_size(Vec2::splat(46.0), Sense::hover());
-                ui.painter()
-                    .rect_filled(m_rect, CornerRadius::same(12), Color32::from_rgb(10, 10, 14));
+                ui.painter().rect_filled(
+                    m_rect,
+                    CornerRadius::same(12),
+                    if pal.is_light {
+                        pal.subcard_bg
+                    } else {
+                        Color32::from_rgb(10, 10, 14)
+                    },
+                );
                 let eye_dir = ui
                     .input(|i| i.pointer.hover_pos())
                     .map(|p| {
@@ -3204,7 +3482,7 @@ fn render_about_tab(
                     ui.painter(),
                     Rect::from_center_size(m_rect.center(), Vec2::splat(32.0)),
                     eye_dir,
-                    Color32::WHITE,
+                    pal.text_strong,
                 );
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 3.0;
@@ -3212,7 +3490,7 @@ fn render_about_tab(
                         RichText::new("Lightweight Native Rust Overlay (Windows & Linux)")
                             .strong()
                             .size(13.0)
-                            .color(Color32::WHITE),
+                            .color(pal.text_strong),
                     );
                     ui.add(
                         egui::Label::new(
@@ -3220,21 +3498,13 @@ fn render_about_tab(
                                 "Version {version}  •  Created by Zahwan316  •  License GPL-3.0-or-later"
                             ))
                             .size(11.5)
-                            .color(Color32::from_gray(195)),
+                            .color(pal.text),
                         )
                         .wrap(),
                     );
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(
-                            RichText::new("Repository:")
-                                .size(11.0)
-                                .color(Color32::GRAY),
-                        );
-                        ui.label(
-                            RichText::new(repo_url)
-                                .size(11.0)
-                                .color(accent_col),
-                        );
+                        ui.label(RichText::new("Repository:").size(11.0).color(pal.muted));
+                        ui.label(RichText::new(repo_url).size(11.0).color(accent_col));
                         if ui.small_button("Copy URL").clicked() {
                             ui.ctx().copy_text(repo_url.to_owned());
                         }
@@ -3259,12 +3529,15 @@ fn render_about_tab(
                 for name in ["Zahwan316", "Gjenius20 / Zjen"] {
                     egui::Frame::new()
                         .fill(Color32::from_rgba_unmultiplied(
-                            accent[0], accent[1], accent[2], 34,
+                            accent[0],
+                            accent[1],
+                            accent[2],
+                            if pal.is_light { 42 } else { 34 },
                         ))
                         .corner_radius(CornerRadius::same(8))
                         .inner_margin(egui::Margin::symmetric(9, 4))
                         .show(ui, |ui| {
-                            ui.label(RichText::new(name).size(11.0).color(Color32::WHITE));
+                            ui.label(RichText::new(name).size(11.0).color(pal.text_strong));
                         });
                 }
             });
@@ -3284,7 +3557,7 @@ fn render_about_tab(
     bento_card(
         ui,
         ui.available_width(),
-        220.0,
+        480.0,
         accent,
         "Changelogs",
         Some((&changelog_badge, Color32::from_rgb(96, 186, 150))),
@@ -3351,20 +3624,15 @@ fn render_about_tab(
 
             egui::ScrollArea::vertical()
                 .id_salt("about_changelogs_scroll")
-                .max_height(240.0)
+                .min_scrolled_height(460.0)
+                .max_height(480.0)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     for idx in shown_range {
                         let rel = &releases[idx];
                         let is_latest = idx == 0;
-                        let frame_stroke = if is_latest {
-                            Color32::from_rgba_unmultiplied(accent[0], accent[1], accent[2], 70)
-                        } else {
-                            Color32::from_rgba_unmultiplied(255, 255, 255, 16)
-                        };
                         egui::Frame::new()
-                            .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 10))
-                            .stroke(Stroke::new(1.0, frame_stroke))
+                            .fill(pal.tint(10))
                             .corner_radius(CornerRadius::same(10))
                             .inner_margin(egui::Margin::symmetric(10, 8))
                             .show(ui, |ui| {
@@ -3377,12 +3645,17 @@ fn render_about_tab(
                                             .color(if is_latest {
                                                 accent_col
                                             } else {
-                                                Color32::WHITE
+                                                pal.text_strong
                                             }),
                                     );
                                     if is_latest {
                                         egui::Frame::new()
-                                            .fill(Color32::from_rgba_unmultiplied(96, 186, 150, 38))
+                                            .fill(Color32::from_rgba_unmultiplied(
+                                                96,
+                                                186,
+                                                150,
+                                                if pal.is_light { 58 } else { 38 },
+                                            ))
                                             .corner_radius(CornerRadius::same(6))
                                             .inner_margin(egui::Margin::symmetric(6, 1))
                                             .show(ui, |ui| {
@@ -3390,7 +3663,11 @@ fn render_about_tab(
                                                     RichText::new("Latest")
                                                         .size(9.5)
                                                         .strong()
-                                                        .color(Color32::from_rgb(120, 224, 176)),
+                                                        .color(if pal.is_light {
+                                                            Color32::from_rgb(22, 118, 78)
+                                                        } else {
+                                                            Color32::from_rgb(120, 224, 176)
+                                                        }),
                                                 );
                                             });
                                     }
@@ -3401,7 +3678,7 @@ fn render_about_tab(
                                                 ui.label(
                                                     RichText::new(&rel.date)
                                                         .size(10.0)
-                                                        .color(Color32::from_gray(155)),
+                                                        .color(pal.muted),
                                                 );
                                             },
                                         );
@@ -3416,12 +3693,22 @@ fn render_about_tab(
                                             ui.add_space(3.0);
                                         }
                                         last_sec = item.section.as_str();
-                                        let sec_col = match item.section.as_str() {
-                                            "Added" => Color32::from_rgb(112, 212, 162),
-                                            "Fixed" => Color32::from_rgb(245, 188, 114),
-                                            "Changed" => Color32::from_rgb(138, 204, 255),
-                                            "Measured" => Color32::from_rgb(186, 164, 245),
-                                            _ => accent_col,
+                                        let sec_col = if pal.is_light {
+                                            match item.section.as_str() {
+                                                "Added" => Color32::from_rgb(24, 128, 82),
+                                                "Fixed" => Color32::from_rgb(176, 102, 22),
+                                                "Changed" => Color32::from_rgb(32, 104, 188),
+                                                "Measured" => Color32::from_rgb(108, 72, 184),
+                                                _ => accent_col,
+                                            }
+                                        } else {
+                                            match item.section.as_str() {
+                                                "Added" => Color32::from_rgb(112, 212, 162),
+                                                "Fixed" => Color32::from_rgb(245, 188, 114),
+                                                "Changed" => Color32::from_rgb(138, 204, 255),
+                                                "Measured" => Color32::from_rgb(186, 164, 245),
+                                                _ => accent_col,
+                                            }
                                         };
                                         ui.label(
                                             RichText::new(&item.section)
@@ -3434,7 +3721,7 @@ fn render_about_tab(
                                         egui::Label::new(
                                             RichText::new(format!("• {}", item.text))
                                                 .size(10.8)
-                                                .color(Color32::from_rgb(225, 229, 238)),
+                                                .color(pal.text),
                                         )
                                         .wrap(),
                                     );
@@ -3456,7 +3743,7 @@ fn render_about_tab(
                     egui::Label::new(
                         RichText::new("Engine: Rust 2024 · SoftCanvas CPU · egui 0.37")
                             .size(10.8)
-                            .color(Color32::from_gray(205)),
+                            .color(pal.text),
                     )
                     .wrap(),
                 );
@@ -3464,7 +3751,7 @@ fn render_about_tab(
                     egui::Label::new(
                         RichText::new("Backends: Wayland wl_shm/layer-shell · Win32 DIB/WinRT")
                             .size(10.8)
-                            .color(Color32::from_gray(185)),
+                            .color(pal.muted),
                     )
                     .wrap(),
                 );
@@ -3489,7 +3776,7 @@ fn render_about_tab(
                     ui.label(
                         RichText::new(format!("Platform: {os_lbl}"))
                             .size(11.2)
-                            .color(Color32::WHITE),
+                            .color(pal.text_strong),
                     );
                     ui.label(
                         RichText::new(format!(
@@ -3515,7 +3802,7 @@ fn render_about_tab(
                                 }
                             ))
                             .size(10.8)
-                            .color(Color32::from_gray(180)),
+                            .color(pal.muted),
                         )
                         .wrap(),
                     );

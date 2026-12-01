@@ -5,6 +5,28 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.3.5] - 2026-12-01
+
+### Added
+- **Light & Dark Mode Across UI & Settings** (`src/config.rs`, `src/ui/settings.rs`, `src/ui/mod.rs`, `src/platform/{windows_settings,wayland_settings}.rs`): Added full `ThemeMode::Light` / `ThemeMode::Dark` support with adaptive palettes (`SettingsPalette`, `apply_overlay_visuals`), coordinated text/accent/surface contrast, and matching titlebar/CSD controls on Windows and Linux.
+- **Game & ColorHunt Theme Presets** (`src/config.rs`): Expanded `THEME_PRESETS` to 50 curated Dark & Light palettes inspired by games (Cyberpunk 2077, Elden Ring, Hollow Knight, Zelda, Persona 5, Portal, Splatoon, Valorant, Hades, Doom, Pokemon, Animal Crossing, Minecraft, Stardew Valley) and ColorHunt palettes with matched background, accent, and text colors.
+- **Custom Preset Themes in Settings** (`src/config.rs`, `src/ui/settings.rs`): Added Custom Presets management to save, preview color swatches + mode badges, apply (preserving `ThemeMode`), and delete user-defined themes in `config.toml`.
+- **10 Custom Karaoke Animations** (`src/config.rs`, `src/ui/mod.rs`, `src/ui/settings.rs`): Implemented all 10 `KaraokeAnimation` styles (`Classic`, `NeonPulse`, `Rainbow`, `Bounce`, `Wave`, `Shake`, `Fire`, `Ice`, `Gold`, `Ghost`) for both expanded synced lyrics and idle pill lyrics across GPU and `SoftCanvas` renderers.
+- **Mandatory GitHub Release Notes Workflow** (`AGENTS.md`, `.github/workflows/release.yml`): Added repository rule requiring structured Release Notes on every GitHub Release and configured `.github/workflows/release.yml` to extract version notes from `CHANGELOG.md`.
+
+### Changed
+- **Borderless Component Styling** (`src/ui/mod.rs`, `src/ui/settings.rs`, `src/ui/taskbar.rs`, `src/platform/{windows_settings,wayland_settings}.rs`): Removed card, popup, button, chip, avatar, calendar, todo, and window outline strokes (`rect_stroke`, `window_stroke`, `selection.stroke`, `bg_stroke`, `border_alpha: 0`) across Settings, Overlay/Expand, and Taskbar widgets on Windows and Linux.
+- **Full-Card Lyric Album Cover Background** (`src/ui/mod.rs`): When `Album cover image` is enabled, cover artwork now fills the entire Music/Lyrics expanded card (including curved notch ears when docked, and when paused) with an adaptive light/dark readability scrim.
+- **Taller Settings Changelogs Viewer & Vector Header Mascot** (`src/ui/settings.rs`): Increased the Settings → About Changelogs card and scroll height (`460–480 px`) on Windows and Linux, replaced the embedded PNG header thumbnail with vector `paint_mascot`, and reduced Acrylic backdrop stipple overdraw (`step = 48.0`).
+- **Release Metadata & Packaging:** Version bumped **`0.3.4 -> 0.3.5`** across `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, and `README.md`.
+
+### Fixed
+- **Notch Mode Background Color** (`src/ui/mod.rs`): Fixed unmultiplied sRGBA handling in `material_surface_colors` and removed dark material muddying and music bottom-wash overrides so docked Top Notch and floating pills strictly follow `bg_color`.
+- **Windows Settings Maximize & Fullscreen Glitch** (`src/platform/windows_settings.rs`): Fixed a catastrophic GDI `HDC` use-after-free in `DibSurface::ensure` (mutating in-place instead of dropping the shared `mem_dc`), enabled `SetProcessDPIAware()`, dynamically toggled `DWMWA_WINDOW_CORNER_PREFERENCE` (`DWMWCP_DONOTROUND` when zoomed), used `ScreenToClient` / `GetClientRect` / `MONITOR_DEFAULTTOPRIMARY` `ptMaxTrackSize`, and eliminated `WM_PAINT` `InvalidateRect` loops and resize corruption.
+
+### Measured
+- `cargo test` **104 passed**, `cargo fmt --all` and `cargo clippy --all-targets -- -D warnings` clean. Wayland `--release` (`wayland-1`, `/proc/<pid>/smaps_rollup`, 4s settle, 4 samples): overlay `--demo` `18,508–18,512 kB` RSS / `14,171–14,175 kB` PSS, Settings `--settings` `19,940 kB` RSS / `14,775 kB` PSS. The `< 10 MB` RAM target remains unmet (`Private_Dirty` + mapped pages keep total RSS at `~18.5–19.9 MB`). Windows RSS and NSIS output cannot be validated from this Linux host and are handled by GitHub Actions.
+
 ## [0.3.4] - 2026-11-30
 
 ### Added

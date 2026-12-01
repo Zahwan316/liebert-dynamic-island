@@ -8,6 +8,31 @@ tags:
 
 # 04 - Changelog & Dev Log
 
+## 2026-12-01
+
+### Added (v0.3.5)
+
+- `src/config.rs`, `src/ui/settings.rs`, `src/ui/mod.rs`, `src/platform/{windows_settings,wayland_settings}.rs`: **Light & Dark Mode + 50 Tema Game & ColorHunt** — menambah `ThemeMode::Light` / `ThemeMode::Dark` lintas overlay/expanded/Settings beserta bar CSD Windows & Wayland (`SettingsPalette`, `apply_overlay_visuals`), serta memperluas `THEME_PRESETS` ke 50 palet terkoordinasi (bg, aksen, teks) dari palet game dan ColorHunt.
+- `src/config.rs`, `src/ui/settings.rs`: **Custom Presets Theme** — menambah penyimpanan/preview swatch + mode (`CustomTheme { name, mode, bg_color, accent_color, text_color }`), terapkan, dan hapus preset buatan pengguna di Settings.
+- `src/config.rs`, `src/ui/mod.rs`, `src/ui/settings.rs`: **10 Animasi Karaoke Kustom** — mengimplementasikan `KaraokeAnimation` (`Classic`, `NeonPulse`, `Rainbow`, `Bounce`, `Wave`, `Shake`, `Fire`, `Ice`, `Gold`, `Ghost`) lewat `apply_karaoke_galley_fx` di lirik pill maupun tab Lyrics expanded lintas renderer GPU dan `SoftCanvas`.
+- `AGENTS.md`, `.github/workflows/release.yml`: **Aturan Release Notes GitHub** — menambah `AGENTS.md` §6 poin 5 (setiap GitHub Release wajib menyertakan Release Notes terstruktur) dan mengekstrak bagian versi dari `CHANGELOG.md` ke `body_path` di job `publish-release`. Lihat [[03 - Catatan Rapat & Keputusan]] (ADR-043).
+
+### Changed (v0.3.5)
+
+- `src/ui/mod.rs`, `src/ui/settings.rs`, `src/ui/taskbar.rs`, `src/platform/{windows_settings,wayland_settings}.rs`: **UI Borderless Menyeluruh** — menghapus seluruh stroke border kartu, tombol, chip toggle, avatar notifikasi, kalender, todo, dan window outline (`rect_stroke`, `window_stroke`, `selection.stroke`, `bg_stroke`, `border_alpha`) di Settings, Expanded/Overlay, dan Taskbar Windows/Linux.
+- `src/ui/mod.rs`: **Album Cover Penuh di Tab Lirik** — saat `expanded_lyrics_album_background` aktif, cover mengisi penuh seluruh `card_rect` tab Music/Lyrics (termasuk telinga notch atas lewat `build_notch_surface_mesh_uv`, tetap aktif saat jeda) dengan scrim adaptif gelap/terang.
+- `src/ui/settings.rs`: **Tinggi Changelog & Optimasi Header/Backdrop Settings** — memperbesar tinggi kartu & scroll area `Changelogs` Settings → About (`460–480 px`), mengganti `Image::from_bytes` PNG header dengan `paint_mascot` vektor, dan menjarangkan grain Acrylic (`step = 48.0`).
+- `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`, `CHANGELOG.md`: Versi dinaikkan **`0.3.4 → 0.3.5`**; AppImage, tar.gz, dan bundel AUR dibangun ulang.
+
+### Fixed (v0.3.5)
+
+- `src/ui/mod.rs`: **Warna Background Mode Notch** — memperbaiki konversi `to_srgba_unmultiplied()` di `material_surface_colors` (mencegah double-premultiplication alpha yang menggelapkan `bg_color`), menghapus muddying gelap material & gradasi paksa tab Music agar background Top Notch dan pill selalu mengikuti `bg_color`.
+- `src/platform/windows_settings.rs`: **Bug Fullscreen / Maximize Settings Windows** — memperbaiki GDI `HDC` use-after-free di `DibSurface::ensure` (mutasi in-place tanpa men-drop `mem_dc`), mengaktifkan `SetProcessDPIAware()`, mengubah `DWMWA_WINDOW_CORNER_PREFERENCE` (`DWMWCP_DONOTROUND` saat maximize), memakai `ScreenToClient`/`GetClientRect`/`MONITOR_DEFAULTTOPRIMARY` `ptMaxTrackSize`, dan menghapus loop `WM_PAINT` → `InvalidateRect`.
+
+### Measured (v0.3.5)
+
+- `cargo test` **104 passed**; `cargo fmt --all` dan `cargo clippy --all-targets -- -D warnings` bersih. Wayland `--release` (`wayland-1`, `/proc/<pid>/smaps_rollup`, 4s settle, 4 sampel): overlay `--demo` **`18,508–18,512 kB` RSS / `14,171–14,175 kB` PSS** (`13,364–13,368 kB` Private_Dirty), Settings `--settings` **`19,940 kB` RSS / `14,775 kB` PSS** (`12,268 kB` Private_Dirty). Target `< 10 MB` masih belum tercapai dan tercatat sebagai utang teknis; RSS Windows & NSIS diverifikasi lewat CI. Lihat [[01 - Arsitektur & Spesifikasi]] dan [[02 - Daftar Tugas & Backlog]].
+
 ## 2026-11-30
 
 ### Added (v0.3.4)

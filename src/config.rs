@@ -215,6 +215,8 @@ pub struct Config {
     pub background_material: BackgroundMaterial,
     pub accent_color: [u8; 3],
     pub text_color: [u8; 3],
+    pub theme_mode: ThemeMode,
+    pub custom_themes: Vec<CustomTheme>,
     pub border_alpha: u8,
     pub corner_radius: u8,
     pub font_name: String,
@@ -231,6 +233,7 @@ pub struct Config {
     pub slider_shape: SliderShape,
     pub karaoke_lyrics: bool,
     pub karaoke_lyric_mode: KaraokeLyricMode,
+    pub karaoke_animation: KaraokeAnimation,
     pub romaji_lyrics: bool,
     pub translate_lyrics: bool,
     pub lyric_translate_lang: String,
@@ -292,6 +295,8 @@ impl Default for Config {
             background_material: BackgroundMaterial::Solid,
             accent_color: [110, 195, 255],
             text_color: [245, 245, 248],
+            theme_mode: ThemeMode::Dark,
+            custom_themes: Vec::new(),
             border_alpha: 36,
             corner_radius: 22,
             font_name: String::new(),
@@ -315,6 +320,7 @@ impl Default for Config {
             slider_shape: SliderShape::Pixel,
             karaoke_lyrics: true,
             karaoke_lyric_mode: KaraokeLyricMode::Original,
+            karaoke_animation: KaraokeAnimation::Classic,
             romaji_lyrics: true,
             translate_lyrics: true,
             lyric_translate_lang: "id".to_owned(),
@@ -370,10 +376,82 @@ pub const COMMON_TIMEZONES: &[(&str, &str)] = &[
     ("Australia/Sydney", "AEST — Sydney"),
 ];
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum ThemeMode {
+    #[default]
+    Dark,
+    Light,
+}
+
+impl ThemeMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Dark => "Dark",
+            Self::Light => "Light",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CustomTheme {
+    pub name: String,
+    #[serde(default)]
+    pub mode: ThemeMode,
+    pub bg_color: [u8; 4],
+    pub accent_color: [u8; 3],
+    pub text_color: [u8; 3],
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum KaraokeAnimation {
+    #[default]
+    Classic,
+    NeonPulse,
+    Rainbow,
+    Bounce,
+    Wave,
+    Shake,
+    Fire,
+    Ice,
+    Gold,
+    Ghost,
+}
+
+impl KaraokeAnimation {
+    pub const ALL: [Self; 10] = [
+        Self::Classic,
+        Self::NeonPulse,
+        Self::Rainbow,
+        Self::Bounce,
+        Self::Wave,
+        Self::Shake,
+        Self::Fire,
+        Self::Ice,
+        Self::Gold,
+        Self::Ghost,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Classic => "Classic Wipe",
+            Self::NeonPulse => "Neon Pulse",
+            Self::Rainbow => "Rainbow",
+            Self::Bounce => "Bounce",
+            Self::Wave => "Wave",
+            Self::Shake => "Shake",
+            Self::Fire => "Fire",
+            Self::Ice => "Ice",
+            Self::Gold => "Gold Sparkle",
+            Self::Ghost => "Ghost Fade",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ThemePreset {
     pub id: &'static str,
     pub name: &'static str,
+    pub mode: ThemeMode,
     pub bg_color: [u8; 4],
     pub accent_color: [u8; 3],
     pub text_color: [u8; 3],
@@ -384,6 +462,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "obsidian",
         name: "Obsidian",
+        mode: ThemeMode::Dark,
         bg_color: [16, 16, 20, 240],
         accent_color: [110, 195, 255],
         text_color: [245, 245, 248],
@@ -392,6 +471,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "crimson",
         name: "Crimson",
+        mode: ThemeMode::Dark,
         bg_color: [30, 29, 28, 248],
         accent_color: [224, 92, 98],
         text_color: [248, 246, 245],
@@ -400,6 +480,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "midnight",
         name: "Midnight",
+        mode: ThemeMode::Dark,
         bg_color: [15, 23, 42, 235],
         accent_color: [96, 165, 250],
         text_color: [241, 245, 249],
@@ -408,6 +489,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "amoled",
         name: "AMOLED",
+        mode: ThemeMode::Dark,
         bg_color: [0, 0, 0, 252],
         accent_color: [52, 211, 153],
         text_color: [255, 255, 255],
@@ -416,6 +498,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "slate",
         name: "Slate",
+        mode: ThemeMode::Dark,
         bg_color: [36, 40, 48, 236],
         accent_color: [244, 162, 97],
         text_color: [248, 250, 252],
@@ -424,6 +507,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "aurora",
         name: "Aurora Emerald",
+        mode: ThemeMode::Dark,
         bg_color: [10, 24, 22, 238],
         accent_color: [45, 212, 191],
         text_color: [236, 253, 245],
@@ -432,6 +516,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "sakura",
         name: "Sakura Dusk",
+        mode: ThemeMode::Dark,
         bg_color: [26, 16, 24, 240],
         accent_color: [244, 114, 182],
         text_color: [253, 242, 248],
@@ -440,6 +525,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "cyberpunk",
         name: "Cyberpunk Neon",
+        mode: ThemeMode::Dark,
         bg_color: [14, 12, 28, 242],
         accent_color: [192, 132, 252],
         text_color: [245, 243, 255],
@@ -448,6 +534,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "nord",
         name: "Nordic Frost",
+        mode: ThemeMode::Dark,
         bg_color: [34, 40, 50, 238],
         accent_color: [136, 192, 208],
         text_color: [236, 239, 244],
@@ -456,6 +543,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "sunset",
         name: "Sunset Amber",
+        mode: ThemeMode::Dark,
         bg_color: [28, 18, 16, 242],
         accent_color: [251, 146, 60],
         text_color: [255, 247, 237],
@@ -464,6 +552,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "lavender",
         name: "Lavender Mist",
+        mode: ThemeMode::Dark,
         bg_color: [22, 20, 34, 238],
         accent_color: [165, 180, 252],
         text_color: [238, 242, 255],
@@ -472,10 +561,344 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "matcha",
         name: "Matcha Zen",
+        mode: ThemeMode::Dark,
         bg_color: [18, 24, 18, 240],
         accent_color: [134, 205, 120],
         text_color: [242, 248, 240],
         border_alpha: 36,
+    },
+    ThemePreset {
+        id: "cyberpunk2077",
+        name: "Cyberpunk 2077",
+        mode: ThemeMode::Dark,
+        bg_color: [12, 10, 6, 244],
+        accent_color: [252, 238, 33],
+        text_color: [250, 250, 240],
+        border_alpha: 30,
+    },
+    ThemePreset {
+        id: "witcher",
+        name: "Witcher Steel",
+        mode: ThemeMode::Dark,
+        bg_color: [24, 20, 16, 242],
+        accent_color: [193, 154, 107],
+        text_color: [240, 232, 216],
+        border_alpha: 32,
+    },
+    ThemePreset {
+        id: "zelda",
+        name: "Zelda Hyrule",
+        mode: ThemeMode::Dark,
+        bg_color: [18, 32, 26, 240],
+        accent_color: [212, 175, 55],
+        text_color: [235, 248, 240],
+        border_alpha: 36,
+    },
+    ThemePreset {
+        id: "genshin",
+        name: "Genshin Gold",
+        mode: ThemeMode::Dark,
+        bg_color: [34, 28, 24, 242],
+        accent_color: [236, 196, 120],
+        text_color: [250, 242, 224],
+        border_alpha: 34,
+    },
+    ThemePreset {
+        id: "valorant",
+        name: "Valorant Red",
+        mode: ThemeMode::Dark,
+        bg_color: [16, 18, 24, 242],
+        accent_color: [255, 70, 85],
+        text_color: [245, 245, 250],
+        border_alpha: 36,
+    },
+    ThemePreset {
+        id: "minecraft",
+        name: "Minecraft Grass",
+        mode: ThemeMode::Dark,
+        bg_color: [30, 42, 30, 242],
+        accent_color: [126, 200, 80],
+        text_color: [235, 245, 225],
+        border_alpha: 32,
+    },
+    ThemePreset {
+        id: "godofwar",
+        name: "God of War",
+        mode: ThemeMode::Dark,
+        bg_color: [26, 18, 14, 244],
+        accent_color: [190, 60, 45],
+        text_color: [245, 235, 225],
+        border_alpha: 30,
+    },
+    ThemePreset {
+        id: "hades",
+        name: "Hades Inferno",
+        mode: ThemeMode::Dark,
+        bg_color: [20, 10, 14, 244],
+        accent_color: [240, 80, 60],
+        text_color: [255, 235, 225],
+        border_alpha: 30,
+    },
+    ThemePreset {
+        id: "eldenring",
+        name: "Elden Ring",
+        mode: ThemeMode::Dark,
+        bg_color: [22, 20, 14, 244],
+        accent_color: [214, 178, 94],
+        text_color: [245, 238, 210],
+        border_alpha: 32,
+    },
+    ThemePreset {
+        id: "persona5",
+        name: "Persona 5",
+        mode: ThemeMode::Dark,
+        bg_color: [18, 18, 22, 246],
+        accent_color: [230, 30, 40],
+        text_color: [250, 250, 252],
+        border_alpha: 28,
+    },
+    ThemePreset {
+        id: "stardew",
+        name: "Stardew Valley",
+        mode: ThemeMode::Dark,
+        bg_color: [40, 30, 22, 242],
+        accent_color: [240, 170, 70],
+        text_color: [250, 235, 200],
+        border_alpha: 34,
+    },
+    ThemePreset {
+        id: "mintchoco",
+        name: "Mint Choco",
+        mode: ThemeMode::Dark,
+        bg_color: [30, 40, 36, 240],
+        accent_color: [130, 220, 180],
+        text_color: [235, 250, 240],
+        border_alpha: 34,
+    },
+    ThemePreset {
+        id: "oceandeep",
+        name: "Ocean Deep",
+        mode: ThemeMode::Dark,
+        bg_color: [10, 30, 50, 240],
+        accent_color: [64, 180, 220],
+        text_color: [230, 245, 255],
+        border_alpha: 38,
+    },
+    ThemePreset {
+        id: "berry",
+        name: "Berry Punch",
+        mode: ThemeMode::Dark,
+        bg_color: [32, 16, 30, 242],
+        accent_color: [230, 90, 150],
+        text_color: [250, 230, 240],
+        border_alpha: 34,
+    },
+    ThemePreset {
+        id: "coffee",
+        name: "Coffee Roast",
+        mode: ThemeMode::Dark,
+        bg_color: [36, 28, 22, 244],
+        accent_color: [190, 140, 90],
+        text_color: [245, 235, 220],
+        border_alpha: 32,
+    },
+    ThemePreset {
+        id: "forest",
+        name: "Forest Canopy",
+        mode: ThemeMode::Dark,
+        bg_color: [20, 36, 26, 242],
+        accent_color: [90, 180, 110],
+        text_color: [230, 245, 235],
+        border_alpha: 34,
+    },
+    ThemePreset {
+        id: "paperlight",
+        name: "Paper Light",
+        mode: ThemeMode::Light,
+        bg_color: [245, 244, 240, 245],
+        accent_color: [37, 99, 235],
+        text_color: [30, 32, 36],
+        border_alpha: 20,
+    },
+    ThemePreset {
+        id: "cloudlight",
+        name: "Cloud Light",
+        mode: ThemeMode::Light,
+        bg_color: [235, 240, 247, 242],
+        accent_color: [64, 120, 220],
+        text_color: [28, 32, 40],
+        border_alpha: 20,
+    },
+    ThemePreset {
+        id: "creamlight",
+        name: "Cream Light",
+        mode: ThemeMode::Light,
+        bg_color: [250, 245, 235, 245],
+        accent_color: [200, 120, 60],
+        text_color: [50, 40, 30],
+        border_alpha: 20,
+    },
+    ThemePreset {
+        id: "mintlight",
+        name: "Mint Light",
+        mode: ThemeMode::Light,
+        bg_color: [232, 248, 240, 242],
+        accent_color: [30, 160, 120],
+        text_color: [30, 55, 45],
+        border_alpha: 20,
+    },
+    ThemePreset {
+        id: "peachlight",
+        name: "Peach Light",
+        mode: ThemeMode::Light,
+        bg_color: [255, 240, 235, 245],
+        accent_color: [255, 140, 120],
+        text_color: [70, 45, 40],
+        border_alpha: 20,
+    },
+    ThemePreset {
+        id: "coralreef",
+        name: "Coral Reef",
+        mode: ThemeMode::Light,
+        bg_color: [255, 246, 240, 245],
+        accent_color: [255, 110, 90],
+        text_color: [60, 40, 40],
+        border_alpha: 20,
+    },
+    ThemePreset {
+        id: "lemonlight",
+        name: "Lemon Zest",
+        mode: ThemeMode::Light,
+        bg_color: [250, 250, 230, 245],
+        accent_color: [220, 190, 40],
+        text_color: [50, 50, 35],
+        border_alpha: 20,
+    },
+    ThemePreset {
+        id: "animalcrossing",
+        name: "Animal Crossing",
+        mode: ThemeMode::Light,
+        bg_color: [235, 248, 235, 242],
+        accent_color: [90, 190, 120],
+        text_color: [40, 60, 45],
+        border_alpha: 20,
+    },
+    ThemePreset {
+        id: "pokemon",
+        name: "Pokemon Yellow",
+        mode: ThemeMode::Light,
+        bg_color: [250, 244, 220, 245],
+        accent_color: [235, 70, 50],
+        text_color: [40, 35, 30],
+        border_alpha: 20,
+    },
+    ThemePreset {
+        id: "hollowknight",
+        name: "Hollow Knight",
+        mode: ThemeMode::Dark,
+        bg_color: [17, 22, 34, 244],
+        accent_color: [168, 212, 240],
+        text_color: [235, 242, 250],
+        border_alpha: 0,
+    },
+    ThemePreset {
+        id: "portal_light",
+        name: "Portal Aperture",
+        mode: ThemeMode::Light,
+        bg_color: [242, 246, 250, 246],
+        accent_color: [255, 132, 24],
+        text_color: [26, 36, 48],
+        border_alpha: 0,
+    },
+    ThemePreset {
+        id: "doom_eternal",
+        name: "Doom Argent",
+        mode: ThemeMode::Dark,
+        bg_color: [20, 12, 12, 244],
+        accent_color: [236, 62, 42],
+        text_color: [248, 226, 214],
+        border_alpha: 0,
+    },
+    ThemePreset {
+        id: "splatoon_light",
+        name: "Splatoon Ink",
+        mode: ThemeMode::Light,
+        bg_color: [247, 245, 255, 246],
+        accent_color: [118, 66, 245],
+        text_color: [34, 24, 58],
+        border_alpha: 0,
+    },
+    ThemePreset {
+        id: "ch_sage_cream",
+        name: "ColorHunt Sage",
+        mode: ThemeMode::Light,
+        bg_color: [241, 240, 232, 246],
+        accent_color: [120, 148, 122],
+        text_color: [48, 56, 48],
+        border_alpha: 0,
+    },
+    ThemePreset {
+        id: "ch_retro_latte",
+        name: "ColorHunt Latte",
+        mode: ThemeMode::Light,
+        bg_color: [248, 237, 227, 246],
+        accent_color: [197, 112, 93],
+        text_color: [66, 48, 42],
+        border_alpha: 0,
+    },
+    ThemePreset {
+        id: "ch_pastel_lilac",
+        name: "ColorHunt Lilac",
+        mode: ThemeMode::Light,
+        bg_color: [244, 238, 255, 246],
+        accent_color: [166, 177, 225],
+        text_color: [66, 72, 116],
+        border_alpha: 0,
+    },
+    ThemePreset {
+        id: "ch_teal_gold",
+        name: "ColorHunt Deep Teal",
+        mode: ThemeMode::Dark,
+        bg_color: [24, 61, 61, 242],
+        accent_color: [147, 177, 166],
+        text_color: [238, 245, 240],
+        border_alpha: 0,
+    },
+    ThemePreset {
+        id: "ch_terracotta",
+        name: "ColorHunt Terracotta",
+        mode: ThemeMode::Dark,
+        bg_color: [44, 51, 51, 242],
+        accent_color: [226, 112, 60],
+        text_color: [231, 246, 242],
+        border_alpha: 0,
+    },
+    ThemePreset {
+        id: "ch_navy_mint",
+        name: "ColorHunt Navy Mint",
+        mode: ThemeMode::Dark,
+        bg_color: [27, 38, 44, 244],
+        accent_color: [50, 130, 184],
+        text_color: [187, 225, 250],
+        border_alpha: 0,
+    },
+    ThemePreset {
+        id: "ch_blush_sky",
+        name: "ColorHunt Blush Sky",
+        mode: ThemeMode::Light,
+        bg_color: [255, 242, 242, 246],
+        accent_color: [120, 134, 199],
+        text_color: [45, 51, 107],
+        border_alpha: 0,
+    },
+    ThemePreset {
+        id: "ch_matcha_cream",
+        name: "ColorHunt Matcha Cream",
+        mode: ThemeMode::Light,
+        bg_color: [246, 244, 235, 246],
+        accent_color: [116, 155, 194],
+        text_color: [50, 74, 96],
+        border_alpha: 0,
     },
 ];
 
@@ -542,7 +965,6 @@ impl Config {
             p.bg_color == self.bg_color
                 && p.accent_color == self.accent_color
                 && p.text_color == self.text_color
-                && p.border_alpha == self.border_alpha
         })
     }
 
@@ -551,7 +973,43 @@ impl Config {
             self.bg_color = preset.bg_color;
             self.accent_color = preset.accent_color;
             self.text_color = preset.text_color;
+            self.theme_mode = preset.mode;
             self.border_alpha = preset.border_alpha;
+        }
+    }
+
+    pub fn apply_theme_mode(&mut self, mode: ThemeMode) {
+        self.theme_mode = mode;
+        if let Some(preset) = THEME_PRESETS.iter().find(|p| p.mode == mode) {
+            self.apply_preset(preset.id);
+        }
+    }
+
+    pub fn save_custom_theme(&mut self, name: &str) {
+        let name = name.trim();
+        if name.is_empty() {
+            return;
+        }
+        let theme = CustomTheme {
+            name: name.to_owned(),
+            mode: self.theme_mode,
+            bg_color: self.bg_color,
+            accent_color: self.accent_color,
+            text_color: self.text_color,
+        };
+        if let Some(slot) = self.custom_themes.iter_mut().find(|t| t.name == name) {
+            *slot = theme;
+        } else {
+            self.custom_themes.push(theme);
+        }
+    }
+
+    pub fn apply_custom_theme(&mut self, idx: usize) {
+        if let Some(theme) = self.custom_themes.get(idx).cloned() {
+            self.bg_color = theme.bg_color;
+            self.accent_color = theme.accent_color;
+            self.text_color = theme.text_color;
+            self.theme_mode = theme.mode;
         }
     }
 }
@@ -679,5 +1137,32 @@ mod tests {
         }
         cfg.accent_color = [12, 34, 56];
         assert!(cfg.matching_preset().is_none());
+    }
+
+    #[test]
+    fn custom_themes_and_karaoke_animations_persist_round_trip() {
+        assert_eq!(KaraokeAnimation::ALL.len(), 10);
+        let mut cfg = Config {
+            theme_mode: ThemeMode::Light,
+            bg_color: [240, 236, 228, 245],
+            accent_color: [190, 90, 60],
+            text_color: [42, 36, 32],
+            karaoke_animation: KaraokeAnimation::Rainbow,
+            ..Config::default()
+        };
+        cfg.save_custom_theme("Warm Paper");
+        assert_eq!(cfg.custom_themes.len(), 1);
+        assert_eq!(cfg.custom_themes[0].mode, ThemeMode::Light);
+
+        cfg.apply_preset("obsidian");
+        assert_eq!(cfg.theme_mode, ThemeMode::Dark);
+        cfg.apply_custom_theme(0);
+        assert_eq!(cfg.theme_mode, ThemeMode::Light);
+        assert_eq!(cfg.bg_color, [240, 236, 228, 245]);
+
+        let raw = toml::to_string_pretty(&cfg).expect("serialize custom theme");
+        let parsed = Config::from_toml_str(&raw);
+        assert_eq!(parsed.custom_themes, cfg.custom_themes);
+        assert_eq!(parsed.karaoke_animation, KaraokeAnimation::Rainbow);
     }
 }
