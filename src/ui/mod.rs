@@ -8765,10 +8765,8 @@ fn apply_karaoke_galley_fx(
     // Collect geometric displacement per (row_idx, vtx_idx) so dim_galley tracks lit_galley identically.
     let mut dim_mut = dim_galley;
     let gm_lit = Arc::make_mut(lit_galley);
-    let row_count = gm_lit.rows.len();
 
-    for row_idx in 0..row_count {
-        let placed_lit = &mut gm_lit.rows[row_idx];
+    for (row_idx, placed_lit) in gm_lit.rows.iter_mut().enumerate() {
         let row_lit = Arc::make_mut(&mut placed_lit.row);
         let v_range = row_lit.visuals.glyph_vertex_range.clone();
         let glyphs_len = row_lit.glyphs.len();
