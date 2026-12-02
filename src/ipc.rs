@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::calendar::{CalendarCommand, CalendarEvent};
 use crate::config::Config;
 use crate::lyrics::{LyricLine, LyricsData, LyricsRequest, PlainLyricLine};
-use crate::platform::{AlbumArt, MediaCommand, MediaTrack, RepeatMode};
+use crate::platform::{AlbumArt, FullscreenState, MediaCommand, MediaTrack, RepeatMode};
 use crate::state::{ListenerStatus, NotificationItem};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,8 +131,7 @@ pub struct DaemonSnapshot {
     pub lyrics_key: Option<(String, String)>,
     pub calendar_events: Vec<CalendarEvent>,
     pub calendar_status: String,
-    pub fullscreen_exclusive: bool,
-    pub fullscreen_windowed: bool,
+    pub fullscreen: FullscreenState,
     pub open_settings: bool,
     pub test_notification: bool,
 }
@@ -145,7 +144,7 @@ pub enum DaemonToUi {
     Removed(String),
     Status(ListenerStatus),
     Media(Option<IpcMediaTrack>),
-    Fullscreen(bool, bool),
+    Fullscreen(FullscreenState),
     LyricsLoaded {
         artist: String,
         title: String,
@@ -207,8 +206,7 @@ mod tests {
             lyrics_key: None,
             calendar_events: Vec::new(),
             calendar_status: "Idle".to_owned(),
-            fullscreen_exclusive: false,
-            fullscreen_windowed: false,
+            fullscreen: FullscreenState::default(),
             open_settings: true,
             test_notification: false,
         };

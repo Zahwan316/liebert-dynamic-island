@@ -13,11 +13,24 @@ pub enum IdleDisplayMode {
     Lyrics,
     NextEvent,
     Pomodoro,
+    System,
     Battery,
     Minimal,
 }
 
 impl IdleDisplayMode {
+    pub const ALL: [Self; 9] = [
+        Self::Auto,
+        Self::Mascot,
+        Self::Clock,
+        Self::Lyrics,
+        Self::NextEvent,
+        Self::Pomodoro,
+        Self::System,
+        Self::Battery,
+        Self::Minimal,
+    ];
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Auto => "Auto (Lyrics -> Clock)",
@@ -26,8 +39,48 @@ impl IdleDisplayMode {
             Self::Lyrics => "Lyrics / Now Playing",
             Self::NextEvent => "Next Calendar Event",
             Self::Pomodoro => "Pomodoro Timer",
+            Self::System => "System & FPS Monitor",
             Self::Battery => "Battery",
             Self::Minimal => "Minimal Dot",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum LyricLayout {
+    #[default]
+    Default,
+    Mirrored,
+    StackedHero,
+    CenteredStage,
+    CinemaWide,
+    MinimalFocus,
+    VinylDeck,
+    CompactCard,
+}
+
+impl LyricLayout {
+    pub const ALL: [Self; 8] = [
+        Self::Default,
+        Self::Mirrored,
+        Self::StackedHero,
+        Self::CenteredStage,
+        Self::CinemaWide,
+        Self::MinimalFocus,
+        Self::VinylDeck,
+        Self::CompactCard,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Default => "Default (Split)",
+            Self::Mirrored => "Mirrored Split",
+            Self::StackedHero => "Stacked Hero",
+            Self::CenteredStage => "Centered Stage",
+            Self::CinemaWide => "Cinema Wide",
+            Self::MinimalFocus => "Minimal Focus",
+            Self::VinylDeck => "Vinyl Turntable",
+            Self::CompactCard => "Compact Strip",
         }
     }
 }
@@ -205,7 +258,10 @@ pub struct Config {
     pub auto_hide_delay_secs: u64,
     pub hide_in_fullscreen: bool,
     pub hide_in_windowed_fullscreen: bool,
+    pub fullscreen_keep_visible_in_games: bool,
+    pub fullscreen_excluded_apps: Vec<String>,
     pub idle_display: IdleDisplayMode,
+    pub system_pill_show_fps_in_games: bool,
     pub show_idle_mascot: bool,
     pub swap_pill_mascot_cover: bool,
     pub clock_timezone: String,
@@ -225,6 +281,8 @@ pub struct Config {
     pub notification_sound: bool,
     pub auto_update: bool,
     pub show_lyrics: bool,
+    pub lyric_layout: LyricLayout,
+    pub lyrics_black_background: bool,
     #[serde(alias = "compact_lyrics_album_background")]
     pub expanded_lyrics_album_background: bool,
     pub lyrics_album_blur: u8,
@@ -264,6 +322,8 @@ pub struct Config {
     pub discord_client_id: String,
     pub discord_client_secret: String,
     pub discord_access_token: String,
+    pub discord_username: String,
+    pub discord_auto_link: bool,
     pub show_discord_tab: bool,
     pub google_oauth_client_id: String,
     pub google_oauth_client_secret: String,
@@ -287,7 +347,10 @@ impl Default for Config {
             auto_hide_delay_secs: 5,
             hide_in_fullscreen: true,
             hide_in_windowed_fullscreen: true,
+            fullscreen_keep_visible_in_games: false,
+            fullscreen_excluded_apps: Vec::new(),
             idle_display: IdleDisplayMode::Auto,
+            system_pill_show_fps_in_games: true,
             show_idle_mascot: true,
             swap_pill_mascot_cover: false,
             clock_timezone: "Local".to_owned(),
@@ -306,6 +369,8 @@ impl Default for Config {
             discord_client_id: String::new(),
             discord_client_secret: String::new(),
             discord_access_token: String::new(),
+            discord_username: String::new(),
+            discord_auto_link: true,
             show_discord_tab: true,
             google_oauth_client_id: String::new(),
             google_oauth_client_secret: String::new(),
@@ -315,6 +380,8 @@ impl Default for Config {
             notification_sound: true,
             auto_update: true,
             show_lyrics: true,
+            lyric_layout: LyricLayout::Default,
+            lyrics_black_background: false,
             expanded_lyrics_album_background: false,
             lyrics_album_blur: 16,
             lyrics_album_dim: 48,
@@ -942,6 +1009,12 @@ impl Config {
         cfg.corner_radius = cfg.corner_radius.clamp(8, 28);
         cfg.lyrics_album_blur = cfg.lyrics_album_blur.min(40);
         cfg.lyrics_album_dim = cfg.lyrics_album_dim.min(85);
+        cfg.fullscreen_excluded_apps = cfg
+            .fullscreen_excluded_apps
+            .into_iter()
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .collect();
         cfg.lyric_offset_ms = cfg.lyric_offset_ms.clamp(-5000, 5000);
         cfg.pomodoro_focus_mins = cfg.pomodoro_focus_mins.clamp(1, 120);
         cfg.pomodoro_short_break_mins = cfg.pomodoro_short_break_mins.clamp(1, 60);
@@ -1049,6 +1122,13 @@ mod tests {
         );
         assert_eq!(cfg.lyrics_album_blur, 16);
         assert_eq!(cfg.lyrics_album_dim, 48);
+        assert_eq!(LyricLayout::ALL.len(), 8);
+        assert_eq!(cfg.lyric_layout, LyricLayout::Default);
+        assert!(!cfg.lyrics_black_background);
+        assert!(cfg.system_pill_show_fps_in_games);
+        assert!(!cfg.fullscreen_keep_visible_in_games);
+        assert!(cfg.fullscreen_excluded_apps.is_empty());
+        assert!(cfg.discord_auto_link);
         assert_eq!(cfg.slider_shape, SliderShape::Pixel);
         assert_eq!(SliderShape::ALL.len(), 16);
         assert!(cfg.karaoke_lyrics && cfg.romaji_lyrics && cfg.translate_lyrics);

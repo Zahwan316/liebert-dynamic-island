@@ -14,9 +14,10 @@ use crate::calendar_types::{
 use crate::clock_light::{format_clock, is_valid_timezone};
 use crate::config::{
     BackgroundMaterial, COMMON_TIMEZONES, Config, IdleDisplayMode, KaraokeAnimation,
-    KaraokeLyricMode, SliderShape, TRANSLATE_LANGUAGES, TaskbarFormat, TaskbarPosition, TextAlign,
-    ThemeMode,
+    KaraokeLyricMode, LyricLayout, SliderShape, TRANSLATE_LANGUAGES, TaskbarFormat,
+    TaskbarPosition, TextAlign, ThemeMode,
 };
+use crate::discord::{DISCORD_DEFAULT_REDIRECT_URI, run_discord_oauth_browser};
 use crate::platform::light::{self as platform_light, InstalledFont};
 use crate::todo::TodoStore;
 pub use crate::ui::icons::SETTINGS_WINDOW_TITLE;
@@ -378,6 +379,66 @@ impl UpdateUiState {
     }
 }
 
+type DiscordOAuthRx = mpsc::Receiver<Result<(String, Option<String>), String>>;
+
+#[derive(Default)]
+pub(in crate::ui) struct DiscordOAuthUiState {
+    in_flight: bool,
+    status: String,
+    rx: Option<DiscordOAuthRx>,
+}
+
+impl DiscordOAuthUiState {
+    fn start(&mut self, ctx: &egui::Context, client_id: String, client_secret: String) {
+        if self.in_flight {
+            return;
+        }
+        let trimmed_id = client_id.trim().to_owned();
+        if trimmed_id.is_empty() {
+            self.status = "Enter Discord Client ID first".to_owned();
+            return;
+        }
+        self.in_flight = true;
+        self.status = "Complete sign-in in your browser...".to_owned();
+        let (tx, rx) = mpsc::channel();
+        self.rx = Some(rx);
+        let wake = ctx.clone();
+        let _ = std::thread::Builder::new()
+            .name("discord-oauth-settings".to_owned())
+            .stack_size(256 * 1024)
+            .spawn(move || {
+                let res = run_discord_oauth_browser(&trimmed_id, client_secret.trim());
+                let _ = tx.send(res);
+                wake.request_repaint();
+            });
+    }
+
+    fn poll(&mut self, config: &mut Config, config_dirty: &mut bool) {
+        let Some(rx) = &self.rx else {
+            return;
+        };
+        if let Ok(res) = rx.try_recv() {
+            self.in_flight = false;
+            self.rx = None;
+            match res {
+                Ok((tok, user)) => {
+                    config.discord_access_token = tok;
+                    config.discord_username = user.unwrap_or_default();
+                    *config_dirty = true;
+                    self.status = if config.discord_username.is_empty() {
+                        "Logged in cleanly".to_owned()
+                    } else {
+                        format!("Logged in as @{}", config.discord_username)
+                    };
+                }
+                Err(err) => {
+                    self.status = err;
+                }
+            }
+        }
+    }
+}
+
 pub struct SettingsWindowState<'a> {
     pub open: &'a mut bool,
     pub focus_requested: &'a mut bool,
@@ -410,6 +471,9 @@ struct DeferredSettingsState {
     font_search: String,
     update_ui: UpdateUiState,
     about_changelogs: AboutChangelogState,
+    excluded_app_input: String,
+    running_apps: Option<Vec<String>>,
+    discord_oauth: DiscordOAuthUiState,
     dirty_from_ui: bool,
     config_dirty_out: bool,
     test_notif_out: bool,
@@ -803,6 +867,9 @@ pub(crate) struct SettingsBodyState<'a> {
     pub about_changelogs: &'a mut AboutChangelogState,
     pub installed_fonts: &'a mut Option<Vec<InstalledFont>>,
     pub font_search: &'a mut String,
+    pub excluded_app_input: &'a mut String,
+    pub running_apps: &'a mut Option<Vec<String>>,
+    pub discord_oauth: &'a mut DiscordOAuthUiState,
 }
 
 fn render_settings_page_header(ui: &mut egui::Ui, st: &mut SettingsBodyState<'_>) {
@@ -847,6 +914,9 @@ fn render_active_settings_tab_scroll(ui: &mut egui::Ui, st: &mut SettingsBodySta
                 st.config,
                 st.config_dirty,
                 st.test_notification_requested,
+                st.excluded_app_input,
+                st.running_apps,
+                st.discord_oauth,
             ),
             SettingsTab::Updates => render_updates_tab(
                 ui,
@@ -1135,6 +1205,9 @@ pub fn render_settings_viewport(ctx: &egui::Context, st: SettingsWindowState<'_>
                 font_search: st.font_search.clone(),
                 update_ui: UpdateUiState::default(),
                 about_changelogs: AboutChangelogState::default(),
+                excluded_app_input: String::new(),
+                running_apps: None,
+                discord_oauth: DiscordOAuthUiState::default(),
                 dirty_from_ui: false,
                 config_dirty_out: false,
                 test_notif_out: false,
@@ -1197,6 +1270,8 @@ pub fn render_settings_viewport(ctx: &egui::Context, st: SettingsWindowState<'_>
             let prev_todo_len = ds.todos.items.len();
 
             ds.update_ui.poll();
+            ds.discord_oauth
+                .poll(&mut ds.config, &mut local_config_dirty);
 
             egui::CentralPanel::default()
                 .frame(panel_frame)
@@ -1224,6 +1299,9 @@ pub fn render_settings_viewport(ctx: &egui::Context, st: SettingsWindowState<'_>
                             about_changelogs: &mut ds.about_changelogs,
                             installed_fonts: &mut ds.installed_fonts,
                             font_search: &mut ds.font_search,
+                            excluded_app_input: &mut ds.excluded_app_input,
+                            running_apps: &mut ds.running_apps,
+                            discord_oauth: &mut ds.discord_oauth,
                         },
                     );
                 });
@@ -1271,6 +1349,9 @@ pub struct StandaloneSettingsApp {
     ipc_target: Option<SettingsIpcTarget>,
     update_ui: UpdateUiState,
     about_changelogs: AboutChangelogState,
+    excluded_app_input: String,
+    running_apps: Option<Vec<String>>,
+    discord_oauth: DiscordOAuthUiState,
 }
 
 impl StandaloneSettingsApp {
@@ -1291,6 +1372,9 @@ impl StandaloneSettingsApp {
             ipc_target,
             update_ui: UpdateUiState::default(),
             about_changelogs: AboutChangelogState::default(),
+            excluded_app_input: String::new(),
+            running_apps: None,
+            discord_oauth: DiscordOAuthUiState::default(),
         }
     }
 
@@ -1340,6 +1424,7 @@ impl StandaloneSettingsApp {
         let mut check_update_requested = false;
         let mut install_update_requested = false;
         self.update_ui.poll();
+        self.discord_oauth.poll(&mut self.config, &mut config_dirty);
         let cal_status = if self.config.google_calendar_ics_url.is_empty() {
             "Not configured"
         } else {
@@ -1371,6 +1456,9 @@ impl StandaloneSettingsApp {
                         about_changelogs: &mut self.about_changelogs,
                         installed_fonts: &mut self.installed_fonts,
                         font_search: &mut self.font_search,
+                        excluded_app_input: &mut self.excluded_app_input,
+                        running_apps: &mut self.running_apps,
+                        discord_oauth: &mut self.discord_oauth,
                     },
                 );
             });
@@ -1756,19 +1844,10 @@ fn render_display_tab(
     settings_section(ui, "Idle & clock", None, |ui| {
         setting_row(ui, "Idle pill mode", None, |ui| {
             egui::ComboBox::from_id_salt("idle_display_mode")
-                .width(180.0)
+                .width(196.0)
                 .selected_text(config.idle_display.label())
                 .show_ui(ui, |ui| {
-                    for mode in [
-                        IdleDisplayMode::Auto,
-                        IdleDisplayMode::Mascot,
-                        IdleDisplayMode::Clock,
-                        IdleDisplayMode::Lyrics,
-                        IdleDisplayMode::NextEvent,
-                        IdleDisplayMode::Pomodoro,
-                        IdleDisplayMode::Battery,
-                        IdleDisplayMode::Minimal,
-                    ] {
+                    for mode in IdleDisplayMode::ALL {
                         if ui
                             .selectable_value(&mut config.idle_display, mode, mode.label())
                             .changed()
@@ -1778,6 +1857,15 @@ fn render_display_tab(
                     }
                 });
         });
+        if config.idle_display == IdleDisplayMode::System {
+            changed |= setting_toggle_row(
+                ui,
+                &mut config.system_pill_show_fps_in_games,
+                "Show live FPS & frametime in games",
+                Some("Switches System idle pill to FPS, AVG, Min/Max and ms when gaming"),
+                accent,
+            );
+        }
         changed |= setting_toggle_row(
             ui,
             &mut config.show_idle_mascot,
@@ -1957,6 +2045,185 @@ fn render_display_tab(
     }
 }
 
+fn paint_lyric_layout_preview(
+    painter: &egui::Painter,
+    rect: Rect,
+    layout: LyricLayout,
+    accent: Color32,
+    fg: Color32,
+    muted: Color32,
+) {
+    let r = rect.shrink2(Vec2::new(6.0, 5.0));
+    let art_cr = CornerRadius::same(3);
+    let line_cr = CornerRadius::same(1);
+    let lines = |area: Rect, centered: bool| {
+        let count = 3;
+        let step = area.height() / count as f32;
+        for i in 0..count {
+            let frac = match i {
+                0 => 0.72,
+                1 => 0.96,
+                _ => 0.62,
+            };
+            let w = (area.width() * frac).max(8.0);
+            let x = if centered {
+                area.center().x - w * 0.5
+            } else {
+                area.left()
+            };
+            let y = area.top() + i as f32 * step + step * 0.28;
+            let h = if i == 1 { 3.2 } else { 2.2 };
+            let col = if i == 1 { fg } else { muted };
+            painter.rect_filled(
+                Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h)),
+                line_cr,
+                col,
+            );
+        }
+    };
+    match layout {
+        LyricLayout::Default => {
+            let art = Rect::from_min_size(
+                r.min,
+                Vec2::splat((r.height() * 0.62).min(r.width() * 0.34)),
+            );
+            painter.rect_filled(art, art_cr, accent);
+            let bar = Rect::from_min_size(
+                Pos2::new(r.left(), art.bottom() + 4.0),
+                Vec2::new(r.width() * 0.40, 2.5),
+            );
+            painter.rect_filled(bar, line_cr, fg);
+            lines(
+                Rect::from_min_max(Pos2::new(r.left() + r.width() * 0.48, r.top()), r.max),
+                false,
+            );
+        }
+        LyricLayout::Mirrored => {
+            lines(
+                Rect::from_min_max(r.min, Pos2::new(r.left() + r.width() * 0.52, r.bottom())),
+                false,
+            );
+            let art_sz = (r.height() * 0.62).min(r.width() * 0.34);
+            let art =
+                Rect::from_min_size(Pos2::new(r.right() - art_sz, r.top()), Vec2::splat(art_sz));
+            painter.rect_filled(art, art_cr, accent);
+            let bar = Rect::from_min_size(
+                Pos2::new(r.left() + r.width() * 0.60, art.bottom() + 4.0),
+                Vec2::new(r.width() * 0.40, 2.5),
+            );
+            painter.rect_filled(bar, line_cr, fg);
+        }
+        LyricLayout::StackedHero => {
+            let art = Rect::from_min_size(r.min, Vec2::splat(10.0));
+            painter.rect_filled(art, art_cr, accent);
+            painter.rect_filled(
+                Rect::from_min_size(
+                    Pos2::new(art.right() + 4.0, r.top() + 3.0),
+                    Vec2::new(r.width() - 16.0, 3.0),
+                ),
+                line_cr,
+                fg,
+            );
+            lines(
+                Rect::from_min_max(Pos2::new(r.left(), art.bottom() + 4.0), r.max),
+                false,
+            );
+        }
+        LyricLayout::CenteredStage => {
+            let art =
+                Rect::from_center_size(Pos2::new(r.center().x, r.top() + 5.0), Vec2::splat(9.0));
+            painter.rect_filled(art, art_cr, accent);
+            lines(
+                Rect::from_min_max(
+                    Pos2::new(r.left() + 4.0, art.bottom() + 2.0),
+                    Pos2::new(r.right() - 4.0, r.bottom() - 4.0),
+                ),
+                true,
+            );
+            painter.rect_filled(
+                Rect::from_min_size(
+                    Pos2::new(r.left() + 8.0, r.bottom() - 2.0),
+                    Vec2::new(r.width() - 16.0, 2.0),
+                ),
+                line_cr,
+                accent,
+            );
+        }
+        LyricLayout::CinemaWide => {
+            let art_w = r.width() * 0.30;
+            let art = Rect::from_min_size(r.min, Vec2::new(art_w, r.height() - 5.0));
+            painter.rect_filled(art, art_cr, accent);
+            painter.rect_filled(
+                Rect::from_min_size(Pos2::new(r.left(), r.bottom() - 2.5), Vec2::new(art_w, 2.2)),
+                line_cr,
+                fg,
+            );
+            lines(
+                Rect::from_min_max(Pos2::new(r.left() + r.width() * 0.36, r.top()), r.max),
+                false,
+            );
+        }
+        LyricLayout::MinimalFocus => {
+            painter.rect_filled(
+                Rect::from_min_size(r.min, Vec2::new(r.width() * 0.55, 2.4)),
+                line_cr,
+                accent,
+            );
+            painter.rect_filled(
+                Rect::from_min_size(
+                    Pos2::new(r.left(), r.top() + 4.5),
+                    Vec2::new(r.width(), 2.0),
+                ),
+                line_cr,
+                muted,
+            );
+            lines(
+                Rect::from_min_max(Pos2::new(r.left(), r.top() + 9.0), r.max),
+                false,
+            );
+        }
+        LyricLayout::VinylDeck => {
+            let rad = ((r.height() * 0.48).min(r.width() * 0.22)).max(4.0);
+            let c = Pos2::new(r.left() + rad + 2.0, r.top() + rad);
+            painter.circle_filled(c, rad, accent);
+            painter.circle_filled(c, rad * 0.32, muted);
+            painter.rect_filled(
+                Rect::from_min_size(
+                    Pos2::new(r.left(), c.y + rad + 3.0),
+                    Vec2::new(rad * 2.2, 2.5),
+                ),
+                line_cr,
+                fg,
+            );
+            lines(
+                Rect::from_min_max(Pos2::new(r.left() + r.width() * 0.48, r.top()), r.max),
+                false,
+            );
+        }
+        LyricLayout::CompactCard => {
+            let pill = Rect::from_min_size(r.min, Vec2::new(r.width() * 0.42, 10.0));
+            painter.rect_filled(pill, art_cr, muted);
+            painter.rect_filled(
+                Rect::from_min_size(pill.min + Vec2::splat(2.0), Vec2::splat(6.0)),
+                art_cr,
+                accent,
+            );
+            painter.rect_filled(
+                Rect::from_min_size(
+                    Pos2::new(r.left(), pill.bottom() + 4.0),
+                    Vec2::new(r.width() * 0.42, r.height() - 14.0),
+                ),
+                art_cr,
+                muted,
+            );
+            lines(
+                Rect::from_min_max(Pos2::new(r.left() + r.width() * 0.48, r.top()), r.max),
+                false,
+            );
+        }
+    }
+}
+
 fn render_lyrics_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bool) {
     let mut changed = false;
     let accent = config.accent_color;
@@ -1987,6 +2254,82 @@ fn render_lyrics_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
     );
 
     if config.show_lyrics {
+        ui.add_space(SP_3);
+        settings_section(ui, "Lyrics layout & backdrop", None, |ui| {
+            setting_field_header(
+                ui,
+                "Lyrics stage layout (8 options)",
+                config.lyric_layout.label(),
+            );
+            let avail_w = ui.available_width().max(240.0);
+            let cols = if avail_w >= 460.0 { 4 } else { 2 };
+            let gap = SP_2;
+            let card_w = ((avail_w - gap * (cols - 1) as f32) / cols as f32).max(100.0);
+            let card_h = 56.0;
+            for row in LyricLayout::ALL.chunks(cols) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    for &layout in row {
+                        let selected = config.lyric_layout == layout;
+                        let (rect, resp) =
+                            ui.allocate_exact_size(Vec2::new(card_w, card_h), Sense::click());
+                        let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+                        let fill = if selected {
+                            Color32::from_rgba_unmultiplied(
+                                accent_col.r(),
+                                accent_col.g(),
+                                accent_col.b(),
+                                if pal.is_light { 42 } else { 52 },
+                            )
+                        } else if resp.hovered() {
+                            pal.widget_hovered
+                        } else {
+                            pal.subcard_bg
+                        };
+                        ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
+                        let preview_rect = Rect::from_min_max(
+                            rect.min,
+                            Pos2::new(rect.right(), rect.bottom() - 17.0),
+                        );
+                        let fg = if selected {
+                            accent_col
+                        } else {
+                            pal.text_strong
+                        };
+                        let muted_col = if selected { pal.text } else { pal.tint(90) };
+                        paint_lyric_layout_preview(
+                            ui.painter(),
+                            preview_rect,
+                            layout,
+                            accent_col,
+                            fg,
+                            muted_col,
+                        );
+                        ui.painter().text(
+                            Pos2::new(rect.center().x, rect.bottom() - 9.0),
+                            Align2::CENTER_CENTER,
+                            layout.label(),
+                            FontId::proportional(9.8),
+                            if selected { accent_col } else { pal.muted },
+                        );
+                        if resp.clicked() && !selected {
+                            config.lyric_layout = layout;
+                            changed = true;
+                        }
+                    }
+                });
+                ui.add_space(gap * 0.5);
+            }
+
+            changed |= setting_toggle_row(
+                ui,
+                &mut config.lyrics_black_background,
+                "Black lyrics background",
+                Some("Pure black (#000000) surface behind the lyrics stage"),
+                accent,
+            );
+        });
+
         ui.add_space(SP_3);
         settings_section(ui, "Visuals & karaoke", None, |ui| {
             changed |= setting_toggle_row(
@@ -2155,9 +2498,14 @@ fn render_features_tab(
     config: &mut Config,
     config_dirty: &mut bool,
     test_notification_requested: &mut bool,
+    excluded_app_input: &mut String,
+    running_apps: &mut Option<Vec<String>>,
+    discord_oauth: &mut DiscordOAuthUiState,
 ) {
     let mut changed = false;
     let accent = config.accent_color;
+    let pal = SettingsPalette::of(ui);
+    let accent_col = pal.readable_accent(accent);
 
     settings_section(ui, "Visibility & fullscreen", None, |ui| {
         changed |= setting_toggle_row(
@@ -2193,6 +2541,129 @@ fn render_features_tab(
                 None,
                 accent,
             );
+            changed |= setting_toggle_row(
+                ui,
+                &mut config.fullscreen_keep_visible_in_games,
+                "Keep island visible in fullscreen games",
+                Some("Shows your Dynamic Island / System FPS pill over fullscreen games"),
+                accent,
+            );
+
+            setting_field_header(
+                ui,
+                "Excluded fullscreen apps",
+                &format!("{} excluded", config.fullscreen_excluded_apps.len()),
+            );
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = SP_2;
+                let resp = ui.add(
+                    egui::TextEdit::singleline(excluded_app_input)
+                        .hint_text("Process or class name (e.g. cs2.exe, firefox, mpv)")
+                        .desired_width((ui.available_width() - 160.0).max(120.0)),
+                );
+                let submit = (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                    || settings_button(ui, "Add", true, accent).clicked();
+                if submit {
+                    let candidate = excluded_app_input.trim().to_owned();
+                    if !candidate.is_empty()
+                        && !config
+                            .fullscreen_excluded_apps
+                            .iter()
+                            .any(|x| x.eq_ignore_ascii_case(&candidate))
+                    {
+                        config.fullscreen_excluded_apps.push(candidate);
+                        excluded_app_input.clear();
+                        changed = true;
+                    }
+                }
+                if settings_button(ui, "Scan apps", false, accent).clicked() {
+                    *running_apps = Some(platform_light::list_running_apps());
+                }
+            });
+
+            if !config.fullscreen_excluded_apps.is_empty() {
+                ui.add_space(4.0);
+                let mut remove_idx: Option<usize> = None;
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                    for (idx, app) in config.fullscreen_excluded_apps.iter().enumerate() {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(format!("{app}  ×"))
+                                        .size(10.5)
+                                        .color(pal.contrast_on(accent_col)),
+                                )
+                                .fill(accent_col)
+                                .stroke(Stroke::NONE)
+                                .corner_radius(CornerRadius::same(7)),
+                            )
+                            .on_hover_text("Remove from fullscreen exclusions")
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            remove_idx = Some(idx);
+                        }
+                    }
+                });
+                if let Some(idx) = remove_idx {
+                    config.fullscreen_excluded_apps.remove(idx);
+                    changed = true;
+                }
+            }
+
+            if let Some(detected) = running_apps {
+                ui.add_space(4.0);
+                if detected.is_empty() {
+                    setting_overview(ui, "No visible desktop applications detected");
+                } else {
+                    setting_overview(ui, "Running apps — click to toggle fullscreen exclusion:");
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                        for app in detected.iter().take(24) {
+                            let is_excluded = config
+                                .fullscreen_excluded_apps
+                                .iter()
+                                .any(|x| x.eq_ignore_ascii_case(app));
+                            let lbl = if is_excluded {
+                                format!("✓ {app}")
+                            } else {
+                                format!("+ {app}")
+                            };
+                            let fill = if is_excluded {
+                                Color32::from_rgba_unmultiplied(
+                                    accent_col.r(),
+                                    accent_col.g(),
+                                    accent_col.b(),
+                                    40,
+                                )
+                            } else {
+                                pal.subcard_bg
+                            };
+                            let fg = if is_excluded { accent_col } else { pal.text };
+                            if ui
+                                .add(
+                                    egui::Button::new(RichText::new(lbl).size(10.5).color(fg))
+                                        .fill(fill)
+                                        .stroke(Stroke::NONE)
+                                        .corner_radius(CornerRadius::same(7)),
+                                )
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                if is_excluded {
+                                    config
+                                        .fullscreen_excluded_apps
+                                        .retain(|x| !x.eq_ignore_ascii_case(app));
+                                } else {
+                                    config.fullscreen_excluded_apps.push(app.clone());
+                                }
+                                changed = true;
+                            }
+                        }
+                    });
+                }
+            }
         }
     });
 
@@ -2219,24 +2690,103 @@ fn render_features_tab(
 
     ui.add_space(SP_3);
 
-    settings_section(ui, "Discord RPC", None, |ui| {
-        changed |= setting_toggle_row(
-            ui,
-            &mut config.show_discord_tab,
-            "Show Discord voice tab",
-            Some("Requires a Discord application Client ID"),
-            accent,
-        );
-        setting_row(ui, "Application Client ID", None, |ui| {
-            changed |= ui
-                .add(
-                    egui::TextEdit::singleline(&mut config.discord_client_id)
-                        .hint_text("Client ID from Discord Developer Portal")
-                        .desired_width(210.0),
-                )
-                .changed();
-        });
-    });
+    let discord_badge = if !config.discord_access_token.trim().is_empty() {
+        if config.discord_username.is_empty() {
+            "Logged in".to_owned()
+        } else {
+            format!("Linked @{}", config.discord_username)
+        }
+    } else {
+        "Not signed in".to_owned()
+    };
+    let discord_badge_col = if config.discord_access_token.trim().is_empty() {
+        pal.muted
+    } else {
+        accent_col
+    };
+    settings_section(
+        ui,
+        "Discord Voice & OAuth",
+        Some((&discord_badge, discord_badge_col)),
+        |ui| {
+            changed |= setting_toggle_row(
+                ui,
+                &mut config.show_discord_tab,
+                "Show Discord voice tab",
+                Some("Manage Discord voice channels, mic/deafen, and live speakers"),
+                accent,
+            );
+            changed |= setting_toggle_row(
+                ui,
+                &mut config.discord_auto_link,
+                "Auto-link Discord desktop client",
+                Some("Automatically connect via discord-ipc when Discord is running"),
+                accent,
+            );
+            setting_row(ui, "Application Client ID", None, |ui| {
+                changed |= ui
+                    .add(
+                        egui::TextEdit::singleline(&mut config.discord_client_id)
+                            .hint_text("Client ID from Discord Developer Portal")
+                            .desired_width(210.0),
+                    )
+                    .changed();
+            });
+            setting_row(
+                ui,
+                "Client Secret (optional)",
+                Some("Only needed for non-PKCE confidential apps"),
+                |ui| {
+                    changed |= ui
+                        .add(
+                            egui::TextEdit::singleline(&mut config.discord_client_secret)
+                                .password(true)
+                                .hint_text("Optional client secret")
+                                .desired_width(210.0),
+                        )
+                        .changed();
+                },
+            );
+            if !discord_oauth.status.is_empty() {
+                setting_overview(ui, &discord_oauth.status);
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = SP_2;
+                let login_lbl = if discord_oauth.in_flight {
+                    "Signing in..."
+                } else if config.discord_access_token.is_empty() {
+                    "Sign in with Discord"
+                } else {
+                    "Re-authorize Discord"
+                };
+                if ui
+                    .add_enabled_ui(!discord_oauth.in_flight, |ui| {
+                        settings_button(ui, login_lbl, true, accent)
+                    })
+                    .inner
+                    .clicked()
+                {
+                    discord_oauth.start(
+                        ui.ctx(),
+                        config.discord_client_id.clone(),
+                        config.discord_client_secret.clone(),
+                    );
+                }
+                if !config.discord_access_token.is_empty()
+                    && settings_button(ui, "Sign out", false, accent).clicked()
+                {
+                    config.discord_access_token.clear();
+                    config.discord_username.clear();
+                    discord_oauth.status.clear();
+                    changed = true;
+                }
+                if settings_button(ui, "Copy Redirect URI", false, accent).clicked() {
+                    ui.ctx().copy_text(DISCORD_DEFAULT_REDIRECT_URI.to_owned());
+                    discord_oauth.status = format!("Copied {DISCORD_DEFAULT_REDIRECT_URI}");
+                }
+            });
+        },
+    );
 
     ui.add_space(SP_3);
 

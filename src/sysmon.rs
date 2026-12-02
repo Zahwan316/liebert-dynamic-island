@@ -1,5 +1,6 @@
+use std::collections::VecDeque;
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::battery::BatteryInfo;
 use crate::platform::PlatformEvent;
@@ -34,6 +35,102 @@ pub struct SystemMetrics {
     pub cpu_cores: u16,
     pub cpu_threads: u16,
     pub uptime_secs: u64,
+    pub game_active: bool,
+    pub game_name: String,
+    pub fps: Option<f32>,
+    pub fps_avg: Option<f32>,
+    pub fps_min: Option<f32>,
+    pub fps_max: Option<f32>,
+    pub frametime_ms: Option<f32>,
+    pub fps_source: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct FpsTracker {
+    samples: VecDeque<(Instant, f32, f32)>,
+}
+
+impl FpsTracker {
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn reset(&mut self) {
+        self.samples.clear();
+    }
+
+    pub fn record_frame_dt(&mut self, at: Instant, dt_secs: f32) {
+        if !(0.001..=0.5).contains(&dt_secs) || !dt_secs.is_finite() {
+            return;
+        }
+        let fps = (1.0 / dt_secs).clamp(1.0, 999.0);
+        let ft_ms = (dt_secs * 1000.0).clamp(1.0, 999.0);
+        self.push_sample(at, fps, ft_ms);
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn record_sampled(&mut self, at: Instant, fps: f32, frametime_ms: f32) {
+        if !(1.0..=999.0).contains(&fps) || !fps.is_finite() {
+            return;
+        }
+        let ft = if (0.5..=999.0).contains(&frametime_ms) && frametime_ms.is_finite() {
+            frametime_ms
+        } else {
+            1000.0 / fps
+        };
+        self.push_sample(at, fps, ft);
+    }
+
+    fn push_sample(&mut self, at: Instant, fps: f32, ft_ms: f32) {
+        self.samples.push_back((at, fps, ft_ms));
+        while self.samples.len() > 240 {
+            let _ = self.samples.pop_front();
+        }
+        self.prune(at);
+    }
+
+    fn prune(&mut self, now: Instant) {
+        while let Some(&(t, _, _)) = self.samples.front() {
+            if now.saturating_duration_since(t) > Duration::from_secs(5) {
+                let _ = self.samples.pop_front();
+            } else {
+                break;
+            }
+        }
+    }
+
+    /// Returns `(current_fps, avg_fps, min_fps, max_fps, frametime_ms)`.
+    pub fn summarize(&mut self, now: Instant) -> Option<(f32, f32, f32, f32, f32)> {
+        self.prune(now);
+        if self.samples.is_empty() {
+            return None;
+        }
+        let mut sum_fps = 0.0f32;
+        let mut min_fps = f32::MAX;
+        let mut max_fps = 0.0f32;
+        let mut recent_fps_sum = 0.0f32;
+        let mut recent_ft_sum = 0.0f32;
+        let mut recent_cnt = 0usize;
+        for &(at, fps, ft_ms) in &self.samples {
+            sum_fps += fps;
+            min_fps = min_fps.min(fps);
+            max_fps = max_fps.max(fps);
+            if now.saturating_duration_since(at) <= Duration::from_millis(650) {
+                recent_fps_sum += fps;
+                recent_ft_sum += ft_ms;
+                recent_cnt += 1;
+            }
+        }
+        let n = self.samples.len() as f32;
+        let avg = sum_fps / n;
+        let (curr_fps, curr_ft) = if recent_cnt > 0 {
+            (
+                recent_fps_sum / recent_cnt as f32,
+                recent_ft_sum / recent_cnt as f32,
+            )
+        } else {
+            let &(_, f, ft) = self.samples.back().expect("non-empty");
+            (f, ft)
+        };
+        Some((curr_fps, avg, min_fps, max_fps, curr_ft))
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -446,6 +543,84 @@ mod imp {
         pdh_thermal: Option<PdhCounter>,
         dxgi_vram_total_mb: Option<f32>,
         nvidia_cache: Option<(GpuSample, Instant)>,
+        fps_tracker: super::FpsTracker,
+        last_game_pid: Option<u32>,
+        prev_dwm_sample: Option<(u64, Instant)>,
+    }
+
+    fn read_rtss_sample(target_pid: Option<u32>) -> Option<(f32, f32)> {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Memory::{
+            FILE_MAP_READ, MapViewOfFile, OpenFileMappingW, UnmapViewOfFile,
+        };
+        let handle =
+            unsafe { OpenFileMappingW(FILE_MAP_READ.0, false, w!("RTSSSharedMemoryV2")) }.ok()?;
+        let view = unsafe { MapViewOfFile(handle, FILE_MAP_READ, 0, 0, 0) };
+        if view.Value.is_null() {
+            let _ = unsafe { CloseHandle(handle) };
+            return None;
+        }
+        let base = view.Value as *const u8;
+        let read_u32 = |off: usize| -> u32 {
+            let ptr = unsafe { base.add(off) as *const [u8; 4] };
+            u32::from_le_bytes(unsafe { *ptr })
+        };
+        let sig = read_u32(0);
+        let ver = read_u32(4);
+        let entry_sz = read_u32(8) as usize;
+        let arr_off = read_u32(12) as usize;
+        let arr_len = (read_u32(16) as usize).min(256);
+        let mut best: Option<(f32, f32)> = None;
+        // 'RTSS' ASCII signature 0x52545353 and version >= 2.0.
+        if sig == 0x5254_5353 && ver >= 0x0002_0000 && entry_sz >= 288 && arr_off > 0 {
+            for i in 0..arr_len {
+                let off = arr_off + i * entry_sz;
+                let pid = read_u32(off);
+                if pid == 0 {
+                    continue;
+                }
+                if let Some(want) = target_pid
+                    && pid != want
+                {
+                    continue;
+                }
+                let t0 = read_u32(off + 268);
+                let t1 = read_u32(off + 272);
+                let frames = read_u32(off + 276);
+                let frametime_us = read_u32(off + 280);
+                let dt_ms = t1.saturating_sub(t0);
+                let fps = if dt_ms > 0 && frames > 0 {
+                    (frames as f32 * 1000.0) / dt_ms as f32
+                } else if frametime_us > 0 {
+                    1_000_000.0 / frametime_us as f32
+                } else {
+                    0.0
+                };
+                if (1.0..=999.0).contains(&fps) {
+                    let ft_ms = if frametime_us > 0 {
+                        frametime_us as f32 / 1000.0
+                    } else {
+                        1000.0 / fps
+                    };
+                    best = Some((fps, ft_ms));
+                    break;
+                }
+            }
+        }
+        let _ = unsafe { UnmapViewOfFile(view) };
+        let _ = unsafe { CloseHandle(handle) };
+        best
+    }
+
+    fn read_dwm_frames_displayed() -> Option<u64> {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::Graphics::Dwm::{DWM_TIMING_INFO, DwmGetCompositionTimingInfo};
+        let mut info = DWM_TIMING_INFO {
+            cbSize: std::mem::size_of::<DWM_TIMING_INFO>() as u32,
+            ..Default::default()
+        };
+        unsafe { DwmGetCompositionTimingInfo(HWND::default(), &mut info) }.ok()?;
+        Some(info.cFramesDisplayed)
     }
 
     impl Sampler {
@@ -465,6 +640,9 @@ mod imp {
                 .or_else(|| PdhCounter::new(w!("\\Thermal Zone Information(*)\\Temperature"))),
                 dxgi_vram_total_mb: read_dxgi_vram_total_mb(),
                 nvidia_cache: None,
+                fps_tracker: super::FpsTracker::default(),
+                last_game_pid: None,
+                prev_dwm_sample: None,
             }
         }
 
@@ -606,6 +784,59 @@ mod imp {
                 gpu_vram_total_mb = nv.vram_total_mb.or(gpu_vram_total_mb);
             }
 
+            let fg = crate::platform::snapshot_foreground();
+            let game_active = fg.is_game || (fg.exclusive && gpu_pct.is_some_and(|g| g >= 18.0));
+            let mut game_name = String::new();
+            let mut fps = None;
+            let mut fps_avg = None;
+            let mut fps_min = None;
+            let mut fps_max = None;
+            let mut frametime_ms = None;
+            let mut fps_source = String::new();
+
+            if game_active {
+                game_name = fg.app_name.clone();
+                if self.last_game_pid != fg.pid {
+                    self.last_game_pid = fg.pid;
+                    self.fps_tracker.reset();
+                    self.prev_dwm_sample = None;
+                }
+                if let Some((rtss_fps, rtss_ft)) = read_rtss_sample(fg.pid) {
+                    self.fps_tracker.record_sampled(now, rtss_fps, rtss_ft);
+                    fps_source = "RTSS".to_owned();
+                } else if let Some(curr_frames) = read_dwm_frames_displayed() {
+                    if let Some((prev_frames, prev_at)) = self.prev_dwm_sample {
+                        let dt = now.duration_since(prev_at).as_secs_f32();
+                        let df = curr_frames.saturating_sub(prev_frames);
+                        if dt >= 0.15 && df > 0 {
+                            let sampled_fps = df as f32 / dt;
+                            if sampled_fps >= 1.5 {
+                                self.fps_tracker.record_sampled(
+                                    now,
+                                    sampled_fps,
+                                    1000.0 / sampled_fps,
+                                );
+                            }
+                        }
+                    }
+                    self.prev_dwm_sample = Some((curr_frames, now));
+                    if fps_source.is_empty() {
+                        fps_source = "DWM".to_owned();
+                    }
+                }
+                if let Some((c, a, mn, mx, ft)) = self.fps_tracker.summarize(now) {
+                    fps = Some(c);
+                    fps_avg = Some(a);
+                    fps_min = Some(mn);
+                    fps_max = Some(mx);
+                    frametime_ms = Some(ft);
+                }
+            } else {
+                self.last_game_pid = None;
+                self.prev_dwm_sample = None;
+                self.fps_tracker.reset();
+            }
+
             SystemMetrics {
                 cpu_pct,
                 cpu_temp_c,
@@ -632,6 +863,14 @@ mod imp {
                     .unwrap_or(0),
                 uptime_secs: unsafe { windows::Win32::System::SystemInformation::GetTickCount64() }
                     / 1000,
+                game_active,
+                game_name,
+                fps,
+                fps_avg,
+                fps_min,
+                fps_max,
+                frametime_ms,
+                fps_source,
             }
         }
     }
@@ -642,11 +881,95 @@ mod imp {
     use std::collections::{HashMap, HashSet};
     use std::fs;
     use std::path::{Path, PathBuf};
-    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex, OnceLock};
     use std::time::{Duration, Instant};
 
-    use super::{GpuSample, SystemMetrics, compute_cpu_delta, parse_nvidia_smi_csv};
+    use super::{FpsTracker, GpuSample, SystemMetrics, compute_cpu_delta, parse_nvidia_smi_csv};
     use crate::battery::read_battery;
+
+    struct LinuxDamageWatcher {
+        window_id: u32,
+        stop: Arc<AtomicBool>,
+        tracker: Arc<Mutex<FpsTracker>>,
+    }
+
+    impl Drop for LinuxDamageWatcher {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Release);
+        }
+    }
+
+    impl LinuxDamageWatcher {
+        fn spawn(window_id: u32) -> Self {
+            let stop = Arc::new(AtomicBool::new(false));
+            let tracker = Arc::new(Mutex::new(FpsTracker::default()));
+            let stop_c = stop.clone();
+            let trk_c = tracker.clone();
+            let _ = std::thread::Builder::new()
+                .name("xdamage-fps".to_owned())
+                .stack_size(96 * 1024)
+                .spawn(move || {
+                    use x11rb::connection::Connection as _;
+                    use x11rb::protocol::Event;
+                    use x11rb::protocol::damage::{ConnectionExt as _, ReportLevel};
+
+                    let Ok((conn, _)) = x11rb::connect(None) else {
+                        return;
+                    };
+                    if conn.damage_query_version(1, 1).is_err() {
+                        return;
+                    }
+                    let Ok(damage_id) = conn.generate_id() else {
+                        return;
+                    };
+                    let Ok(dc) = conn.damage_create(damage_id, window_id, ReportLevel::NON_EMPTY)
+                    else {
+                        return;
+                    };
+                    if dc.check().is_err() {
+                        return;
+                    }
+                    let _ = conn.flush();
+                    let mut last_present: Option<Instant> = None;
+
+                    while !stop_c.load(Ordering::Acquire) {
+                        let mut saw_damage = false;
+                        while let Ok(Some(ev)) = conn.poll_for_event() {
+                            if let Event::DamageNotify(d) = ev
+                                && d.drawable == window_id
+                            {
+                                saw_damage = true;
+                                let now = Instant::now();
+                                if let Some(prev) = last_present {
+                                    let dt = now.duration_since(prev).as_secs_f32();
+                                    if dt >= 0.001
+                                        && let Ok(mut guard) = trk_c.lock()
+                                    {
+                                        guard.record_frame_dt(now, dt);
+                                    }
+                                }
+                                last_present = Some(now);
+                            }
+                        }
+                        if saw_damage {
+                            let _ = conn.damage_subtract(damage_id, 0u32, 0u32);
+                            let _ = conn.flush();
+                            std::thread::sleep(Duration::from_millis(4));
+                        } else {
+                            std::thread::sleep(Duration::from_millis(24));
+                        }
+                    }
+                    let _ = conn.damage_destroy(damage_id);
+                    let _ = conn.flush();
+                });
+            Self {
+                window_id,
+                stop,
+                tracker,
+            }
+        }
+    }
 
     pub struct Sampler {
         prev_cpu: Option<(u64, u64, u64)>,
@@ -655,6 +978,7 @@ mod imp {
         disk_capacity: Option<(Instant, f32, f32, f32)>,
         cpu_temp_sensor: Option<(Instant, Option<PathBuf>)>,
         gpu_cache: Option<(Instant, GpuSample)>,
+        damage_watcher: Option<LinuxDamageWatcher>,
     }
 
     impl Sampler {
@@ -666,6 +990,7 @@ mod imp {
                 disk_capacity: None,
                 cpu_temp_sensor: None,
                 gpu_cache: None,
+                damage_watcher: None,
             }
         }
 
@@ -752,6 +1077,42 @@ mod imp {
             out.gpu_pct = gpu_pct;
             out.gpu_vram_used_mb = vram_used;
             out.gpu_vram_total_mb = vram_total;
+
+            let fg = crate::platform::snapshot_foreground();
+            let game_active = fg.is_game || (fg.exclusive && gpu_pct.is_some_and(|g| g >= 18.0));
+            out.game_active = game_active;
+            if game_active {
+                out.game_name = fg.app_name.clone();
+                if let Some(win_id) = fg.x11_window_id {
+                    let need_respawn = self
+                        .damage_watcher
+                        .as_ref()
+                        .is_none_or(|w| w.window_id != win_id);
+                    if need_respawn {
+                        self.damage_watcher = Some(LinuxDamageWatcher::spawn(win_id));
+                    }
+                    if let Some(w) = &self.damage_watcher
+                        && let Ok(mut guard) = w.tracker.lock()
+                        && let Some((c, a, mn, mx, ft)) = guard.summarize(Instant::now())
+                    {
+                        out.fps = Some(c);
+                        out.fps_avg = Some(a);
+                        out.fps_min = Some(mn);
+                        out.fps_max = Some(mx);
+                        out.frametime_ms = Some(ft);
+                        out.fps_source = if fg.xwayland {
+                            "XWayland".to_owned()
+                        } else {
+                            "XDamage".to_owned()
+                        };
+                    }
+                } else {
+                    self.damage_watcher = None;
+                    out.fps_source = "Wayland".to_owned();
+                }
+            } else {
+                self.damage_watcher = None;
+            }
 
             out
         }
@@ -1383,6 +1744,7 @@ pub fn spawn_sysmon_worker(
 
             loop {
                 let metrics = sampler.sample(enabled && collect_disk, enabled && collect_net);
+                let is_gaming = metrics.game_active;
                 if event_tx
                     .send(PlatformEvent::SystemMetrics(metrics))
                     .is_err()
@@ -1392,7 +1754,11 @@ pub fn spawn_sysmon_worker(
                 on_wake();
 
                 let wait = if enabled {
-                    Duration::from_millis(interval_ms)
+                    if is_gaming {
+                        Duration::from_millis(interval_ms.min(500))
+                    } else {
+                        Duration::from_millis(interval_ms)
+                    }
                 } else {
                     Duration::from_secs(4)
                 };
@@ -1449,5 +1815,25 @@ mod tests {
                 vram_total_mb: Some(8192.0),
             }
         );
+    }
+
+    #[test]
+    fn fps_tracker_computes_avg_min_max_and_frametime() {
+        let mut tracker = FpsTracker::default();
+        let t0 = Instant::now();
+        tracker.record_frame_dt(t0, 0.010); // 100 FPS, 10.0 ms
+        tracker.record_frame_dt(t0 + Duration::from_millis(16), 0.020); // 50 FPS, 20.0 ms
+        tracker.record_frame_dt(t0 + Duration::from_millis(32), 0.008); // 125 FPS, 8.0 ms
+        let (curr, avg, min, max, ft) = tracker
+            .summarize(t0 + Duration::from_millis(40))
+            .expect("fps summary");
+        assert!((min - 50.0).abs() < 0.1, "min={min}");
+        assert!((max - 125.0).abs() < 0.1, "max={max}");
+        assert!((avg - 91.666).abs() < 0.5, "avg={avg}");
+        assert!((curr - 91.666).abs() < 0.5, "curr={curr}");
+        assert!((ft - 12.666).abs() < 0.5, "ft={ft}");
+
+        // Samples older than 5 seconds expire cleanly.
+        assert!(tracker.summarize(t0 + Duration::from_secs(10)).is_none());
     }
 }

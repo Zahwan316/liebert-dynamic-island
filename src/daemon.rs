@@ -13,7 +13,7 @@ use crate::ipc::{
     DaemonSnapshot, DaemonToUi, IpcLyricsData, IpcMediaTrack, UiToDaemon, read_msg, write_msg,
 };
 use crate::lyrics::{self, LyricsData, LyricsRequest};
-use crate::platform::{self, MediaTrack, PlatformEvent};
+use crate::platform::{self, FullscreenState, MediaTrack, PlatformEvent};
 use crate::pomodoro::{PomodoroPhase, PomodoroTimer};
 use crate::state::{IslandState, NotificationItem};
 use crate::tray::{TrayAction, TrayController};
@@ -37,8 +37,7 @@ struct DaemonState {
     calendar_status: String,
     alerted_events: HashSet<(String, i64)>,
     pomodoro: PomodoroTimer,
-    fullscreen_exclusive: bool,
-    fullscreen_windowed: bool,
+    fullscreen: FullscreenState,
     test_notif_seq: u32,
     demo_pending: bool,
     pending_open_settings: bool,
@@ -71,8 +70,7 @@ impl DaemonState {
             calendar_status: "Idle".to_owned(),
             alerted_events: HashSet::new(),
             pomodoro,
-            fullscreen_exclusive: false,
-            fullscreen_windowed: false,
+            fullscreen: FullscreenState::default(),
             test_notif_seq: 0,
             demo_pending: demo_mode,
             pending_open_settings: false,
@@ -113,8 +111,7 @@ impl DaemonState {
             lyrics_key: self.lyrics_key.clone(),
             calendar_events: self.calendar_events.clone(),
             calendar_status: self.calendar_status.clone(),
-            fullscreen_exclusive: self.fullscreen_exclusive,
-            fullscreen_windowed: self.fullscreen_windowed,
+            fullscreen: self.fullscreen.clone(),
             open_settings,
             test_notification,
         }
@@ -337,13 +334,18 @@ pub fn run_daemon(demo_mode: bool) -> ExitCode {
                     daemon.sync_tray();
                     daemon.send_to_ui(&DaemonToUi::Status(status));
                 }
-                PlatformEvent::Fullscreen(exclusive, windowed) => {
-                    daemon.fullscreen_exclusive = exclusive;
-                    daemon.fullscreen_windowed = windowed;
-                    let fs = daemon.config.hide_in_fullscreen
-                        && (exclusive || (daemon.config.hide_in_windowed_fullscreen && windowed));
+                PlatformEvent::Fullscreen(fs_state) => {
+                    daemon.fullscreen = fs_state.clone();
+                    let fs = crate::platform::should_hide_for_fullscreen_state(
+                        daemon.config.hide_in_fullscreen,
+                        daemon.config.hide_in_windowed_fullscreen,
+                        daemon.config.fullscreen_keep_visible_in_games,
+                        &daemon.config.fullscreen_excluded_apps,
+                        &fs_state,
+                        false,
+                    );
                     daemon.state.set_fullscreen_active(fs);
-                    daemon.send_to_ui(&DaemonToUi::Fullscreen(exclusive, windowed));
+                    daemon.send_to_ui(&DaemonToUi::Fullscreen(fs_state));
                 }
                 PlatformEvent::Media(track) => {
                     let ipc_track = track.as_ref().map(IpcMediaTrack::from);
