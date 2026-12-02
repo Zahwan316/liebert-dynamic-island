@@ -10,6 +10,25 @@ tags:
 
 ## 2026-12-02
 
+### Added (v0.4.1)
+
+- `AGENTS.md`, `src/ui/settings.rs`: **Aturan & Komponen Badge `NEW` pada Settings Baru** — menambah `AGENTS.md` §9 (setiap settingan baru wajib memakai badge `NEW` di sampingnya) serta helper borderless `paint_new_badge`, `setting_toggle_row_new`, dan `setting_field_header_with_badge` mengikuti `readable_accent` pada fitur-fitur terbaru (`Lyrics stage layout (8 options)`, `Show live FPS & frametime in games`, `Keep island visible in fullscreen games`, `Excluded fullscreen apps`, `Auto-link Discord desktop client`).
+
+### Changed (v0.4.1)
+
+- `src/lyrics.rs`: Memanggil `crate::platform::light::trim_heap()` setelah worker mengirim `PlatformEvent::LyricsLoaded` untuk segera melepas buffer sementara TLS/HTTP/JSON ke OS.
+- `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`, `CHANGELOG.md`: Menaikkan versi rilis **`0.4.0 → 0.4.1`** dan memperbarui catatan rilis serta paket Linux. Lihat [[03 - Catatan Rapat & Keputusan]] (ADR-048).
+
+### Fixed (v0.4.1)
+
+- `src/ui/mod.rs`, `src/ui/settings.rs`: **Tinggi Penuh Lirik ke Bawah & Hapus Kotak Hitam Lirik** — menghapus gambar persegi `lyrics_backing`/`lyrics_backdrop_zone` beserta toggle `Black lyrics background` dari Settings (tetap menjaga field `Config` untuk kompatibilitas `config.toml`), menghapus wrapper `ui.horizontal` pada `draw_lyrics`, memasang `.min_scrolled_height(pane_h)` + `ui.set_min_height(pane_h)` di `render_music_lyrics_scroller`, menurunkan `dock_h` tab Music ke `16.0 * s`, memakai `ui.available_height()` di `StackedHero`/`CenteredStage`/`MinimalFocus`, dan memperkecil `pad_v` agar lirik memanjang penuh ke bawah kartu lintas 8 layout di Windows dan Linux.
+- `src/lyrics.rs`, `src/daemon.rs`, `src/ui/{mod,settings}.rs`: **Perbaikan Total Terjemahan Lirik** — menambahkan batching berindeks `⟪k⟫` (`parse_indexed_translations`) + biseksi rekursif hingga kueri tunggal + retry, fallback endpoint `translate.googleapis.com` → `clients5.google.com`, User-Agent desktop, pemisahan kueri romaji `dt=rm`, dan proteksi agar `enriched_cache` tidak menyimpan hasil gagal; memperbaiki `daemon::request_lyrics_if_needed` (tidak mensyaratkan `show_pill_translation`), re-fetch pada `UiToDaemon::ConfigSaved`, `lyric_fetch_opts` terpusat, reset cache tinggi lirik saat `LyricsLoaded`/`apply_snapshot`, pemindaian font CJK/Thai untuk teks `translation`/`romaji`, deduplikasi subjudul pill, serta mengaktifkan `Target language` di Settings saat mode terjemahan dipilih.
+
+### Measured (v0.4.1)
+
+- `cargo fmt --all -- --check`, `cargo test` **120 passed**, `cargo clippy --all-targets -- -D warnings` bersih; biner rilis `11,903,760 B` (`11.35 MiB`).
+- Wayland `--release` (`/proc/<pid>/smaps_rollup`, `wayland-1`): overlay `--demo` **`16,784 kB` RSS / `12,057 kB` PSS** (`3,308 kB` `Pss_Anon` vs `20,212 kB` RSS pada `v0.4.0`), Settings `--settings` **`17,320 kB` RSS / `12,099 kB` PSS** (`2,676 kB` `Pss_Anon` vs `21,348 kB` RSS pada `v0.4.0`). Target `< 10 MB` tetap utang teknis (`Pss_File` `8,571 kB` / `7,569 kB`).
+
 ### Fixed (v0.4.0)
 
 - `src/sysmon.rs`: **CI `clippy::dead_code` Fix Windows (`FpsTracker::record_frame_dt`)** — menambah `#[cfg_attr(windows, allow(dead_code))]` pada `record_frame_dt` (khusus dipakai `LinuxDamageWatcher` di Linux sementara Windows memakai `record_sampled`) yang menggagalkan tag `v0.3.9` pada Windows `cargo clippy --all-targets -- -D warnings`. Versi dinaikkan dengan carry-over **`0.3.9 → 0.4.0`** (`Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`, `CHANGELOG.md`). Lihat [[03 - Catatan Rapat & Keputusan]] (ADR-047).
