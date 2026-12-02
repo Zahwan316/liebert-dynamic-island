@@ -10,6 +10,26 @@ tags:
 
 ## 2026-12-02
 
+### Added (v0.3.8)
+
+- `src/config.rs`, `src/ui/settings.rs`, `src/ui/mod.rs`: **Customizable Lyrics Album Blur & Dim Scrim** — menambah pengaturan `lyrics_album_blur` (`0–40 px`) dan `lyrics_album_dim` (`0–85%`) di Settings → Lyrics saat full album cover aktif, cache tekstur blur GPU/CPU (`blur_album_cover_rgba`, `album_art_blur_tex`), serta scrim kontras kolom lirik kanan di bawah header `MUSIC`.
+- `src/controls.rs`, `src/pomodoro.rs`, `src/ui/mod.rs`: **Controls Wi-Fi Secured Modal Parity & Pomodoro Phase/Adjust Helpers** — menambah `ConnectWifiSecured` (Windows `WlanSetProfile` + `WlanScan` + `Radio::GetRadiosAsync`; Linux `nmcli` `apply_saved_wifi_profiles`), `render_controls_modal` beranimasi (`180 ms` cubic-out open / `130 ms` smoothstep-in close) menutupi penuh `card_rect`, serta `PomodoroTimer::set_phase` dan `add_minutes`.
+- `PRODUCT.md`, `DESIGN.md`, `.impeccable/`: Mempersiapkan sistem desain `Asymmetric Precision HUD` (`schemaVersion: 2`) sesuai build akhir v0.3.8.
+
+### Changed (v0.3.8)
+
+- `src/ui/mod.rs`, `src/ui/icons.rs`: **Redesign Notifikasi Hero Split, Tab Overlay & Music Playbar** — mendesain ulang layout notifikasi `Compact` (`372×76`) & `Expanded` (`142` height) dengan Asymmetric Hero Split, melengkapi ke-16 varian `SliderShape` di `paint_shaped_progress_bar` (termasuk `Bolt` bebas miter spike & thumb backing mengikuti `bg_color`), deduplikasi subtitle `resolve_lyric_line_texts`, desain ulang layout & hierarchy tab `Calendar`, `Timer` (ring donut utuh & `"Start Focus"` terpusat), `Controls` (3 tingkat + slider vertikal matte), `Screenshot` (ikon `Crop`/`Record` berbeda & `"Saves to Pictures/Screenshots"`), dan `Discord` (kontrol suara nonaktif tenang saat idle); serta memperbarui vektor `Volume`/`Muted`, crescent `Moon` mesh, `Microphone`, `Headphones`, `Discord`, `Wifi`, dan `Refresh`.
+- `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`, `CHANGELOG.md`: Versi dinaikkan **`0.3.7 → 0.3.8`**; AppImage (`6,5M`), tar.gz (`6,2M`), dan bundel AUR dibangun ulang. Lihat [[03 - Catatan Rapat & Keputusan]] (ADR-045).
+
+### Fixed (v0.3.8)
+
+- `src/ui/soft_render.rs`: **Eliminasi Seam Chord Bawah `1 px`** — mengevaluasi ulang `edge_fn` di awal tiap scanline pada `SoftCanvas::rasterize_triangle` sehingga floating-point accumulation drift tidak lagi men-double-blend garis horizontal bawah pill/tile transparan (`translucent_rounded_rect_has_no_double_blended_bottom_seam`).
+- `src/controls.rs`: **Fix Night Light Non-GNOME & BlueZ Adapter Auto-Power** — memakai `is_gnome_desktop_env` (`XDG_CURRENT_DESKTOP`) agar Wayland Hyprland/Sway menggunakan `hyprsunset`/`wlsunset`, otomatis menyalakan adapter BlueZ pada `ConnectBluetooth`, serta meng-escape tanda petik pada PowerShell capture fullscreen Windows.
+
+### Measured (v0.3.8)
+
+- `cargo fmt --all`, `cargo test` **111 passed**, `cargo clippy --all-targets -- -D warnings` bersih; Verifikasi Finish Reviewer Verdict Pass menyatakan **`disposition: ship`**. Pengukuran RAM Wayland `--release` (`/proc/<pid>/smaps_rollup`, `wayland-1`): overlay `--demo` **`18,960 kB` RSS / `15,371 kB` PSS** (`4,300 kB` Anonymous/Private_Dirty) dan Settings `--settings` **`22,960 kB` RSS / `16,335 kB` PSS** (`3,728 kB` Anonymous/Private_Dirty). Target `< 10 MB` tetap utang teknis; build & installer Windows diverifikasi oleh GitHub Actions. Lihat [[01 - Arsitektur & Spesifikasi]] dan [[02 - Daftar Tugas & Backlog]].
+
 ### Changed (v0.3.7)
 
 - `src/ui/icons.rs`, `src/platform/{windows_settings,wayland_settings}.rs`: **Unified Token & Icon Family** — menambah konstanta ritme spasial 4px (`SP_1..SP_6`), `NeutralRamp::of(is_light)`, serta varian `IconKind::{Sliders, Clock, Minimize, Maximize, Restore}` dengan bobot stroke seragam (`clamp(1.35, 1.75)`) dan perbaikan pasangan ikon (`SettingsTab::Appearance -> Monitor`, `SettingsTab::Features -> Sliders`); tombol CSD Windows (`"_"`, `"[ ]"`, `"X"`) dan Wayland (`"X"`) diganti tombol vektor `icon_button`.

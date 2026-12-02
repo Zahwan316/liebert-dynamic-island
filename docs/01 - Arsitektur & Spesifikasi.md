@@ -23,6 +23,8 @@ Referensi spesifikasi produk: [[PRD-LiebertDynamicIsland-MVP]].
 liebert-dynamic-island/
 ├── Cargo.toml
 ├── CHANGELOG.md                 # Catatan rilis kronologis (juga di-embed ke tab About Settings sebagai Changelogs)
+├── PRODUCT.md                   # Profil produk & batas kendala antarmuka Impeccable
+├── DESIGN.md                    # Spesifikasi sistem desain & token normatif Liebert Dynamic Island
 ├── LICENSE.md                   # Lisensi GPL-3.0-or-later
 ├── AGENTS.md                    # Panduan kolaborasi & aturan repo
 ├── .github/workflows/
@@ -32,8 +34,8 @@ liebert-dynamic-island/
 ├── installer/windows/
 │   └── installer.nsi            # Installer NSIS Windows (per-user, Start Menu, ikon ICO & uninstaller)
 ├── packaging/aur/
-│   ├── PKGBUILD                 # Paket AUR: build dari tag v0.2.9 via cargo --locked
-│   └── .SRCINFO                 # Metadata AUR dengan tag v0.2.9
+│   ├── PKGBUILD                 # Paket AUR: build dari tag v0.3.8 via cargo --locked
+│   └── .SRCINFO                 # Metadata AUR dengan tag v0.3.8
 ├── scripts/
 │   ├── build-appimage.sh        # Packaging AppImage Linux (x86_64)
 │   └── build-linux-release.sh   # Build binary + AppImage + tar.gz Linux
@@ -41,28 +43,28 @@ liebert-dynamic-island/
     ├── main.rs                  # Entry point, CLI flags (--ui, --settings, --ipc-addr/--ipc-sock, --spike-notifications)
     ├── daemon.rs                # Headless background daemon & on-demand UI spawner (fallback X11 / --ui)
     ├── ipc.rs                   # Protokol IPC JSON-lines via TCP loopback (DaemonToUi / UiToDaemon)
-    ├── config.rs                # Load/save config.toml (idle/expanded width + pill-only auto_width, delays hover_delay_ms/tab_switch_delay_ms, sounds, auto_update, colors, presets, BackgroundMaterial, slider_shape, split album cover color/image toggles, swap_pill_mascot_cover, clock, idle mode, .ics URL)
+    ├── config.rs                # Load/save config.toml (idle/expanded width, delays, sounds, auto_update, colors, 50 presets + CustomTheme, Dark/Light ThemeMode, 10 KaraokeAnimation, BackgroundMaterial, slider_shape, lyrics_album_blur/dim, split album cover toggles, swap_pill_mascot_cover, clock, Google OAuth/.ics)
     ├── state.rs                 # Island state machine (Idle, Compact, Expanded), queue, hover peek/collapse hold, countdown shrink frac, filter Brave + HTML/entitas, & auto-hide delay
     ├── sound.rs                 # Pemutar chime assets/new-notification.mp3 (Win32 MCI multimedia & Linux CLI fallback)
-    ├── controls.rs              # Worker OS Quick Controls: volume/mute, brightness, radio, audio output, night light, screenshot/recording (Linux nmcli/wpctl/BlueZ/grim/wf-recorder + Windows Win32 COM/Wlan/Bluetooth/ffmpeg)
+    ├── controls.rs              # Worker OS Quick Controls: volume/mute, brightness, radio & ConnectWifiSecured (nmcli + Win32 WLAN/Radio), audio output, Wayland/Win32 night light, screenshot/recording
     ├── updater.rs               # Pengecekan & installer otomatis GitHub Releases lintas OS
     ├── clock.rs                 # Jam digital & formatter zona waktu IANA (chrono-tz) untuk overlay
     ├── clock_light.rs           # Formatter jam/validasi zona ringan tanpa chrono-tz untuk Settings
     ├── lyrics.rs                # LRC / Enhanced LRC parser, karaoke progress, duration-aware bounded cache & validated LRCLIB matcher, romaji & translate worker (stack 256 KiB)
     ├── todo.rs                  # TodoStore & persistensi todos.toml
-    ├── pomodoro.rs              # PomodoroTimer (Focus/Short/Long Break & siklus 4 sesi)
-    ├── calendar.rs              # RFC 5545 .ics parser & Google Calendar sync worker
+    ├── pomodoro.rs              # PomodoroTimer (Focus/Short/Long Break, set_phase/add_minutes & siklus 4 sesi)
+    ├── calendar.rs              # RFC 5545 .ics parser & Google Calendar OAuth/sync worker
     ├── calendar_types.rs        # CalendarEvent/CalendarCommand & helper horizon tanpa memuat parser .ics ke Settings
     ├── sysmon.rs                # Sampler CPU/RAM/disk/net + suhu CPU/GPU, utilisasi GPU & VRAM (Win32 PDH/DXGI/WMI + /proc/sysfs/nvidia-smi)
     ├── battery.rs               # Baterai Win32 GetSystemPowerStatus / sysfs power_supply
     ├── tray.rs                  # System tray menu & lifecycle control
     ├── ui/
-    │   ├── mod.rs               # Overlay pill (gooey drop, 16-shape bottom slider dot dock, Controls/Screenshot tabs, donut Pomodoro, centering konsisten, readable brand/notif layout), spring physics, & UI loop
-    │   ├── soft_render.rs       # Pure-Rust CPU egui ClippedPrimitive rasterizer (premultiplied BGRA/RGBA)
-    │   ├── icons.rs             # Vector icons, maskot idle kedip+glow, & maskot musik (jeda diam, rotasi mata-saja, EQ tegak)
+    │   ├── mod.rs               # Overlay pill & Expanded Asymmetric Precision HUD (CPU blurred album backdrop cache, 16-shape playbars, Asymmetric Hero notification, 3-tier Controls + full-card modal sheet, closed-ring Pomodoro, Calendar/Screenshot/Discord), spring physics, & UI loop
+    │   ├── soft_render.rs       # Pure-Rust CPU egui ClippedPrimitive rasterizer (premultiplied BGRA/RGBA dengan evaluasi edge_fn per scanline bebas seam)
+    │   ├── icons.rs             # Vector icons (curved arcs Volume/Wifi, crescent Moon mesh, U-cradle Mic, Headphones arch, Discord silhouette, Refresh), maskot idle & musik, & token NeutralRamp/SP_1..6
     │   ├── fonts.rs             # Font blob `mmap` bersama + registrasi Bold ringan tanpa default fonts
     │   ├── settings_eframe.rs   # Host X11 `--settings` berbasis eframe/Glow (hanya bukan Windows)
-    │   └── settings.rs          # Dashboard Bento Grid Settings responsif (overview teks + thumbnail maskot per tab, chip NEW inline di samping setting, progress slider shape picker, toggle warna/gambar cover terpisah + swap, Update checker/toggle, About Changelogs + kontributor nama-saja) + --settings runner 600×400
+    │   └── settings.rs          # Dashboard Settings matte borderless responsif (rail kiri, slider blur/dim Lyrics, ThemeMode & CustomTheme, Updates, About Changelogs) + --settings runner
     └── platform/
         ├── mod.rs               # Facade lintas OS + dekoder ikon notifikasi 28×28 (`decode_notification_icon_bytes`, `decode_raw_notification_image`)
         ├── light.rs             # Font discovery, autostart, bring-window-to-front, `configure_low_ram_allocator` & `trim_heap` (glibc malloc_trim + Win32 SetProcessWorkingSetSize/HeapCompact)
