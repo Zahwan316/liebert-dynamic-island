@@ -8,6 +8,7 @@ use egui::{
 };
 
 use crate::battery::{format_remaining, read_battery};
+use crate::calendar::{GOOGLE_SUGGESTED_REDIRECT_URI, run_google_oauth_flow};
 use crate::calendar_types::{
     CalendarCommand, CalendarEvent, format_countdown, format_local_time, upcoming_events,
 };
@@ -422,41 +423,42 @@ impl UpdateUiState {
     }
 }
 
-type DiscordOAuthRx = mpsc::Receiver<Result<(String, Option<String>), String>>;
+type OAuthRx = mpsc::Receiver<Result<(String, Option<String>), String>>;
 
 #[derive(Default)]
-pub(in crate::ui) struct DiscordOAuthUiState {
+pub(in crate::ui) struct OAuthBrowserState {
     in_flight: bool,
     status: String,
-    rx: Option<DiscordOAuthRx>,
+    rx: Option<OAuthRx>,
 }
 
-impl DiscordOAuthUiState {
-    fn start(&mut self, ctx: &egui::Context, client_id: String, client_secret: String) {
+impl OAuthBrowserState {
+    fn start(
+        &mut self,
+        ctx: &egui::Context,
+        thread_name: &str,
+        pending_msg: &str,
+        job: impl FnOnce() -> Result<(String, Option<String>), String> + Send + 'static,
+    ) {
         if self.in_flight {
             return;
         }
-        let trimmed_id = client_id.trim().to_owned();
-        if trimmed_id.is_empty() {
-            self.status = "Enter Discord Client ID first".to_owned();
-            return;
-        }
         self.in_flight = true;
-        self.status = "Complete sign-in in your browser...".to_owned();
+        self.status = pending_msg.to_owned();
         let (tx, rx) = mpsc::channel();
         self.rx = Some(rx);
         let wake = ctx.clone();
         let _ = std::thread::Builder::new()
-            .name("discord-oauth-settings".to_owned())
+            .name(thread_name.to_owned())
             .stack_size(256 * 1024)
             .spawn(move || {
-                let res = run_discord_oauth_browser(&trimmed_id, client_secret.trim());
+                let res = job();
                 let _ = tx.send(res);
                 wake.request_repaint();
             });
     }
 
-    fn poll(&mut self, config: &mut Config, config_dirty: &mut bool) {
+    fn poll(&mut self, on_ok: impl FnOnce(String, Option<String>) -> String) {
         let Some(rx) = &self.rx else {
             return;
         };
@@ -464,19 +466,8 @@ impl DiscordOAuthUiState {
             self.in_flight = false;
             self.rx = None;
             match res {
-                Ok((tok, user)) => {
-                    config.discord_access_token = tok;
-                    config.discord_username = user.unwrap_or_default();
-                    *config_dirty = true;
-                    self.status = if config.discord_username.is_empty() {
-                        "Logged in cleanly".to_owned()
-                    } else {
-                        format!("Logged in as @{}", config.discord_username)
-                    };
-                }
-                Err(err) => {
-                    self.status = err;
-                }
+                Ok((tok, label)) => self.status = on_ok(tok, label),
+                Err(err) => self.status = err,
             }
         }
     }
@@ -516,7 +507,8 @@ struct DeferredSettingsState {
     about_changelogs: AboutChangelogState,
     excluded_app_input: String,
     running_apps: Option<Vec<String>>,
-    discord_oauth: DiscordOAuthUiState,
+    discord_oauth: OAuthBrowserState,
+    google_oauth: OAuthBrowserState,
     dirty_from_ui: bool,
     config_dirty_out: bool,
     test_notif_out: bool,
@@ -685,6 +677,16 @@ fn setting_row(
     add_right: impl FnOnce(&mut egui::Ui),
 ) {
     setting_row_inner(ui, title, hint, None, add_right);
+}
+
+fn setting_row_new(
+    ui: &mut egui::Ui,
+    title: &str,
+    hint: Option<&str>,
+    accent: [u8; 3],
+    add_right: impl FnOnce(&mut egui::Ui),
+) {
+    setting_row_inner(ui, title, hint, Some(accent), add_right);
 }
 
 fn setting_toggle_row(
@@ -949,7 +951,8 @@ pub(crate) struct SettingsBodyState<'a> {
     pub font_search: &'a mut String,
     pub excluded_app_input: &'a mut String,
     pub running_apps: &'a mut Option<Vec<String>>,
-    pub discord_oauth: &'a mut DiscordOAuthUiState,
+    pub discord_oauth: &'a mut OAuthBrowserState,
+    pub google_oauth: &'a mut OAuthBrowserState,
 }
 
 fn render_settings_page_header(ui: &mut egui::Ui, st: &mut SettingsBodyState<'_>) {
@@ -1287,7 +1290,8 @@ pub fn render_settings_viewport(ctx: &egui::Context, st: SettingsWindowState<'_>
                 about_changelogs: AboutChangelogState::default(),
                 excluded_app_input: String::new(),
                 running_apps: None,
-                discord_oauth: DiscordOAuthUiState::default(),
+                discord_oauth: OAuthBrowserState::default(),
+                google_oauth: OAuthBrowserState::default(),
                 dirty_from_ui: false,
                 config_dirty_out: false,
                 test_notif_out: false,
@@ -1341,6 +1345,7 @@ pub fn render_settings_viewport(ctx: &egui::Context, st: SettingsWindowState<'_>
             let mut local_config_dirty = false;
             let mut local_todos_dirty = false;
             let mut local_test_notif = false;
+            let mut cal_refresh_req = false;
             let mut check_update_requested = false;
             let mut install_update_requested = false;
             let prev_tab = ds.tab;
@@ -1350,8 +1355,28 @@ pub fn render_settings_viewport(ctx: &egui::Context, st: SettingsWindowState<'_>
             let prev_todo_len = ds.todos.items.len();
 
             ds.update_ui.poll();
-            ds.discord_oauth
-                .poll(&mut ds.config, &mut local_config_dirty);
+            let ds_cfg = &mut ds.config;
+            ds.discord_oauth.poll(|tok, user| {
+                ds_cfg.discord_access_token = tok;
+                ds_cfg.discord_username = user.unwrap_or_default();
+                local_config_dirty = true;
+                if ds_cfg.discord_username.is_empty() {
+                    "Logged in cleanly".to_owned()
+                } else {
+                    format!("Logged in as @{}", ds_cfg.discord_username)
+                }
+            });
+            ds.google_oauth.poll(|refresh_tok, email| {
+                ds_cfg.google_oauth_refresh_token = refresh_tok;
+                ds_cfg.google_oauth_email = email.unwrap_or_default();
+                local_config_dirty = true;
+                cal_refresh_req = true;
+                if ds_cfg.google_oauth_email.is_empty() {
+                    "Google Calendar connected".to_owned()
+                } else {
+                    format!("Connected as {}", ds_cfg.google_oauth_email)
+                }
+            });
 
             egui::CentralPanel::default()
                 .frame(panel_frame)
@@ -1372,7 +1397,7 @@ pub fn render_settings_viewport(ctx: &egui::Context, st: SettingsWindowState<'_>
                             todos_dirty: &mut local_todos_dirty,
                             test_notification_requested: &mut local_test_notif,
                             calendar_set_url_requested: &mut None,
-                            calendar_refresh_requested: &mut false,
+                            calendar_refresh_requested: &mut cal_refresh_req,
                             check_update_requested: &mut check_update_requested,
                             install_update_requested: &mut install_update_requested,
                             update_ui: &ds.update_ui,
@@ -1382,10 +1407,15 @@ pub fn render_settings_viewport(ctx: &egui::Context, st: SettingsWindowState<'_>
                             excluded_app_input: &mut ds.excluded_app_input,
                             running_apps: &mut ds.running_apps,
                             discord_oauth: &mut ds.discord_oauth,
+                            google_oauth: &mut ds.google_oauth,
                         },
                     );
                 });
 
+            if cal_refresh_req {
+                let _ = ds.config.save();
+                let _ = ds.calendar_cmd_tx.send(CalendarCommand::Refresh);
+            }
             if check_update_requested {
                 ds.update_ui.start_check(ui.ctx());
             }
@@ -1431,7 +1461,8 @@ pub struct StandaloneSettingsApp {
     about_changelogs: AboutChangelogState,
     excluded_app_input: String,
     running_apps: Option<Vec<String>>,
-    discord_oauth: DiscordOAuthUiState,
+    discord_oauth: OAuthBrowserState,
+    google_oauth: OAuthBrowserState,
 }
 
 impl StandaloneSettingsApp {
@@ -1454,7 +1485,8 @@ impl StandaloneSettingsApp {
             about_changelogs: AboutChangelogState::default(),
             excluded_app_input: String::new(),
             running_apps: None,
-            discord_oauth: DiscordOAuthUiState::default(),
+            discord_oauth: OAuthBrowserState::default(),
+            google_oauth: OAuthBrowserState::default(),
         }
     }
 
@@ -1504,7 +1536,30 @@ impl StandaloneSettingsApp {
         let mut check_update_requested = false;
         let mut install_update_requested = false;
         self.update_ui.poll();
-        self.discord_oauth.poll(&mut self.config, &mut config_dirty);
+        {
+            let cfg = &mut self.config;
+            self.discord_oauth.poll(|tok, user| {
+                cfg.discord_access_token = tok;
+                cfg.discord_username = user.unwrap_or_default();
+                config_dirty = true;
+                if cfg.discord_username.is_empty() {
+                    "Logged in cleanly".to_owned()
+                } else {
+                    format!("Logged in as @{}", cfg.discord_username)
+                }
+            });
+            self.google_oauth.poll(|refresh_tok, email| {
+                cfg.google_oauth_refresh_token = refresh_tok;
+                cfg.google_oauth_email = email.unwrap_or_default();
+                config_dirty = true;
+                cal_refresh = true;
+                if cfg.google_oauth_email.is_empty() {
+                    "Google Calendar connected".to_owned()
+                } else {
+                    format!("Connected as {}", cfg.google_oauth_email)
+                }
+            });
+        }
         let cal_status = if self.config.google_calendar_ics_url.is_empty() {
             "Not configured"
         } else {
@@ -1539,6 +1594,7 @@ impl StandaloneSettingsApp {
                         excluded_app_input: &mut self.excluded_app_input,
                         running_apps: &mut self.running_apps,
                         discord_oauth: &mut self.discord_oauth,
+                        google_oauth: &mut self.google_oauth,
                     },
                 );
             });
@@ -2578,7 +2634,7 @@ fn render_features_tab(
     test_notification_requested: &mut bool,
     excluded_app_input: &mut String,
     running_apps: &mut Option<Vec<String>>,
-    discord_oauth: &mut DiscordOAuthUiState,
+    discord_oauth: &mut OAuthBrowserState,
 ) {
     let mut changed = false;
     let accent = config.accent_color;
@@ -2826,6 +2882,21 @@ fn render_features_tab(
                         .changed();
                 },
             );
+            setting_row_new(
+                ui,
+                "Redirect URI",
+                Some("Add this exact URL under Discord Developer Portal -> OAuth2 -> Redirects"),
+                accent,
+                |ui| {
+                    changed |= ui
+                        .add(
+                            egui::TextEdit::singleline(&mut config.discord_redirect_uri)
+                                .hint_text(DISCORD_DEFAULT_REDIRECT_URI)
+                                .desired_width(210.0),
+                        )
+                        .changed();
+                },
+            );
             if !discord_oauth.status.is_empty() {
                 setting_overview(ui, &discord_oauth.status);
             }
@@ -2845,11 +2916,19 @@ fn render_features_tab(
                     .inner
                     .clicked()
                 {
-                    discord_oauth.start(
-                        ui.ctx(),
-                        config.discord_client_id.clone(),
-                        config.discord_client_secret.clone(),
-                    );
+                    let trimmed_id = config.discord_client_id.trim().to_owned();
+                    if trimmed_id.is_empty() {
+                        discord_oauth.status = "Enter Discord Client ID first".to_owned();
+                    } else {
+                        let sec = config.discord_client_secret.trim().to_owned();
+                        let redir = config.discord_redirect_uri.trim().to_owned();
+                        discord_oauth.start(
+                            ui.ctx(),
+                            "discord-oauth-settings",
+                            "Complete sign-in in your browser...",
+                            move || run_discord_oauth_browser(&trimmed_id, &sec, &redir),
+                        );
+                    }
                 }
                 if !config.discord_access_token.is_empty()
                     && settings_button(ui, "Sign out", false, accent).clicked()
@@ -2859,9 +2938,22 @@ fn render_features_tab(
                     discord_oauth.status.clear();
                     changed = true;
                 }
+                let effective_redir = if config.discord_redirect_uri.trim().is_empty() {
+                    DISCORD_DEFAULT_REDIRECT_URI
+                } else {
+                    config.discord_redirect_uri.trim()
+                };
                 if settings_button(ui, "Copy Redirect URI", false, accent).clicked() {
-                    ui.ctx().copy_text(DISCORD_DEFAULT_REDIRECT_URI.to_owned());
-                    discord_oauth.status = format!("Copied {DISCORD_DEFAULT_REDIRECT_URI}");
+                    ui.ctx().copy_text(effective_redir.to_owned());
+                    discord_oauth.status = format!("Copied {effective_redir}");
+                }
+                if config.discord_redirect_uri.trim() != DISCORD_DEFAULT_REDIRECT_URI
+                    && settings_button(ui, "Reset URI", false, accent).clicked()
+                {
+                    config.discord_redirect_uri = DISCORD_DEFAULT_REDIRECT_URI.to_owned();
+                    discord_oauth.status =
+                        format!("Reset Redirect URI to {DISCORD_DEFAULT_REDIRECT_URI}");
+                    changed = true;
                 }
             });
         },
@@ -3166,16 +3258,18 @@ fn render_calendar_tab(ui: &mut egui::Ui, st: &mut SettingsBodyState<'_>) {
     let accent = st.config.accent_color;
     let accent_col = pal.readable_accent(accent);
     let oauth_status = if st.config.google_oauth_refresh_token.is_empty() {
-        "Not signed in"
+        "Not signed in".to_owned()
+    } else if st.config.google_oauth_email.is_empty() {
+        "Connected".to_owned()
     } else {
-        "Connected"
+        format!("Connected · {}", st.config.google_oauth_email)
     };
 
     settings_section(
         ui,
         "Google OAuth 2.0",
         Some((
-            oauth_status,
+            &oauth_status,
             if st.config.google_oauth_refresh_token.is_empty() {
                 pal.muted
             } else {
@@ -3186,7 +3280,7 @@ fn render_calendar_tab(ui: &mut egui::Ui, st: &mut SettingsBodyState<'_>) {
             setting_row(
                 ui,
                 "Client ID",
-                Some("Desktop application ID from Google Cloud Console"),
+                Some("Desktop or Web application OAuth Client ID from Google Cloud Console"),
                 |ui| {
                     if ui
                         .add(
@@ -3203,7 +3297,7 @@ fn render_calendar_tab(ui: &mut egui::Ui, st: &mut SettingsBodyState<'_>) {
             setting_row(
                 ui,
                 "Client secret",
-                Some("Optional for Desktop PKCE clients"),
+                Some("Required for standard Desktop & Web Google OAuth clients"),
                 |ui| {
                     if ui
                         .add(
@@ -3218,26 +3312,77 @@ fn render_calendar_tab(ui: &mut egui::Ui, st: &mut SettingsBodyState<'_>) {
                     }
                 },
             );
+            setting_row_new(
+                ui,
+                "Redirect URI (optional)",
+                Some("Leave empty for Desktop auto port, or set Web Client Redirect URI"),
+                accent,
+                |ui| {
+                    if ui
+                        .add(
+                            egui::TextEdit::singleline(&mut st.config.google_oauth_redirect_uri)
+                                .hint_text("Auto (http://127.0.0.1:<port>)")
+                                .desired_width(220.0),
+                        )
+                        .changed()
+                    {
+                        *st.config_dirty = true;
+                    }
+                },
+            );
+            if !st.google_oauth.status.is_empty() {
+                setting_overview(ui, &st.google_oauth.status);
+            }
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = SP_2;
-                if settings_button(ui, "Sign in with Google", true, accent).clicked() {
-                    if let Some(tx) = st.calendar_cmd_tx {
-                        let _ = tx.send(CalendarCommand::StartGoogleOAuth {
-                            client_id: st.config.google_oauth_client_id.clone(),
-                            client_secret: st.config.google_oauth_client_secret.clone(),
-                        });
+                let login_lbl = if st.google_oauth.in_flight {
+                    "Signing in..."
+                } else if st.config.google_oauth_refresh_token.is_empty() {
+                    "Sign in with Google"
+                } else {
+                    "Re-authorize Google"
+                };
+                if ui
+                    .add_enabled_ui(!st.google_oauth.in_flight, |ui| {
+                        settings_button(ui, login_lbl, true, accent)
+                    })
+                    .inner
+                    .clicked()
+                {
+                    let trimmed_id = st.config.google_oauth_client_id.trim().to_owned();
+                    if trimmed_id.is_empty() {
+                        st.google_oauth.status = "Enter Google OAuth Client ID first".to_owned();
+                    } else {
+                        let sec = st.config.google_oauth_client_secret.trim().to_owned();
+                        let redir = st.config.google_oauth_redirect_uri.trim().to_owned();
+                        st.google_oauth.start(
+                            ui.ctx(),
+                            "google-oauth-settings",
+                            "Complete Google sign-in in your browser...",
+                            move || run_google_oauth_flow(&trimmed_id, &sec, &redir),
+                        );
                     }
-                    *st.config_dirty = true;
                 }
                 if !st.config.google_oauth_refresh_token.is_empty()
                     && settings_button(ui, "Disconnect", false, accent).clicked()
                 {
                     st.config.google_oauth_refresh_token.clear();
                     st.config.google_oauth_email.clear();
+                    st.google_oauth.status.clear();
                     *st.config_dirty = true;
+                    *st.calendar_refresh_requested = true;
                     if let Some(tx) = st.calendar_cmd_tx {
                         let _ = tx.send(CalendarCommand::DisconnectGoogleOAuth);
                     }
+                }
+                if settings_button(ui, "Copy Web Redirect URI", false, accent).clicked() {
+                    let redir = if st.config.google_oauth_redirect_uri.trim().is_empty() {
+                        GOOGLE_SUGGESTED_REDIRECT_URI
+                    } else {
+                        st.config.google_oauth_redirect_uri.trim()
+                    };
+                    ui.ctx().copy_text(redir.to_owned());
+                    st.google_oauth.status = format!("Copied {redir}");
                 }
             });
         },

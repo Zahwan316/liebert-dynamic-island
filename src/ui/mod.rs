@@ -338,7 +338,7 @@ pub struct IslandApp {
     sys_selected_metric: usize,
     discord: Option<crate::discord::DiscordHandle>,
     discord_snap: crate::discord::DiscordSnapshot,
-    discord_config: Option<(String, String, String, bool)>,
+    discord_config: Option<(String, String, String, String, bool)>,
     show_settings: bool,
     settings_focus_requested: bool,
     settings_os_focus_pending: bool,
@@ -1866,6 +1866,7 @@ impl IslandApp {
         let want_cfg = (
             client_id,
             self.config.discord_client_secret.clone(),
+            self.config.discord_redirect_uri.clone(),
             self.config.discord_access_token.clone(),
             self.config.discord_auto_link,
         );
@@ -1876,8 +1877,9 @@ impl IslandApp {
                     .send(crate::discord::DiscordCommand::UpdateConfig {
                         client_id: want_cfg.0.clone(),
                         client_secret: want_cfg.1.clone(),
-                        access_token: want_cfg.2.clone(),
-                        auto_link: want_cfg.3,
+                        redirect_uri: want_cfg.2.clone(),
+                        access_token: want_cfg.3.clone(),
+                        auto_link: want_cfg.4,
                     });
                 if !configured {
                     let _ = handle
@@ -1893,6 +1895,7 @@ impl IslandApp {
             self.discord = Some(crate::discord::DiscordHandle::spawn(
                 self.config.discord_client_id.clone(),
                 self.config.discord_client_secret.clone(),
+                self.config.discord_redirect_uri.clone(),
                 self.config.discord_access_token.clone(),
                 self.config.discord_auto_link,
                 wake,
@@ -1919,6 +1922,7 @@ impl IslandApp {
             self.discord_config = Some((
                 self.config.discord_client_id.trim().to_owned(),
                 self.config.discord_client_secret.clone(),
+                self.config.discord_redirect_uri.clone(),
                 self.config.discord_access_token.clone(),
                 self.config.discord_auto_link,
             ));

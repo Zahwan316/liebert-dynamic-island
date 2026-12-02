@@ -346,6 +346,82 @@ pub fn has_japanese_kana(text: &str) -> bool {
     text.chars().any(|c| matches!(c as u32, 0x3040..=0x30FF))
 }
 
+fn is_hanzi(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF
+    )
+}
+
+fn is_hangul_syllable(c: char) -> bool {
+    matches!(c as u32, 0xAC00..=0xD7A3)
+}
+
+fn is_hangul_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0xAC00..=0xD7AF | 0x1100..=0x11FF | 0x3130..=0x318F
+    )
+}
+
+fn detect_song_source_lang(lines: &[String]) -> &'static str {
+    if lines.iter().any(|l| has_japanese_kana(l)) {
+        return "ja";
+    }
+    if lines.iter().any(|l| l.chars().any(is_hangul_char)) {
+        return "ko";
+    }
+    if lines.iter().any(|l| l.chars().any(is_hanzi)) {
+        return "zh-CN";
+    }
+    let (mut th, mut ar, mut ru, mut hi) = (0usize, 0usize, 0usize, 0usize);
+    for l in lines {
+        for c in l.chars() {
+            match c as u32 {
+                0x0E00..=0x0E7F => th += 1,
+                0x0600..=0x06FF => ar += 1,
+                0x0400..=0x04FF => ru += 1,
+                0x0900..=0x097F => hi += 1,
+                _ => {}
+            }
+        }
+    }
+    let max = th.max(ar).max(ru).max(hi);
+    if max == 0 {
+        "auto"
+    } else if max == th {
+        "th"
+    } else if max == ar {
+        "ar"
+    } else if max == ru {
+        "ru"
+    } else {
+        "hi"
+    }
+}
+
+fn detect_line_source_lang(line: &str, song_lang: &'static str) -> &'static str {
+    if has_japanese_kana(line) {
+        return "ja";
+    }
+    if line.chars().any(is_hangul_char) {
+        return "ko";
+    }
+    if line.chars().any(|c| matches!(c as u32, 0x0E00..=0x0E7F)) {
+        return "th";
+    }
+    if line.chars().any(|c| matches!(c as u32, 0x0600..=0x06FF)) {
+        return "ar";
+    }
+    if line.chars().any(|c| matches!(c as u32, 0x0400..=0x04FF)) {
+        return "ru";
+    }
+    if line.chars().any(is_hanzi) {
+        return if song_lang == "ja" { "ja" } else { "zh-CN" };
+    }
+    song_lang
+}
+
 fn normalize_kana(c: char) -> char {
     let code = c as u32;
     // Map Katakana block (U+30A1..=U+30F6) down to Hiragana equivalents for uniform table lookup.
@@ -568,12 +644,102 @@ fn convert_japanese_romaji(text: &str) -> String {
     out
 }
 
+fn convert_korean_romaji(text: &str) -> String {
+    const LEADS: [&str; 19] = [
+        "g", "kk", "n", "d", "tt", "r", "m", "b", "pp", "s", "ss", "", "j", "jj", "ch", "k", "t",
+        "p", "h",
+    ];
+    const MEDIALS: [&str; 21] = [
+        "a", "ae", "ya", "yae", "eo", "e", "yeo", "ye", "o", "wa", "wae", "oe", "yo", "u", "wo",
+        "we", "wi", "yu", "eu", "ui", "i",
+    ];
+    const TAILS: [&str; 28] = [
+        "", "k", "k", "k", "n", "n", "n", "t", "l", "k", "m", "l", "l", "l", "p", "l", "m", "p",
+        "p", "t", "t", "ng", "t", "t", "k", "t", "p", "",
+    ];
+    const LIAISON_HEADS: [&str; 28] = [
+        "", "g", "kk", "ks", "n", "nj", "n", "d", "r", "lg", "lm", "lb", "ls", "lt", "lp", "r",
+        "m", "b", "ps", "s", "ss", "", "j", "ch", "k", "t", "p", "",
+    ];
+
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len() * 2);
+    let mut carry_onset: Option<&'static str> = None;
+
+    for (i, &ch) in chars.iter().enumerate() {
+        if !is_hangul_syllable(ch) {
+            carry_onset = None;
+            if ch.is_ascii() {
+                out.push(ch);
+            } else {
+                out.push_str(any_ascii::any_ascii_char(ch));
+            }
+            continue;
+        }
+
+        let code = ch as usize - 0xAC00;
+        let lead = code / (21 * 28);
+        let medial = (code % (21 * 28)) / 28;
+        let tail = code % 28;
+
+        let onset = if let Some(carried) = carry_onset.take() {
+            carried
+        } else if lead == 5
+            && i > 0
+            && is_hangul_syllable(chars[i - 1])
+            && ((chars[i - 1] as usize - 0xAC00) % 28 == 8)
+        {
+            "l"
+        } else {
+            LEADS[lead]
+        };
+
+        out.push_str(onset);
+        out.push_str(MEDIALS[medial]);
+
+        if tail != 0 {
+            let next_lead = chars
+                .get(i + 1)
+                .copied()
+                .filter(|&n| is_hangul_syllable(n))
+                .map(|n| (n as usize - 0xAC00) / (21 * 28));
+            match next_lead {
+                // Resyllabify final consonant before silent `ㅇ`, keeping `ㅇ` (`21`) as `"ng"`.
+                Some(11) if tail != 21 => carry_onset = Some(LIAISON_HEADS[tail]),
+                // Nasalization before `ㄴ`/`ㅁ` (`ㅂ->m`, `ㄱ->ng`, `ㄷ/ㅅ/ㅈ/ㅊ/ㅌ->n`).
+                Some(2 | 6) => {
+                    let coda = match tail {
+                        1 | 2 | 3 | 9 | 24 => "ng",
+                        15 | 16 => "m",
+                        14 | 17 | 18 | 26 => "m",
+                        7 | 19 | 20 | 22 | 23 | 25 => "n",
+                        _ => TAILS[tail],
+                    };
+                    out.push_str(coda);
+                }
+                // `ㄴ` assimilates to `l` before `ㄹ`.
+                Some(5) if tail == 4 => out.push('l'),
+                _ => out.push_str(TAILS[tail]),
+            }
+        }
+    }
+    out
+}
+
 pub fn romanize_line(text: &str, prefer_japanese: bool) -> Option<String> {
     if !has_non_latin_script(text) {
         return None;
     }
+    let has_han = text.chars().any(is_hanzi);
+    if (prefer_japanese || has_japanese_kana(text)) && has_han {
+        // Never emit Chinese Pinyin (`any_ascii`) for Japanese Kanji lines; `fetch_romaji_slice`
+        // resolves true `sl=ja` Japanese readings online.
+        return None;
+    }
     let raw = if prefer_japanese || has_japanese_kana(text) {
         convert_japanese_romaji(text)
+    } else if text.chars().any(is_hangul_char) {
+        convert_korean_romaji(text)
     } else {
         any_ascii::any_ascii(text)
     };
@@ -754,6 +920,7 @@ fn parse_indexed_translations(translated: &str, expected_count: usize) -> Option
 fn translate_indexed_slice(
     agent: &Agent,
     items: &[(usize, &str)],
+    source_lang: &str,
     target_lang: &str,
     out: &mut [Option<String>],
 ) -> bool {
@@ -762,10 +929,10 @@ fn translate_indexed_slice(
     }
     if items.len() == 1 {
         let (orig_idx, line) = items[0];
-        let mut resp = query_google_translate(agent, line, target_lang, false);
+        let mut resp = query_google_translate(agent, line, source_lang, target_lang, false);
         if resp.is_none() {
             std::thread::sleep(Duration::from_millis(120));
-            resp = query_google_translate(agent, line, target_lang, false);
+            resp = query_google_translate(agent, line, source_lang, target_lang, false);
         }
         if let Some((Some(tr), _)) = resp {
             let cleaned = normalize_single_line(&tr);
@@ -783,7 +950,8 @@ fn translate_indexed_slice(
         .map(|(k, (_, text))| format!("⟪{k}⟫ {}", text.trim()))
         .collect::<Vec<_>>()
         .join("\n");
-    if let Some((Some(tr_block), _)) = query_google_translate(agent, &query, target_lang, false)
+    if let Some((Some(tr_block), _)) =
+        query_google_translate(agent, &query, source_lang, target_lang, false)
         && let Some(parsed) = parse_indexed_translations(&tr_block, items.len())
     {
         for ((orig_idx, orig_line), tr_line) in items.iter().zip(parsed) {
@@ -796,46 +964,56 @@ fn translate_indexed_slice(
 
     // Batch failed or Google split/dropped a marker: bisect cleanly down to single-line queries.
     let mid = items.len() / 2;
-    let left_err = translate_indexed_slice(agent, &items[..mid], target_lang, out);
-    let right_err = translate_indexed_slice(agent, &items[mid..], target_lang, out);
+    let left_err = translate_indexed_slice(agent, &items[..mid], source_lang, target_lang, out);
+    let right_err = translate_indexed_slice(agent, &items[mid..], source_lang, target_lang, out);
     left_err || right_err
 }
 
 fn fetch_romaji_slice(
     agent: &Agent,
     items: &[(usize, &str)],
+    source_lang: &str,
     target_lang: &str,
     out: &mut [Option<String>],
 ) {
     if items.is_empty() {
         return;
     }
+    if items.len() == 1 {
+        let (orig_idx, orig_line) = items[0];
+        if let Some((_, Some(rm))) =
+            query_google_translate(agent, orig_line, source_lang, target_lang, true)
+        {
+            let cleaned = normalize_single_line(&rm);
+            if !cleaned.is_empty() && !cleaned.eq_ignore_ascii_case(orig_line.trim()) {
+                out[orig_idx] = Some(cleaned);
+            }
+        }
+        return;
+    }
     let query: String = items
         .iter()
-        .map(|(_, line)| normalize_single_line(line))
+        .enumerate()
+        .map(|(k, (_, line))| format!("⟪{k}⟫ {}", normalize_single_line(line)))
         .collect::<Vec<_>>()
         .join("\n");
-    if let Some((_, Some(rm_block))) = query_google_translate(agent, &query, target_lang, true) {
-        let rm_lines: Vec<&str> = rm_block.lines().collect();
-        if rm_lines.len() == items.len() {
-            for ((orig_idx, orig_line), rm_line) in items.iter().zip(rm_lines) {
-                let cleaned = normalize_single_line(rm_line);
-                if !cleaned.is_empty()
-                    && !cleaned.eq_ignore_ascii_case(orig_line.trim())
-                    && !cleaned.contains('⟪')
-                {
-                    out[*orig_idx] = Some(cleaned);
-                }
+    if let Some((_, Some(rm_block))) =
+        query_google_translate(agent, &query, source_lang, target_lang, true)
+        && let Some(parsed) = parse_indexed_translations(&rm_block, items.len())
+    {
+        for ((orig_idx, orig_line), rm_line) in items.iter().zip(parsed) {
+            if !rm_line.is_empty()
+                && !rm_line.eq_ignore_ascii_case(orig_line.trim())
+                && !rm_line.contains('⟪')
+            {
+                out[*orig_idx] = Some(rm_line);
             }
-            return;
         }
-    }
-    if items.len() == 1 {
         return;
     }
     let mid = items.len() / 2;
-    fetch_romaji_slice(agent, &items[..mid], target_lang, out);
-    fetch_romaji_slice(agent, &items[mid..], target_lang, out);
+    fetch_romaji_slice(agent, &items[..mid], source_lang, target_lang, out);
+    fetch_romaji_slice(agent, &items[mid..], source_lang, target_lang, out);
 }
 
 fn enrich_lines(
@@ -850,12 +1028,8 @@ fn enrich_lines(
         return (romajis, translations, false);
     }
 
-    let is_japanese_song = lines.iter().any(|l| has_japanese_kana(l));
-    if need_romaji {
-        for (i, orig) in lines.iter().enumerate() {
-            romajis[i] = romanize_line(orig, is_japanese_song);
-        }
-    }
+    let song_lang = detect_song_source_lang(lines);
+    let is_japanese_song = song_lang == "ja";
 
     let mut tr_failed = false;
     if let Some(tl) = translate_lang.map(str::trim).filter(|s| !s.is_empty()) {
@@ -868,28 +1042,48 @@ fn enrich_lines(
             })
             .collect();
         for batch in translatable.chunks(12) {
-            if translate_indexed_slice(agent, batch, tl, &mut translations) {
+            if translate_indexed_slice(agent, batch, song_lang, tl, &mut translations) {
                 tr_failed = true;
             }
         }
     }
 
-    if need_romaji && is_japanese_song {
-        let missing_rm: Vec<(usize, &str)> = lines
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, l)| {
-                let trimmed = l.trim();
-                (romajis[idx].is_none() && is_translatable_lyric_line(trimmed))
-                    .then_some((idx, trimmed))
-            })
-            .collect();
+    if need_romaji {
+        // Korean lines are romanized accurately locally with Revised Romanization rules
+        // (`사랑해요` -> `saranghaeyo`, `감사합니다` -> `gamsahamnida`).
+        for (i, orig) in lines.iter().enumerate() {
+            if orig.chars().any(is_hangul_char) && !has_japanese_kana(orig) {
+                romajis[i] = romanize_line(orig, false);
+            }
+        }
+
         let rm_tl = translate_lang
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or("en");
-        for batch in missing_rm.chunks(12) {
-            fetch_romaji_slice(agent, batch, rm_tl, &mut romajis);
+        let mut by_lang: std::collections::BTreeMap<&'static str, Vec<(usize, &str)>> =
+            std::collections::BTreeMap::new();
+        for (idx, l) in lines.iter().enumerate() {
+            let trimmed = l.trim();
+            if romajis[idx].is_none()
+                && has_non_latin_script(trimmed)
+                && is_translatable_lyric_line(trimmed)
+            {
+                let sl = detect_line_source_lang(trimmed, song_lang);
+                by_lang.entry(sl).or_default().push((idx, trimmed));
+            }
+        }
+        for (sl, items) in by_lang {
+            for batch in items.chunks(12) {
+                fetch_romaji_slice(agent, batch, sl, rm_tl, &mut romajis);
+            }
+        }
+
+        // Offline fallback for kana-only Japanese lines or remaining non-Kanji non-Latin lines.
+        for (i, orig) in lines.iter().enumerate() {
+            if romajis[i].is_none() {
+                romajis[i] = romanize_line(orig, is_japanese_song);
+            }
         }
     }
 
@@ -903,6 +1097,7 @@ fn query_google_translate_endpoint(
     endpoint: &str,
     client: &str,
     text: &str,
+    source_lang: &str,
     target_lang: &str,
     want_romaji: bool,
 ) -> Option<(Option<String>, Option<String>)> {
@@ -910,7 +1105,7 @@ fn query_google_translate_endpoint(
         .get(endpoint)
         .header("User-Agent", TRANSLATE_USER_AGENT)
         .query("client", client)
-        .query("sl", "auto")
+        .query("sl", source_lang)
         .query("tl", target_lang)
         .query("dt", "t");
     if want_romaji {
@@ -935,6 +1130,7 @@ fn query_google_translate_endpoint(
 fn query_google_translate(
     agent: &Agent,
     text: &str,
+    source_lang: &str,
     target_lang: &str,
     want_romaji: bool,
 ) -> Option<(Option<String>, Option<String>)> {
@@ -943,6 +1139,7 @@ fn query_google_translate(
         "https://translate.googleapis.com/translate_a/single",
         "gtx",
         text,
+        source_lang,
         target_lang,
         want_romaji,
     )
@@ -952,6 +1149,7 @@ fn query_google_translate(
             "https://clients5.google.com/translate_a/single",
             "dict-chrome-ex",
             text,
+            source_lang,
             target_lang,
             want_romaji,
         )
@@ -1010,7 +1208,7 @@ fn fetch_lyrics(
 }
 
 const LRCLIB_USER_AGENT: &str =
-    "LiebertDynamicIsland/0.4.1 (https://github.com/Zahwan316/liebert-dynamic-island)";
+    "LiebertDynamicIsland/0.4.2 (https://github.com/Zahwan316/liebert-dynamic-island)";
 
 fn query_lrclib_get(
     agent: &Agent,
@@ -1530,7 +1728,24 @@ mod tests {
         assert!(zh.is_ascii() && !zh.is_empty(), "got: {zh}");
 
         let ko = romanize_line("사랑해요", false).expect("korean romanization");
-        assert!(ko.is_ascii() && !ko.is_empty(), "got: {ko}");
+        assert_eq!(ko, "saranghaeyo");
+        assert_eq!(
+            romanize_line("감사합니다 보고 싶어 빨리", false).as_deref(),
+            Some("gamsahamnida bogo sipeo ppalli")
+        );
+
+        // Mixed Kanji+Kana in Japanese mode defers to Google `sl=ja` (`dt=rm`) instead of
+        // emitting wrong Chinese Pinyin locally.
+        assert_eq!(romanize_line("夜に駆ける", true), None);
+
+        let song = vec![
+            "夜に駆ける".to_owned(),
+            "運命".to_owned(),
+            "사랑해요".to_owned(),
+        ];
+        assert_eq!(detect_song_source_lang(&song), "ja");
+        assert_eq!(detect_line_source_lang("運命", "ja"), "ja");
+        assert_eq!(detect_line_source_lang("사랑해요", "ja"), "ko");
 
         let ar = romanize_line("مرحبا", false).expect("arabic romanization");
         assert!(ar.is_ascii() && !ar.is_empty(), "got: {ar}");

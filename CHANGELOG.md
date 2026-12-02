@@ -5,6 +5,27 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.4.2] - 2026-12-02
+
+### Added
+- **Configurable Loopback Redirect URIs with `NEW` Badges (`src/config.rs`, `src/ui/settings.rs`):** Added `discord_redirect_uri` (default `http://127.0.0.1:17420/callback`, with Copy & Reset actions) under Discord Voice & OAuth and `google_oauth_redirect_uri` (optional override for Google Web Application OAuth client IDs) under Calendar → Google OAuth 2.0, each tagged with a borderless `NEW` badge.
+
+### Changed
+- **Unified Loopback OAuth Helpers & URL Encoding (`src/discord.rs`, `src/calendar.rs`, `src/ui/settings.rs`):** Shared `parse_loopback_redirect_uri`, `bind_loopback_listeners`, `wait_for_oauth_callback`, `generate_pkce_pair`, `extract_oauth_error`, and `url_encode` across Discord and Google OAuth, and replaced duplicated async OAuth polling state with a shared `OAuthBrowserState` helper.
+- **Version Bump & Packaging (`Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`):** Incremented release version **`0.4.1 -> 0.4.2`** across metadata, scripts, User-Agents, and docs.
+
+### Fixed
+- **Source-Language-Accurate Romaji Across Japanese, Korean & Chinese (`src/lyrics.rs`):**
+  - Stopped `convert_japanese_romaji` / `romanize_line` from feeding Japanese Kanji into Chinese `any_ascii` Pinyin (`"YeniQukeru"`), returning `None` offline for mixed Kanji+Kana so `enrich_lines` resolves true `sl=ja` Japanese readings cleanly via `dt=rm`.
+  - Added pure-Rust Korean Hangul Revised Romanization (`convert_korean_romaji` with syllable liaison, liquid `ㄹ` `r`/`l` placement, and nasalization — `"사랑해요"` → `"saranghaeyo"`, `"감사합니다"` → `"gamsahamnida"`, `"보고 싶어"` → `"bogo sipeo"`, `"빨리"` → `"ppalli"`).
+  - Added song/line source-language detection (`detect_song_source_lang`, `detect_line_source_lang`) so pure-Kanji lines inside Japanese songs keep `sl=ja` (`"運命"` → `"Unmei"`) instead of being misread as Chinese (`"Yùnmìng"`), and enabled `⟪k⟫`-indexed `fetch_romaji_slice` across Japanese, Chinese (`sl=zh-CN`), Thai, Russian, and Arabic tracks.
+- **Discord Browser Login `Invalid OAuth2 redirect_uri` & IPC Non-Blocking Flow (`src/discord.rs`, `src/ui/mod.rs`):** Eliminated silent port-hopping from `:17420` to `:17421..17424` (always binds the exact configured `discord_redirect_uri` host/port across `127.0.0.1` + IPv6/IPv4 `localhost`), enforced a `120s` non-blocking callback timeout ignoring browser `/favicon.ico` preconnects, switched browser OAuth URL to universal `scope=identify` (with local IPC fallback when stored token lacks desktop RPC scopes), enabled `.http_status_as_error(false)` JSON error reporting, and offloaded Overlay `LoginWithDiscord` to a worker thread.
+- **Google OAuth `"Sign in with Google"` Across Standalone & Inline Settings (`src/calendar.rs`, `src/calendar_types.rs`, `src/ui/settings.rs`):** Wired `Sign in with Google` and `Disconnect` directly in `StandaloneSettingsApp` (previously `calendar_cmd_tx: None` no-oped on Windows and Linux Wayland `--settings`) and `DeferredSettingsState` using `run_google_oauth_flow` with S256 PKCE, dual-stack loopback bind + `/favicon.ico` skip, primary calendar email lookup (`calendars/primary`), `.http_status_as_error(false)` error extraction, immediate config save + `cal_refresh` sync, and inline status display.
+
+### Measured
+- `cargo fmt --all -- --check`, `cargo test` **121 passed**, and `cargo clippy --all-targets -- -D warnings` clean.
+- Linux `--release` binary size `11,939,728 B` (`11.39 MiB`). Wayland `--release` (`/proc/<pid>/smaps_rollup`, `wayland-1`): overlay `--demo` **`19,160 kB` RSS / `13,004 kB` PSS** (`3,676 kB` `Pss_Anon`), Settings `--settings` **`20,804 kB` RSS / `13,745 kB` PSS** (`2,668 kB` `Pss_Anon`) — `< 10 MB` total RSS/PSS remains technical debt due to `Pss_File` shared executable/system pages (`9,150 kB` / `7,355 kB`).
+
 ## [0.4.1] - 2026-12-02
 
 ### Added

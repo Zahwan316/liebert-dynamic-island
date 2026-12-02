@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-pub const DISCORD_REDIRECT_PORTS: &[u16] = &[17420, 17421, 17422, 17423, 17424];
 pub const DISCORD_DEFAULT_REDIRECT_URI: &str = "http://127.0.0.1:17420/callback";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +45,7 @@ pub enum DiscordCommand {
     UpdateConfig {
         client_id: String,
         client_secret: String,
+        redirect_uri: String,
         access_token: String,
         auto_link: bool,
     },
@@ -56,30 +56,38 @@ pub struct DiscordHandle {
     pub snap_rx: mpsc::Receiver<DiscordSnapshot>,
 }
 
+struct DiscordWorkerInit {
+    client_id: String,
+    client_secret: String,
+    redirect_uri: String,
+    access_token: String,
+    auto_link: bool,
+}
+
+type DiscordOAuthResult = Result<(String, Option<String>), String>;
+
 impl DiscordHandle {
     pub fn spawn(
         client_id: String,
         client_secret: String,
+        redirect_uri: String,
         access_token: String,
         auto_link: bool,
         on_wake: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let (snap_tx, snap_rx) = mpsc::channel();
+        let init = DiscordWorkerInit {
+            client_id,
+            client_secret,
+            redirect_uri,
+            access_token,
+            auto_link,
+        };
         let _ = std::thread::Builder::new()
             .name("discord-ipc".to_owned())
             .stack_size(256 * 1024)
-            .spawn(move || {
-                discord_worker(
-                    client_id,
-                    client_secret,
-                    access_token,
-                    auto_link,
-                    cmd_rx,
-                    snap_tx,
-                    on_wake,
-                )
-            });
+            .spawn(move || discord_worker(init, cmd_rx, snap_tx, on_wake));
         Self { cmd_tx, snap_rx }
     }
 }
@@ -332,8 +340,13 @@ pub(crate) fn apply_rpc_message(
             .and_then(|v| v.as_str())
             .unwrap_or("Discord RPC error");
         let code = data.get("code").and_then(|v| v.as_i64()).unwrap_or(0);
-        // If stored token expired/rejected (4009 / Invalid access token), fall back to AUTHORIZE.
-        if (code == 4009 || msg.to_ascii_lowercase().contains("token")) && !access_token.is_empty()
+        // If stored token expired/rejected/lacks RPC scope (4006/4009), fall back to desktop AUTHORIZE.
+        let lower_msg = msg.to_ascii_lowercase();
+        if (code == 4009
+            || code == 4006
+            || lower_msg.contains("token")
+            || lower_msg.contains("scope"))
+            && !access_token.is_empty()
         {
             access_token.clear();
             snap.saved_access_token = Some(String::new());
@@ -610,7 +623,7 @@ fn update_channel_from_payload(
     }
 }
 
-fn url_encode(s: &str) -> String {
+pub(crate) fn url_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
@@ -736,7 +749,7 @@ pub(crate) fn sha256_bytes(msg: &[u8]) -> [u8; 32] {
     out
 }
 
-fn generate_pkce_pair() -> (String, String) {
+pub(crate) fn generate_pkce_pair() -> (String, String) {
     let now_ns = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -753,6 +766,151 @@ fn generate_pkce_pair() -> (String, String) {
     (verifier, challenge)
 }
 
+/// Validates and parses a loopback HTTP OAuth redirect URI into `(host, port, canonical_uri)`.
+pub(crate) fn parse_loopback_redirect_uri(
+    raw: &str,
+    default_uri: &str,
+) -> Result<(String, u16, String), String> {
+    let trimmed = if raw.trim().is_empty() {
+        default_uri
+    } else {
+        raw.trim()
+    };
+    let rest = trimmed.strip_prefix("http://").ok_or_else(|| {
+        "Redirect URI must start with http:// (e.g. http://127.0.0.1:17420/callback)".to_owned()
+    })?;
+    let (authority, _path) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], &rest[idx..]),
+        None => (rest, ""),
+    };
+    let (host, port_str) = if let Some(after_v6) = authority.strip_prefix('[') {
+        let end = after_v6
+            .find(']')
+            .ok_or_else(|| "Invalid IPv6 host in Redirect URI".to_owned())?;
+        let host = &after_v6[..end];
+        let port_part = after_v6[end + 1..]
+            .strip_prefix(':')
+            .ok_or_else(|| "Redirect URI must include a port (e.g. :17420)".to_owned())?;
+        (host, port_part)
+    } else {
+        authority.rsplit_once(':').ok_or_else(|| {
+            "Redirect URI must include a port (e.g. http://127.0.0.1:17420/callback)".to_owned()
+        })?
+    };
+    if !matches!(
+        host.to_ascii_lowercase().as_str(),
+        "127.0.0.1" | "localhost" | "::1"
+    ) {
+        return Err("Redirect URI host must be 127.0.0.1 or localhost".to_owned());
+    }
+    let port: u16 =
+        port_str.parse().ok().filter(|&p| p > 0).ok_or_else(|| {
+            "Redirect URI port must be a valid number between 1 and 65535".to_owned()
+        })?;
+    Ok((host.to_ascii_lowercase(), port, trimmed.to_owned()))
+}
+
+pub(crate) fn bind_loopback_listeners(
+    host: &str,
+    port: u16,
+) -> Result<(Vec<TcpListener>, u16), String> {
+    let v4 = TcpListener::bind(("127.0.0.1", port)).map_err(|e| {
+        if port == 0 {
+            format!("OAuth bind failed: {e}")
+        } else {
+            format!("Port {port} is busy ({e}) — wait a moment or change Redirect URI")
+        }
+    })?;
+    let bound_port = v4
+        .local_addr()
+        .map_err(|e| format!("OAuth addr: {e}"))?
+        .port();
+    let _ = v4.set_nonblocking(true);
+    let mut listeners = vec![v4];
+    if host == "localhost"
+        && let Ok(v6) = TcpListener::bind(("::1", bound_port))
+    {
+        let _ = v6.set_nonblocking(true);
+        listeners.push(v6);
+    }
+    Ok((listeners, bound_port))
+}
+
+pub(crate) fn wait_for_oauth_callback(
+    listeners: &[TcpListener],
+    service_label: &str,
+    timeout: Duration,
+) -> Result<String, String> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        for listener in listeners {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let req_target = req
+                        .lines()
+                        .next()
+                        .and_then(|line| line.split_whitespace().nth(1))
+                        .unwrap_or("/");
+                    let qs = req_target.split('?').nth(1).unwrap_or("");
+                    let find_param = |key: &str| {
+                        qs.split('&').find_map(|kv| {
+                            kv.split_once('=')
+                                .filter(|(k, _)| *k == key)
+                                .map(|(_, v)| url_decode(v))
+                        })
+                    };
+                    if let Some(code) = find_param("code").filter(|c| !c.is_empty()) {
+                        let html = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<html><body style=\"font-family:sans-serif;background:#101014;color:#f5f5f8;padding:32px\"><h3>{service_label} connected!</h3><p>You can close this browser tab and return to Liebert Dynamic Island.</p></body></html>"
+                        );
+                        let _ = stream.write_all(html.as_bytes());
+                        return Ok(code);
+                    }
+                    if let Some(err) = find_param("error") {
+                        let desc = find_param("error_description").unwrap_or_else(|| err.clone());
+                        let html = format!(
+                            "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<html><body style=\"font-family:sans-serif;background:#101014;color:#f5f5f8;padding:32px\"><h3>{service_label} authorization error</h3><p>{desc}</p></body></html>"
+                        );
+                        let _ = stream.write_all(html.as_bytes());
+                        return Err(format!("{service_label}: {desc}"));
+                    }
+                    // Ignore browser `/favicon.ico` or preconnect requests and keep waiting.
+                    let _ =
+                        stream.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(e) => return Err(format!("{service_label} OAuth callback error: {e}")),
+            }
+        }
+        if Instant::now() >= deadline {
+            return Err(format!("{service_label} login timed out — try again"));
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+pub(crate) fn extract_oauth_error(body: &str, status: u16, fallback: &str) -> String {
+    if let Ok(json) = serde_json::from_str::<Value>(body)
+        && let Some(msg) = json
+            .get("error_description")
+            .or_else(|| json.get("message"))
+            .or_else(|| json.get("error"))
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+    {
+        return msg.to_owned();
+    }
+    if status >= 400 {
+        format!("{fallback} (HTTP {status})")
+    } else {
+        fallback.to_owned()
+    }
+}
+
 fn exchange_code_for_token(
     client_id: &str,
     client_secret: &str,
@@ -762,6 +920,7 @@ fn exchange_code_for_token(
 ) -> Result<String, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(10)))
+        .http_status_as_error(false)
         .build()
         .into();
     let mut form = format!(
@@ -786,19 +945,19 @@ fn exchange_code_for_token(
         .header("Content-Type", "application/x-www-form-urlencoded")
         .send(form.as_str())
         .map_err(|e| format!("Discord OAuth token error: {e}"))?;
+    let status = resp.status().as_u16();
     let body = resp.body_mut().read_to_string().unwrap_or_default();
-    let json: Value =
-        serde_json::from_str(&body).map_err(|_| "Invalid Discord token JSON".to_owned())?;
+    let json: Value = serde_json::from_str(&body)
+        .map_err(|_| extract_oauth_error(&body, status, "Invalid Discord token JSON"))?;
     json.get("access_token")
         .and_then(|v| v.as_str())
         .map(str::to_owned)
         .ok_or_else(|| {
-            let desc = json
-                .get("error_description")
-                .or_else(|| json.get("error"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("Discord OAuth failed (check Client ID/Redirect URI)");
-            desc.to_owned()
+            extract_oauth_error(
+                &body,
+                status,
+                "Discord OAuth failed (check Client ID/Secret/Redirect URI)",
+            )
         })
 }
 
@@ -823,52 +982,25 @@ fn fetch_discord_username(access_token: &str) -> Option<String> {
 pub fn run_discord_oauth_browser(
     client_id: &str,
     client_secret: &str,
+    custom_redirect_uri: &str,
 ) -> Result<(String, Option<String>), String> {
     if client_id.trim().is_empty() {
         return Err("Enter Discord Client ID first".to_owned());
     }
-    let mut bound: Option<(TcpListener, u16)> = None;
-    for &port in DISCORD_REDIRECT_PORTS {
-        if let Ok(l) = TcpListener::bind(("127.0.0.1", port)) {
-            bound = Some((l, port));
-            break;
-        }
-    }
-    let (listener, port) =
-        bound.ok_or_else(|| "Could not bind Discord OAuth port 17420".to_owned())?;
-    let redirect_uri = format!("http://127.0.0.1:{port}/callback");
+    let (host, port, redirect_uri) =
+        parse_loopback_redirect_uri(custom_redirect_uri, DISCORD_DEFAULT_REDIRECT_URI)?;
+    let (listeners, _) = bind_loopback_listeners(&host, port)?;
     let (verifier, challenge) = generate_pkce_pair();
     let auth_url = format!(
-        "https://discord.com/oauth2/authorize?client_id={}&redirect_uri={}&response_type=code&scope=identify%20rpc%20rpc.voice.read%20rpc.voice.write&code_challenge={}&code_challenge_method=S256",
+        "https://discord.com/oauth2/authorize?client_id={}&redirect_uri={}&response_type=code&scope=identify&code_challenge={}&code_challenge_method=S256&prompt=consent",
         url_encode(client_id.trim()),
         url_encode(&redirect_uri),
         url_encode(&challenge),
     );
     crate::updater::open_release_url(&auth_url);
 
-    let (mut stream, _) = listener
-        .accept()
-        .map_err(|e| format!("Discord OAuth callback error: {e}"))?;
-    let mut buf = [0u8; 4096];
-    let n = stream.read(&mut buf).unwrap_or(0);
-    let req = String::from_utf8_lossy(&buf[..n]);
-    let code = req
-        .lines()
-        .next()
-        .and_then(|line| line.split_whitespace().nth(1))
-        .and_then(|path| path.split('?').nth(1))
-        .and_then(|qs| {
-            qs.split('&')
-                .find_map(|kv| kv.strip_prefix("code="))
-                .map(url_decode)
-        });
-    let html = if code.is_some() {
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<html><body style=\"font-family:sans-serif;background:#101014;color:#f5f5f8;padding:32px\"><h3>Discord logged in!</h3><p>You can close this browser tab and return to Liebert Dynamic Island.</p></body></html>"
-    } else {
-        "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html\r\n\r\n<html><body style=\"font-family:sans-serif;background:#101014;color:#f5f5f8;padding:32px\"><h3>Discord authorization cancelled.</h3></body></html>"
-    };
-    let _ = stream.write_all(html.as_bytes());
-    let code = code.ok_or_else(|| "Discord login cancelled or no authorization code".to_owned())?;
+    let code = wait_for_oauth_callback(&listeners, "Discord", Duration::from_secs(120))?;
+    drop(listeners);
     let tok = exchange_code_for_token(
         client_id,
         client_secret,
@@ -919,14 +1051,18 @@ fn try_connect_ipc(
 }
 
 fn discord_worker(
-    mut client_id: String,
-    mut client_secret: String,
-    mut access_token: String,
-    mut auto_link: bool,
+    init: DiscordWorkerInit,
     cmd_rx: mpsc::Receiver<DiscordCommand>,
     snap_tx: mpsc::Sender<DiscordSnapshot>,
     on_wake: Arc<dyn Fn() + Send + Sync>,
 ) {
+    let DiscordWorkerInit {
+        mut client_id,
+        mut client_secret,
+        mut redirect_uri,
+        mut access_token,
+        mut auto_link,
+    } = init;
     let mut snap = DiscordSnapshot {
         connected: false,
         authenticated: !access_token.trim().is_empty(),
@@ -945,6 +1081,7 @@ fn discord_worker(
     let mut active_channel_id: Option<String> = None;
     let mut last_auto_attempt = Instant::now() - Duration::from_secs(10);
     let mut manual_disconnect = false;
+    let mut oauth_rx: Option<mpsc::Receiver<DiscordOAuthResult>> = None;
 
     if auto_link && !client_id.trim().is_empty() && is_discord_desktop_running() {
         try_connect_ipc(&client_id, &mut snap, &mut stream, &mut active_channel_id);
@@ -978,11 +1115,13 @@ fn discord_worker(
                 DiscordCommand::UpdateConfig {
                     client_id: id,
                     client_secret: sec,
+                    redirect_uri: redir,
                     access_token: tok,
                     auto_link: auto,
                 } => {
                     client_id = id;
                     client_secret = sec;
+                    redirect_uri = redir;
                     access_token = tok;
                     auto_link = auto;
                     manual_disconnect = false;
@@ -1021,34 +1160,25 @@ fn discord_worker(
                     changed = true;
                 }
                 DiscordCommand::LoginWithDiscord => {
-                    manual_disconnect = false;
-                    snap.status = "Waiting for Discord browser login...".to_owned();
-                    let _ = snap_tx.send(snap.clone());
-                    on_wake();
-                    match run_discord_oauth_browser(&client_id, &client_secret) {
-                        Ok((tok, user)) => {
-                            access_token = tok.clone();
-                            snap.saved_access_token = Some(tok);
-                            snap.username = user;
-                            snap.authenticated = true;
-                            try_connect_ipc(
-                                &client_id,
-                                &mut snap,
-                                &mut stream,
-                                &mut active_channel_id,
-                            );
-                            if !snap.connected {
-                                snap.status = snap.username.as_ref().map_or_else(
-                                    || "Logged in (open Discord desktop)".to_owned(),
-                                    |u| format!("Logged in @{u} (open Discord)"),
-                                );
-                            }
-                        }
-                        Err(err) => {
-                            snap.status = err;
-                        }
+                    if oauth_rx.is_none() {
+                        manual_disconnect = false;
+                        snap.status = "Waiting for Discord browser login...".to_owned();
+                        changed = true;
+                        let (tx, rx) = mpsc::channel();
+                        oauth_rx = Some(rx);
+                        let id = client_id.clone();
+                        let sec = client_secret.clone();
+                        let redir = redirect_uri.clone();
+                        let wake = on_wake.clone();
+                        let _ = std::thread::Builder::new()
+                            .name("discord-oauth-overlay".to_owned())
+                            .stack_size(256 * 1024)
+                            .spawn(move || {
+                                let res = run_discord_oauth_browser(&id, &sec, &redir);
+                                let _ = tx.send(res);
+                                wake();
+                            });
                     }
-                    changed = true;
                 }
                 DiscordCommand::ToggleMic => {
                     snap.mic_on = !snap.mic_on;
@@ -1137,6 +1267,31 @@ fn discord_worker(
         {
             last_auto_attempt = Instant::now();
             try_connect_ipc(&client_id, &mut snap, &mut stream, &mut active_channel_id);
+            changed = true;
+        }
+
+        if let Some(rx) = &oauth_rx
+            && let Ok(res) = rx.try_recv()
+        {
+            oauth_rx = None;
+            match res {
+                Ok((tok, user)) => {
+                    access_token = tok.clone();
+                    snap.saved_access_token = Some(tok);
+                    snap.username = user;
+                    snap.authenticated = true;
+                    try_connect_ipc(&client_id, &mut snap, &mut stream, &mut active_channel_id);
+                    if !snap.connected {
+                        snap.status = snap.username.as_ref().map_or_else(
+                            || "Logged in (open Discord desktop)".to_owned(),
+                            |u| format!("Logged in @{u} (open Discord)"),
+                        );
+                    }
+                }
+                Err(err) => {
+                    snap.status = err;
+                }
+            }
             changed = true;
         }
 
@@ -1242,5 +1397,24 @@ mod tests {
             1, speak, &mut snap, "123456", "", &mut token, &mut mem, &mut nonce, &mut ch
         ));
         assert!(snap.members[0].speaking);
+    }
+
+    #[test]
+    fn parse_loopback_redirect_uri_validates_host_and_port() {
+        let (h, p, u) =
+            parse_loopback_redirect_uri("", DISCORD_DEFAULT_REDIRECT_URI).expect("default ok");
+        assert_eq!(h, "127.0.0.1");
+        assert_eq!(p, 17420);
+        assert_eq!(u, DISCORD_DEFAULT_REDIRECT_URI);
+
+        let (lh, lp, lu) =
+            parse_loopback_redirect_uri("http://localhost:8080/auth", "").expect("localhost ok");
+        assert_eq!(lh, "localhost");
+        assert_eq!(lp, 8080);
+        assert_eq!(lu, "http://localhost:8080/auth");
+
+        assert!(parse_loopback_redirect_uri("https://127.0.0.1:17420/callback", "").is_err());
+        assert!(parse_loopback_redirect_uri("http://example.com:17420/callback", "").is_err());
+        assert!(parse_loopback_redirect_uri("http://127.0.0.1/callback", "").is_err());
     }
 }

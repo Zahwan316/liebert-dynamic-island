@@ -34,28 +34,28 @@ liebert-dynamic-island/
 ├── installer/windows/
 │   └── installer.nsi            # Installer NSIS Windows (per-user, Start Menu, ikon ICO & uninstaller)
 ├── packaging/aur/
-│   ├── PKGBUILD                 # Paket AUR: build dari tag v0.4.1 via cargo --locked
-│   └── .SRCINFO                 # Metadata AUR dengan tag v0.4.1
+│   ├── PKGBUILD                 # Paket AUR: build dari tag v0.4.2 via cargo --locked
+│   └── .SRCINFO                 # Metadata AUR dengan tag v0.4.2
 ├── scripts/
 │   ├── build-appimage.sh        # Packaging AppImage Linux (x86_64)
 │   └── build-linux-release.sh   # Build binary + AppImage + tar.gz Linux
 └── src/
     ├── main.rs                  # Entry point, CLI flags (--ui, --settings, --ipc-addr/--ipc-sock, --spike-notifications)
-    ├── daemon.rs                # Headless background daemon & on-demand UI spawner (fallback X11 / --ui + sinkronisasi re-fetch lirik ConfigSaved)
+    ├── daemon.rs                  # Headless background daemon & on-demand UI spawner (fallback X11 / --ui + sinkronisasi re-fetch lirik ConfigSaved)
     ├── ipc.rs                   # Protokol IPC JSON-lines via TCP loopback (DaemonToUi incl. FullscreenState / UiToDaemon)
-    ├── config.rs                # Load/save config.toml (8 LyricLayout, IdleDisplayMode::System, fullscreen exclusions, discord_auto_link/username, CustomTheme, 50 presets, Dark/Light ThemeMode, 10 KaraokeAnimation, slider_shape, blur/dim; field legacy lyrics_black_background dipertahankan demi kompatibilitas)
+    ├── config.rs                # Load/save config.toml (8 LyricLayout, IdleDisplayMode::System, fullscreen exclusions, discord_auto_link/redirect_uri/username, google_oauth_redirect_uri/email, CustomTheme, 50 presets, Dark/Light ThemeMode, 10 KaraokeAnimation, slider_shape, blur/dim)
     ├── state.rs                 # Island state machine (Idle, Compact, Expanded), queue, hover peek/collapse hold, countdown shrink frac, filter Brave + HTML/entitas, & auto-hide delay
     ├── sound.rs                 # Pemutar chime assets/new-notification.mp3 (Win32 MCI multimedia & Linux CLI fallback)
     ├── controls.rs              # Worker OS Quick Controls: volume/mute, brightness, radio & ConnectWifiSecured (nmcli + Win32 WLAN/Radio), audio output, Wayland/Win32 night light, screenshot/recording
-    ├── discord.rs               # Worker Discord Local IPC (named pipe / Unix socket) + SHA-256 PKCE OAuth2 loopback login & kontrol voice/speakers real-time
+    ├── discord.rs               # Worker Discord Local IPC (named pipe / Unix socket) + SHA-256 PKCE OAuth2 loopback helpers (dipakai bersama Discord & Google) & kontrol voice/speakers real-time
     ├── updater.rs               # Pengecekan & installer otomatis GitHub Releases lintas OS
     ├── tz.rs                    # Pembaca biner TZif `/usr/share/zoneinfo` + fixed offset UTC pure-Rust (pengganti chrono-tz)
     ├── clock.rs                 # Jam digital & formatter zona waktu IANA (via tz.rs) untuk overlay
     ├── clock_light.rs           # Formatter jam/validasi zona ringan (via tz.rs) untuk Settings
-    ├── lyrics.rs                # LRC / Enhanced LRC parser, karaoke progress, duration-aware bounded cache & validated LRCLIB matcher, romaji Hepburn lokal & translate worker terindeks `⟪k⟫` + biseksi fallback + `trim_heap()` (stack 256 KiB)
+    ├── lyrics.rs                # LRC / Enhanced LRC parser, karaoke progress, duration-aware bounded cache & validated LRCLIB matcher, Revised Romanization Korea lokal + romaji `sl`-aware `dt=rm` (`ja`/`zh-CN`/`th`/`ru`/`ar`) & translate worker terindeks `⟪k⟫` + biseksi fallback + `trim_heap()` (stack 256 KiB)
     ├── todo.rs                  # TodoStore & persistensi todos.toml
     ├── pomodoro.rs              # PomodoroTimer (Focus/Short/Long Break, set_phase/add_minutes & siklus 4 sesi)
-    ├── calendar.rs              # RFC 5545 .ics parser & Google Calendar OAuth/sync worker
+    ├── calendar.rs              # RFC 5545 .ics parser & Google Calendar OAuth PKCE S256 (`run_google_oauth_flow`) + sync worker
     ├── calendar_types.rs        # CalendarEvent/CalendarCommand & helper horizon tanpa memuat parser .ics ke Settings
     ├── sysmon.rs                # Sampler CPU/RAM/disk/net, GPU/VRAM, & live Game FPS/Frametime telemetry (RTSS/DWM Win32 + XDamage Linux via FpsTracker)
     ├── battery.rs               # Baterai Win32 GetSystemPowerStatus / sysfs power_supply
@@ -66,7 +66,7 @@ liebert-dynamic-island/
     │   ├── icons.rs             # Vector icons (curved arcs Volume/Wifi, crescent Moon mesh, U-cradle Mic, Headphones arch, Discord silhouette, Refresh), maskot idle & musik, & token NeutralRamp/SP_1..6
     │   ├── fonts.rs             # Font blob `mmap` bersama + registrasi Bold ringan tanpa default fonts
     │   ├── settings_eframe.rs   # Host X11 `--settings` berbasis eframe/Glow (hanya bukan Windows)
-    │   └── settings.rs          # Dashboard Settings matte borderless responsif (rail kiri, badge pill `NEW` pada setting baru, 8-layout Lyrics wireframe, Fullscreen app exclusions + Scan apps, Discord OAuth/Auto-link, Updates, About Changelogs)
+    │   └── settings.rs          # Dashboard Settings matte borderless responsif (rail kiri, `OAuthBrowserState` Discord & Google, badge pill `NEW` pada setting baru, 8-layout Lyrics wireframe, Fullscreen app exclusions + Scan apps, Discord OAuth/Auto-link, Updates, About Changelogs)
     └── platform/
         ├── mod.rs               # Facade lintas OS, `FullscreenState` + game detection & app exclusion matching, & dekoder ikon notifikasi 28×28
         ├── light.rs             # Font discovery, lazy extra scripts, `list_running_apps()`, autostart, `configure_low_ram_allocator` & `trim_heap`
