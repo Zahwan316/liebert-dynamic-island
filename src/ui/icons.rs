@@ -1,7 +1,9 @@
 use std::f32::consts::{FRAC_PI_2, PI};
 
 use egui::{
-    self, Color32, CornerRadius, CursorIcon, Pos2, Rect, Response, Sense, Shape, Stroke, Vec2,
+    self, Color32, CornerRadius, CursorIcon, Mesh, Pos2, Rect, Response, Sense, Shape, Stroke,
+    Vec2,
+    epaint::{Vertex, WHITE_UV},
 };
 
 pub const SETTINGS_WINDOW_TITLE: &str = "Liebert Dynamic Island — Settings";
@@ -192,6 +194,7 @@ pub enum IconKind {
     Stop,
     Discord,
     Headphones,
+    Refresh,
 }
 
 pub fn icon_button(
@@ -749,58 +752,38 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, kind: IconKind, color: Co
             );
         }
         IconKind::Volume | IconKind::Muted => {
-            let body = Rect::from_center_size(
-                Pos2::new(c.x - s * 0.14, c.y),
-                Vec2::new(s * 0.22, s * 0.30),
+            let back = Rect::from_min_max(
+                Pos2::new(c.x - s * 0.34, c.y - s * 0.13),
+                Pos2::new(c.x - s * 0.16, c.y + s * 0.13),
             );
-            painter.rect_filled(body, CornerRadius::same(1), color);
-            painter.line_segment(
-                [
-                    Pos2::new(body.right(), c.y - s * 0.14),
-                    Pos2::new(c.x + s * 0.10, c.y - s * 0.32),
+            painter.rect_filled(back, CornerRadius::same(1), color);
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    Pos2::new(c.x - s * 0.18, c.y - s * 0.13),
+                    Pos2::new(c.x + s * 0.04, c.y - s * 0.32),
+                    Pos2::new(c.x + s * 0.04, c.y + s * 0.32),
+                    Pos2::new(c.x - s * 0.18, c.y + s * 0.13),
                 ],
-                stroke,
-            );
-            painter.line_segment(
-                [
-                    Pos2::new(body.right(), c.y + s * 0.14),
-                    Pos2::new(c.x + s * 0.10, c.y + s * 0.32),
-                ],
-                stroke,
-            );
+                color,
+                Stroke::NONE,
+            ));
             if kind == IconKind::Muted {
-                let r = s * 0.16;
-                painter.line_segment(
-                    [
-                        Pos2::new(c.x + s * 0.08, c.y - r),
-                        Pos2::new(c.x + s * 0.40, c.y + r),
-                    ],
-                    stroke,
-                );
-                painter.line_segment(
-                    [
-                        Pos2::new(c.x + s * 0.40, c.y - r),
-                        Pos2::new(c.x + s * 0.08, c.y + r),
-                    ],
-                    stroke,
-                );
+                let x0 = c.x + s * 0.15;
+                let x1 = c.x + s * 0.39;
+                let r = s * 0.13;
+                painter.line_segment([Pos2::new(x0, c.y - r), Pos2::new(x1, c.y + r)], stroke);
+                painter.line_segment([Pos2::new(x1, c.y - r), Pos2::new(x0, c.y + r)], stroke);
             } else {
-                for i in 0..2 {
-                    let r = s * (0.20 + i as f32 * 0.12);
-                    painter.line_segment(
-                        [
-                            Pos2::new(c.x + s * 0.16, c.y - r * 0.62),
-                            Pos2::new(c.x + s * 0.16 + r * 0.42, c.y),
-                        ],
-                        stroke,
-                    );
-                    painter.line_segment(
-                        [
-                            Pos2::new(c.x + s * 0.16 + r * 0.42, c.y),
-                            Pos2::new(c.x + s * 0.16, c.y + r * 0.62),
-                        ],
-                        stroke,
-                    );
+                let origin = Pos2::new(c.x + s * 0.02, c.y);
+                for (i, rad) in [s * 0.21, s * 0.34].iter().enumerate() {
+                    let spread = if i == 0 { 0.56f32 } else { 0.64f32 };
+                    let pts: Vec<Pos2> = (0..=6)
+                        .map(|step| {
+                            let a = -spread + (step as f32 / 6.0) * (spread * 2.0);
+                            origin + Vec2::new(a.cos() * *rad, a.sin() * *rad)
+                        })
+                        .collect();
+                    painter.add(egui::Shape::line(pts, stroke));
                 }
             }
         }
@@ -819,22 +802,17 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, kind: IconKind, color: Co
             }
         }
         IconKind::Wifi => {
-            painter.circle_filled(Pos2::new(c.x, c.y + s * 0.30), s * 0.06, color);
-            for (r, h) in [(0.22_f32, 0.12_f32), (0.38, 0.24)] {
-                painter.line_segment(
-                    [
-                        Pos2::new(c.x - r, c.y + s * 0.30 - h),
-                        Pos2::new(c.x, c.y + s * 0.30 - r),
-                    ],
-                    stroke,
-                );
-                painter.line_segment(
-                    [
-                        Pos2::new(c.x, c.y + s * 0.30 - r),
-                        Pos2::new(c.x + r, c.y + s * 0.30 - h),
-                    ],
-                    stroke,
-                );
+            let dot = Pos2::new(c.x, c.y + s * 0.28);
+            painter.circle_filled(dot, (s * 0.08).max(1.2), color);
+            for rad in [s * 0.28, s * 0.50] {
+                let pts: Vec<Pos2> = (-4..=4)
+                    .map(|i| {
+                        let a =
+                            -FRAC_PI_2 + (i as f32 / 4.0) * (std::f32::consts::FRAC_PI_4 * 1.15);
+                        dot + Vec2::new(a.cos() * rad, a.sin() * rad)
+                    })
+                    .collect();
+                painter.add(egui::Shape::line(pts, stroke));
             }
         }
         IconKind::Bluetooth => {
@@ -852,37 +830,76 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, kind: IconKind, color: Co
             painter.line_segment([Pos2::new(c.x - s * 0.24, c.y + s * 0.14), bot], stroke);
         }
         IconKind::Moon => {
-            painter.circle_stroke(c, s * 0.34, stroke);
-            painter.circle_filled(Pos2::new(c.x + s * 0.14, c.y - s * 0.12), s * 0.28, color);
+            let r_out = s * 0.37;
+            let bite = Vec2::new(s * 0.14, -s * 0.10);
+            let r_in = s * 0.30;
+            let d = bite.length();
+            let alpha = bite.y.atan2(bite.x);
+            let cos_phi =
+                ((r_out * r_out + d * d - r_in * r_in) / (2.0 * r_out * d)).clamp(-0.98, 0.98);
+            let phi = cos_phi.acos();
+            let a_start = alpha + phi;
+            let a_end = alpha + std::f32::consts::TAU - phi;
+            let steps = 18usize;
+            let mut mesh = Mesh::default();
+            let d2_r2 = d * d - r_in * r_in;
+            for i in 0..=steps {
+                let t = i as f32 / steps as f32;
+                let a = a_start + (a_end - a_start) * t;
+                let dir = Vec2::new(a.cos(), a.sin());
+                let p_out = c + dir * r_out;
+                let dot = dir.dot(bite);
+                let disc = (dot * dot - d2_r2).max(0.0);
+                let t_in = (dot + disc.sqrt()).clamp(0.0, r_out);
+                let p_in = c + dir * t_in;
+                mesh.vertices.push(Vertex {
+                    pos: p_out,
+                    uv: WHITE_UV,
+                    color,
+                });
+                mesh.vertices.push(Vertex {
+                    pos: p_in,
+                    uv: WHITE_UV,
+                    color,
+                });
+            }
+            for i in 0..steps {
+                let b = (i * 2) as u32;
+                mesh.add_triangle(b, b + 1, b + 2);
+                mesh.add_triangle(b + 1, b + 3, b + 2);
+            }
+            painter.add(Shape::mesh(mesh));
         }
         IconKind::Microphone => {
-            painter.rect_stroke(
-                Rect::from_center_size(
-                    Pos2::new(c.x, c.y - s * 0.12),
-                    Vec2::new(s * 0.28, s * 0.40),
-                ),
-                CornerRadius::same((s * 0.14).round() as u8),
-                stroke,
-                egui::StrokeKind::Inside,
+            let capsule = Rect::from_center_size(
+                Pos2::new(c.x, c.y - s * 0.12),
+                Vec2::new(s * 0.23, s * 0.40),
             );
+            painter.rect_filled(
+                capsule,
+                CornerRadius::same((s * 0.12).ceil().max(2.0) as u8),
+                color,
+            );
+            let cradle_c = Pos2::new(c.x, c.y - s * 0.04);
+            let cradle_r = s * 0.23;
+            let arc: Vec<Pos2> = (0..=10)
+                .map(|i| {
+                    let a = 0.08 + (i as f32 / 10.0) * (PI - 0.16);
+                    cradle_c + Vec2::new(a.cos() * cradle_r, a.sin() * cradle_r)
+                })
+                .collect();
+            painter.add(Shape::line(arc, stroke));
             painter.line_segment(
                 [
-                    Pos2::new(c.x - s * 0.22, c.y),
-                    Pos2::new(c.x - s * 0.22, c.y + s * 0.10),
+                    Pos2::new(c.x, cradle_c.y + cradle_r),
+                    Pos2::new(c.x, c.y + s * 0.34),
                 ],
                 stroke,
             );
             painter.line_segment(
                 [
-                    Pos2::new(c.x + s * 0.22, c.y),
-                    Pos2::new(c.x + s * 0.22, c.y + s * 0.10),
-                ],
-                stroke,
-            );
-            painter.line_segment(
-                [
-                    Pos2::new(c.x, c.y + s * 0.10),
-                    Pos2::new(c.x, c.y + s * 0.32),
+                    Pos2::new(c.x - s * 0.14, c.y + s * 0.34),
+                    Pos2::new(c.x + s * 0.14, c.y + s * 0.34),
                 ],
                 stroke,
             );
@@ -1404,34 +1421,111 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, kind: IconKind, color: Co
             }
         }
         IconKind::Discord => {
-            let body = Rect::from_center_size(c, Vec2::new(s * 0.78, s * 0.58));
-            painter.rect_filled(body, CornerRadius::same((s * 0.22).round() as u8), color);
-            let eye_bg = Color32::from_rgb(20, 22, 32);
-            painter.circle_filled(Pos2::new(c.x - s * 0.16, c.y + s * 0.02), s * 0.09, eye_bg);
-            painter.circle_filled(Pos2::new(c.x + s * 0.16, c.y + s * 0.02), s * 0.09, eye_bg);
+            // Gamepad / Clyde hood silhouette: top ear bumps + arched visor + lower grip flares.
+            let crown_r = CornerRadius::same((s * 0.14).round().max(2.0) as u8);
+            painter.rect_filled(
+                Rect::from_center_size(
+                    Pos2::new(c.x - s * 0.16, c.y - s * 0.14),
+                    Vec2::new(s * 0.26, s * 0.24),
+                ),
+                crown_r,
+                color,
+            );
+            painter.rect_filled(
+                Rect::from_center_size(
+                    Pos2::new(c.x + s * 0.16, c.y - s * 0.14),
+                    Vec2::new(s * 0.26, s * 0.24),
+                ),
+                crown_r,
+                color,
+            );
+            let visor = Rect::from_center_size(
+                Pos2::new(c.x, c.y + s * 0.01),
+                Vec2::new(s * 0.78, s * 0.44),
+            );
+            painter.rect_filled(visor, CornerRadius::same((s * 0.20).round() as u8), color);
+            for side in [-1.0f32, 1.0f32] {
+                painter.add(Shape::convex_polygon(
+                    vec![
+                        Pos2::new(c.x + side * s * 0.10, c.y + s * 0.14),
+                        Pos2::new(c.x + side * s * 0.37, c.y + s * 0.08),
+                        Pos2::new(c.x + side * s * 0.33, c.y + s * 0.29),
+                        Pos2::new(c.x + side * s * 0.17, c.y + s * 0.30),
+                    ],
+                    color,
+                    Stroke::NONE,
+                ));
+            }
+            let luma = 0.299 * f32::from(color.r())
+                + 0.587 * f32::from(color.g())
+                + 0.114 * f32::from(color.b());
+            let eye_bg = if luma > 130.0 {
+                Color32::from_rgb(20, 22, 32)
+            } else {
+                Color32::from_rgb(244, 246, 250)
+            };
+            let eye_r = CornerRadius::same((s * 0.07).ceil().max(2.0) as u8);
+            painter.rect_filled(
+                Rect::from_center_size(
+                    Pos2::new(c.x - s * 0.16, c.y + s * 0.02),
+                    Vec2::new(s * 0.13, s * 0.17),
+                ),
+                eye_r,
+                eye_bg,
+            );
+            painter.rect_filled(
+                Rect::from_center_size(
+                    Pos2::new(c.x + s * 0.16, c.y + s * 0.02),
+                    Vec2::new(s * 0.13, s * 0.17),
+                ),
+                eye_r,
+                eye_bg,
+            );
         }
         IconKind::Headphones => {
-            painter.circle_stroke(
-                Pos2::new(c.x, c.y - s * 0.04),
-                s * 0.32,
-                Stroke::new(stroke_w, color),
-            );
+            let band_c = Pos2::new(c.x, c.y + s * 0.04);
+            let band_r = s * 0.32;
+            let band: Vec<Pos2> = (0..=12)
+                .map(|i| {
+                    let a = PI + (i as f32 / 12.0) * PI;
+                    band_c + Vec2::new(a.cos() * band_r, a.sin() * band_r)
+                })
+                .collect();
+            painter.add(Shape::line(band, Stroke::new(stroke_w, color)));
+            let cup_r = CornerRadius::same((s * 0.07).ceil().max(2.0) as u8);
             painter.rect_filled(
                 Rect::from_center_size(
-                    Pos2::new(c.x - s * 0.30, c.y + s * 0.12),
-                    Vec2::new(s * 0.16, s * 0.30),
+                    Pos2::new(c.x - s * 0.30, c.y + s * 0.15),
+                    Vec2::new(s * 0.15, s * 0.28),
                 ),
-                CornerRadius::same(2),
+                cup_r,
                 color,
             );
             painter.rect_filled(
                 Rect::from_center_size(
-                    Pos2::new(c.x + s * 0.30, c.y + s * 0.12),
-                    Vec2::new(s * 0.16, s * 0.30),
+                    Pos2::new(c.x + s * 0.30, c.y + s * 0.15),
+                    Vec2::new(s * 0.15, s * 0.28),
                 ),
-                CornerRadius::same(2),
+                cup_r,
                 color,
             );
+        }
+        IconKind::Refresh => {
+            let rad = s * 0.34;
+            let pts: Vec<Pos2> = (0..=14)
+                .map(|i| {
+                    let a = -0.35 + (i as f32 / 14.0) * (std::f32::consts::TAU * 0.78);
+                    c + Vec2::new(a.cos() * rad, a.sin() * rad)
+                })
+                .collect();
+            let tip = *pts.last().unwrap_or(&c);
+            painter.add(egui::Shape::line(pts, stroke));
+            let arrow = vec![
+                tip + Vec2::new(-s * 0.04, -s * 0.20),
+                tip + Vec2::new(s * 0.18, s * 0.04),
+                tip + Vec2::new(-s * 0.12, s * 0.14),
+            ];
+            painter.add(egui::Shape::convex_polygon(arrow, color, Stroke::NONE));
         }
     }
 }

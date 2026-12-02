@@ -94,6 +94,21 @@ impl PomodoroTimer {
         self.advance_phase(false)
     }
 
+    pub fn set_phase(&mut self, phase: PomodoroPhase) {
+        self.running = false;
+        self.last_tick = None;
+        self.phase = phase;
+        let secs = self.phase_duration_secs(phase);
+        self.total_secs = secs;
+        self.remaining_secs = secs;
+    }
+
+    pub fn add_minutes(&mut self, mins: u64) {
+        let extra = mins.saturating_mul(60);
+        self.remaining_secs = (self.remaining_secs + extra).min(180 * 60);
+        self.total_secs = self.total_secs.max(self.remaining_secs);
+    }
+
     /// Advances the timer using `now`; returns `Some(finished_phase)` when a phase completes.
     pub fn tick(&mut self, now: Instant) -> Option<PomodoroPhase> {
         if !self.running {
@@ -208,5 +223,19 @@ mod tests {
         assert_eq!(p.completed_focus, 0);
         assert!(!p.running);
         assert_eq!(p.format_mm_ss(), "01:00");
+    }
+
+    #[test]
+    fn set_phase_and_add_minutes_update_duration_cleanly() {
+        let mut p = PomodoroTimer::new(25, 5, 15);
+        p.toggle(Instant::now());
+        assert!(p.running);
+        p.set_phase(PomodoroPhase::LongBreak);
+        assert!(!p.running);
+        assert_eq!(p.phase, PomodoroPhase::LongBreak);
+        assert_eq!(p.remaining_secs, 15 * 60);
+        p.add_minutes(2);
+        assert_eq!(p.remaining_secs, 17 * 60);
+        assert_eq!(p.total_secs, 17 * 60);
     }
 }

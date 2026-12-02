@@ -805,25 +805,19 @@ fn rasterize_triangle(
     // Incremental edge stepping: edge_fn(a, b, p) = (b.x - a.x)*(p.y - a.y) - (b.y - a.y)*(p.x - a.x)
     // so stepping +1 in x changes w by -(b.y - a.y) = a.y - b.y, and +1 in y changes w by (b.x - a.x).
     let dw0_dx = p1.y - p2.y;
-    let dw0_dy = p2.x - p1.x;
     let dw1_dx = p2.y - p0.y;
-    let dw1_dy = p0.x - p2.x;
     let dw2_dx = p0.y - p1.y;
-    let dw2_dy = p1.x - p0.x;
-
-    let start_pt = ScreenPt {
-        x: min_x as f32 + 0.5,
-        y: min_y as f32 + 0.5,
-    };
-    let mut row_w0 = edge_fn(p1, p2, start_pt);
-    let mut row_w1 = edge_fn(p2, p0, start_pt);
-    let mut row_w2 = edge_fn(p0, p1, start_pt);
 
     for py in min_y..max_y {
+        // Compute exact edge values at each scanline start so O(H) vertical float drift
+        // never pushes a shared horizontal bottom chord across its adjacent feather strip.
+        let fy = py as f32 + 0.5;
+        let fx0 = min_x as f32 + 0.5;
+        let scan_pt = ScreenPt { x: fx0, y: fy };
         let row_offset = (py as usize) * stride_px;
-        let mut w0 = row_w0;
-        let mut w1 = row_w1;
-        let mut w2 = row_w2;
+        let mut w0 = edge_fn(p1, p2, scan_pt);
+        let mut w1 = edge_fn(p2, p0, scan_pt);
+        let mut w2 = edge_fn(p0, p1, scan_pt);
         let mut entered = false;
 
         for px in min_x..max_x {
@@ -882,10 +876,6 @@ fn rasterize_triangle(
             w1 += dw1_dx;
             w2 += dw2_dx;
         }
-
-        row_w0 += dw0_dy;
-        row_w1 += dw1_dy;
-        row_w2 += dw2_dy;
     }
 }
 
@@ -1179,5 +1169,38 @@ mod tests {
             &out[(4 * 6 + 4) * 4..(4 * 6 + 4) * 4 + 4],
             &[120, 140, 160, 255]
         );
+    }
+
+    #[test]
+    fn translucent_rounded_rect_has_no_double_blended_bottom_seam() {
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_max(Pos2::new(10.0, 10.0), Pos2::new(110.0, 50.0));
+        let fill = Color32::from_rgba_unmultiplied(110, 195, 255, 36);
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(
+                    Pos2::ZERO,
+                    egui::Vec2::new(120.0, 60.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                ui.painter()
+                    .rect_filled(rect, egui::CornerRadius::same(11), fill);
+            },
+        );
+        out.textures_delta.clear();
+        let prims = ctx.tessellate(out.shapes, 2.0);
+        let canvas = SoftCanvas::new();
+        let mut rgba = vec![0u8; 240 * 120 * 4];
+        canvas.rasterize(240, 120, 2.0, &prims, &mut rgba, false);
+        for y in 20..104 {
+            let idx = (y * 240 + 120) * 4;
+            assert!(
+                rgba[idx + 3] <= 36,
+                "row y={y} exceeded single fill alpha ({:?})",
+                &rgba[idx..idx + 4]
+            );
+        }
     }
 }

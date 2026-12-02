@@ -1,0 +1,157 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-02T02:02:00+07:00",
+  "title": "Design System: Liebert Dynamic Island",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "Sky Telemetry Cyan",
+        "canonical": "#6ec3ff",
+        "tonalRamp": ["#0b253a", "#123b5c", "#1d5584", "#2e75b0", "#4b9be0", "#6ec3ff", "#9cd8ff", "#d9f0ff"]
+      },
+      "primary-ink-light": {
+        "role": "primary",
+        "displayName": "Cobalt Ink",
+        "canonical": "#1d4ed8",
+        "tonalRamp": ["#0c1f57", "#143085", "#1d4ed8", "#3b6df0", "#6892f7", "#99b7fb", "#c8d9fd", "#ebf1ff"]
+      },
+      "obsidian-base": {
+        "role": "neutral",
+        "displayName": "Obsidian Void",
+        "canonical": "#101014",
+        "tonalRamp": ["#08080a", "#101014", "#181920", "#242630", "#3a3e4d", "#5c6276", "#8e94a0", "#d8dce6"]
+      },
+      "obsidian-surface": {
+        "role": "neutral",
+        "displayName": "Obsidian Well",
+        "canonical": "#14151a",
+        "tonalRamp": ["#0a0b0e", "#14151a", "#1c1e24", "#282b34", "#3d414e", "#606678", "#949aa8", "#e2e5ed"]
+      },
+      "paper-base": {
+        "role": "neutral",
+        "displayName": "Paper Porcelain",
+        "canonical": "#f7f5f0",
+        "tonalRamp": ["#1f1e1c", "#3c3a35", "#615e57", "#8a867d", "#b5b1a7", "#dad7ce", "#ece9e2", "#f7f5f0"]
+      },
+      "porcelain-surface": {
+        "role": "neutral",
+        "displayName": "Pure Surface",
+        "canonical": "#ffffff",
+        "tonalRamp": ["#111318", "#2d323e", "#505768", "#767e91", "#a2a9b8", "#ccd2dc", "#eceff4", "#ffffff"]
+      },
+      "amber-night": {
+        "role": "secondary",
+        "displayName": "Night Light Amber",
+        "canonical": "#f0a848",
+        "tonalRamp": ["#3c2306", "#653d0c", "#955b14", "#c67d22", "#f0a848", "#f6c177", "#fad9a9", "#fdf0db"]
+      },
+      "crimson-alert": {
+        "role": "secondary",
+        "displayName": "Mute & Record Crimson",
+        "canonical": "#e2444c",
+        "tonalRamp": ["#3f0b10", "#6c141b", "#9e202a", "#c9313a", "#e2444c", "#ee767c", "#f6a9ad", "#fde2e4"]
+      },
+      "emerald-break": {
+        "role": "tertiary",
+        "displayName": "Break Emerald",
+        "canonical": "#56bc94",
+        "tonalRamp": ["#0b2f22", "#15513b", "#227556", "#359b75", "#56bc94", "#7fd0b0", "#b0e4cf", "#e2f7ee"]
+      }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Display Timer", "purpose": "Pomodoro circular dial readout (25:00) and Settings page headers." },
+      "headline": { "displayName": "Headline / Active Lyric", "purpose": "Active karaoke vocal line, expanded notification title, track title." },
+      "title": { "displayName": "Section / Tab Title", "purpose": "Centered tab headings, modal headers, and hero button labels." },
+      "body": { "displayName": "Body Copy", "purpose": "Compact & expanded message text, lyric translations, empty states." },
+      "mono-label": { "displayName": "Tabular Telemetry", "purpose": "Timestamps, signal strengths, percentages, and calendar countdown chips." }
+    },
+    "shadows": [
+      { "name": "modal-ambient", "value": "0 4px 16px rgba(0, 0, 0, 0.33)", "purpose": "Ambient separation behind elevated Controls device sheet modal over full-card scrim." },
+      { "name": "scrubber-glow", "value": "0 0 6px rgba(110, 195, 255, 0.28)", "purpose": "Subtle radial halo anchoring the active media thumb over shaped slider rails." }
+    ],
+    "motion": [
+      { "name": "modal-open", "value": "180ms cubic-bezier(0.22, 1, 0.36, 1)", "purpose": "Scale (0.93 -> 1.0) and vertical lift (+12px -> 0) for Controls modal sheets." },
+      { "name": "modal-close", "value": "130ms cubic-bezier(0.4, 0, 0.7, 0.2)", "purpose": "Reverse fade and subtle downward retract on modal dismiss." },
+      { "name": "tab-switch", "value": "220ms cubic-bezier(0.22, 1, 0.36, 1)", "purpose": "Horizontal crossfade slide (+/-12px) between expanded tabs." },
+      { "name": "notif-gooey", "value": "460ms ease-out", "purpose": "Compact alert emblem drop glide and reveal curve." }
+    ],
+    "breakpoints": [
+      { "name": "compact-pill", "value": "372px" },
+      { "name": "expanded-card", "value": "468px" },
+      { "name": "settings-window", "value": "720px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Focus CTA",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Centered full-column action pill used for Start Focus, Connect Calendar, and primary modal confirmation.",
+      "html": "<button class=\"ds-btn-primary\">Start Focus</button>",
+      "css": ".ds-btn-primary { width: 100%; height: 29px; border: none; border-radius: 10px; background: #6ec3ff; color: #111318; font: 700 11.5pt/1.2 sans-serif; cursor: pointer; transition: filter 140ms ease; } .ds-btn-primary:hover { filter: brightness(1.07); }"
+    },
+    {
+      "name": "Asymmetric Connectivity Split Pill",
+      "kind": "card",
+      "refersTo": "action-tile",
+      "description": "Dual-target hardware strip opening Wi-Fi/Bluetooth sheet modals on the left while toggling radio state via the trailing switch.",
+      "html": "<div class=\"ds-split-pill\"><div class=\"ds-split-left\"><span class=\"ds-badge\"><svg viewBox=\"0 0 16 16\" width=\"12\" height=\"12\"><path d=\"M2 6.5a8.5 8.5 0 0 1 12 0M4.5 9.2a5 5 0 0 1 7 0M7.2 12a1.2 1.2 0 1 1 1.6 0\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\"/></svg></span><div><div class=\"ds-title\">Wi-Fi</div><div class=\"ds-sub\">Studio_5G</div></div></div><div class=\"ds-switch ds-on\"><span></span></div></div>",
+      "css": ".ds-split-pill { display: flex; align-items: center; justify-content: space-between; width: 138px; padding: 8px 10px; border-radius: 11px; background: rgba(110,195,255,0.14); color: #f5f5f8; cursor: pointer; } .ds-split-left { display: flex; align-items: center; gap: 8px; } .ds-badge { width: 22px; height: 22px; border-radius: 50%; background: #6ec3ff; color: #111318; display: inline-flex; align-items: center; justify-content: center; } .ds-title { font: 700 10.5pt/1.15 sans-serif; } .ds-sub { font: 400 9pt/1.2 sans-serif; color: #c7ceda; } .ds-switch { width: 22px; height: 13px; border-radius: 7px; background: #6ec3ff; position: relative; } .ds-switch span { position: absolute; right: 2px; top: 2px; width: 9px; height: 9px; border-radius: 50%; background: #111318; }"
+    },
+    {
+      "name": "Audio Output Switcher Bar",
+      "kind": "chip",
+      "refersTo": "action-tile",
+      "description": "Dedicated full-width hardware endpoint switcher separating output routing from compact bottom toggles.",
+      "html": "<button class=\"ds-output-bar\"><span class=\"ds-out-left\"><span class=\"ds-out-ico\"><svg viewBox=\"0 0 16 16\" width=\"11\" height=\"11\"><path d=\"M6 12V4l7-1.5v7.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\"/><circle cx=\"4.5\" cy=\"12\" r=\"2\" fill=\"currentColor\"/><circle cx=\"11.5\" cy=\"10\" r=\"2\" fill=\"currentColor\"/></svg></span><strong>Audio Output</strong></span><span class=\"ds-out-right\">Built-in Audio Analog Stereo &rsaquo;</span></button>",
+      "css": ".ds-output-bar { display: flex; align-items: center; justify-content: space-between; width: 284px; height: 33px; padding: 0 10px; border: none; border-radius: 10px; background: rgba(255,255,255,0.05); color: #f5f5f8; cursor: pointer; transition: background 140ms ease; } .ds-output-bar:hover { background: rgba(255,255,255,0.09); } .ds-out-left { display: flex; align-items: center; gap: 8px; font: 700 10pt/1 sans-serif; } .ds-out-ico { width: 20px; height: 20px; border-radius: 50%; background: rgba(110,195,255,0.22); color: #6ec3ff; display: inline-flex; align-items: center; justify-content: center; } .ds-out-right { font: 400 9.4pt/1 sans-serif; color: #8e94a0; }"
+    },
+    {
+      "name": "Compact Notification Pill",
+      "kind": "card",
+      "refersTo": "pill-compact",
+      "description": "Asymmetric compact alert toast with squircle hero emblem, 2-line descender-safe body, queue pill, and collapse timer rail.",
+      "html": "<div class=\"ds-compact-pill\"><div class=\"ds-well\">G</div><div class=\"ds-msg\"><div class=\"ds-msg-top\"><strong>Release v0.3.8 CI Ready</strong><span class=\"ds-app\">GitHub</span><span class=\"ds-age\">now</span></div><div class=\"ds-msg-body\">Windows &amp; Linux build checks completed cleanly across all targets.</div></div><div class=\"ds-q\">+2</div><div class=\"ds-rail\"><span></span></div></div>",
+      "css": ".ds-compact-pill { position: relative; display: flex; align-items: center; gap: 10px; width: 372px; height: 76px; padding: 7px 13px 12px; border-radius: 999px; background: rgba(16,16,20,0.94); color: #f5f5f8; } .ds-well { width: 38px; height: 38px; border-radius: 11px; background: rgba(110,195,255,0.14); color: #6ec3ff; display: grid; place-items: center; font: 700 13pt/1 sans-serif; flex-shrink: 0; } .ds-msg { flex: 1; min-width: 0; } .ds-msg-top { display: flex; align-items: center; gap: 6px; font: 700 12.5pt/1.2 sans-serif; } .ds-app { font: 400 9pt/1 sans-serif; padding: 2px 6px; border-radius: 7px; background: rgba(255,255,255,0.07); color: #8e94a0; } .ds-age { font: 500 8.8pt/1 monospace; color: #8e94a0; } .ds-msg-body { font: 400 11pt/1.3 sans-serif; color: #d6dae4; margin-top: 2px; } .ds-q { padding: 3px 8px; border-radius: 9px; background: rgba(110,195,255,0.2); color: #6ec3ff; font: 600 9.8pt/1 monospace; } .ds-rail { position: absolute; left: 15px; right: 15px; bottom: 6px; height: 2.4px; border-radius: 2px; background: rgba(255,255,255,0.09); } .ds-rail span { display: block; width: 78%; height: 100%; border-radius: 2px; background: #6ec3ff; }"
+    },
+    {
+      "name": "Secured Network Passphrase Field",
+      "kind": "input",
+      "refersTo": "input-field",
+      "description": "High-contrast borderless password box paired with Join and Cancel buttons inside the animated Wi-Fi sheet modal.",
+      "html": "<div class=\"ds-pw-row\"><input class=\"ds-pw-input\" type=\"password\" placeholder=\"Password for Lab_Guest\" /><button class=\"ds-pw-join\">Join</button><button class=\"ds-pw-cancel\">Cancel</button></div>",
+      "css": ".ds-pw-row { display: flex; align-items: center; gap: 5px; } .ds-pw-input { flex: 1; padding: 5px 8px; border: none; border-radius: 7px; background: rgba(17,19,24,0.07); color: #111318; font: 400 10pt/1.2 sans-serif; } .ds-pw-input::placeholder { color: #5c6270; } .ds-pw-join { padding: 4px 10px; border: none; border-radius: 7px; background: #1d4ed8; color: #fff; font: 700 9.8pt/1 sans-serif; cursor: pointer; } .ds-pw-cancel { padding: 4px 10px; border: none; border-radius: 7px; background: rgba(17,19,24,0.08); color: #111318; font: 400 9.5pt/1 sans-serif; cursor: pointer; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Asymmetric Precision HUD",
+    "overview": "Liebert Dynamic Island operates as a hardware-native micro-instrument anchored top-center above Windows 10/11 and Linux (X11/Wayland) desktops. Every surface obeys strict tonal discipline: zero decorative box outlines (`Stroke::NONE`), calibrated luminosity steps over dark obsidian and crisp porcelain neutrals, tabular monospace telemetry, and compact asymmetric split layouts where a focal left anchor pairs with an interactive right control workspace.",
+    "keyCharacteristics": [
+      "Borderless matte elevation hierarchy separated by tonal tinting (`surface_tint`) rather than hairline strokes",
+      "Asymmetric two-zone geometry in Notifications, Music/Lyrics, Timer, Calendar, Screenshot, Discord, and Controls",
+      "Dual-polarity Dark Obsidian (`#101014`) and Light Porcelain (`#f7f5f0` / `#ffffff`) calibration with adaptive accent legibility (`readable_brand_color_for_bg`)",
+      "Tactile custom vector iconography (`paint_icon`) drawn cleanly via smooth geometric curves and polygons without icon-font fallback drift",
+      "Fluidly damped 150–260 ms spring/cubic transitions for pill expansion, tab switching, karaoke vocal wipe, and interactive device modal sheets"
+    ],
+    "rules": [
+      { "name": "The Zero-Stroke Layering Rule", "body": "Never add Stroke borders around cards, buttons, pills, or Settings tiles. Establish separation solely through calibrated alpha-blended surface steps, spatial gaps, and subtle scrim contrast panels.", "section": "colors" },
+      { "name": "The Adaptive Accent Contrast Rule", "body": "Text and small icons using user accent hues over light surfaces must pass through readable_brand_color_for_bg.", "section": "colors" },
+      { "name": "The Tabular Lock Rule", "body": "All dynamic numerical readouts use monospace layout so live updates never cause sibling widgets to jitter horizontally.", "section": "typography" }
+    ],
+    "dos": [
+      "Do isolate all rounded card/pill depth via surface_tint matte luminosity steps and clean 4px–12px spacing without borders.",
+      "Do pass light-mode accent text, small icons, +queued counters, calendar countdowns, and +1m badges through readable_brand_color_for_bg.",
+      "Do cover the entire outer card_rect (including notch ears when docked) with modal backdrop scrims and disable interactive background views underneath.",
+      "Do synchronize Linux and Windows feature behavior honestly (saved-profile matching on Linux nmcli mirroring Windows WLAN profiles, Wayland hyprsunset/wlsunset Night Light).",
+      "Do keep SliderShape::Bolt polygons free of slender acute miter triangles and sample SoftCanvas scanlines cleanly per row to prevent bottom-chord double-blending."
+    ],
+    "donts": [
+      "Don't add Stroke outlines around panels, inputs, buttons, or tiles anywhere in overlay or Settings UI.",
+      "Don't stack semi-transparent expanded halos behind rounded squircle emblems on SoftCanvas or place duplicate gear buttons inside tab sub-headers alongside the global header gear.",
+      "Don't leave destructive red button states enabled when Discord is not in an active voice channel.",
+      "Don't paint identical icons on neighboring Screenshot actions (Rec Area uses Crop, Rec Screen uses Record) or place scrims across centered tab headings.",
+      "Don't hardcode dark or light thumb backings inside render_playbar; derive thumb cutout contrast directly from active config.bg_color."
+    ]
+  }
+}

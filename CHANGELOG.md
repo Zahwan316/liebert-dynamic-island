@@ -5,6 +5,26 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.3.8] - 2026-12-02
+
+### Added
+- **Customizable Lyrics Album Cover Blur & Scrim Dim (`src/config.rs`, `src/ui/settings.rs`, `src/ui/mod.rs`):** Added `lyrics_album_blur` (`0..=40 px`, default `16 px`) and `lyrics_album_dim` (`0..=85%`, default `48%`) in Settings → Lyrics when `Full-card album cover background` is enabled, powered by a dynamic cached CPU bilinear + separable box-blur texture (`blur_album_cover_rgba`, `album_art_blur_tex`) and column-scoped lyric contrast backing below the `MUSIC` header across Windows and Linux.
+- **Impeccable Design System Specifications (`PRODUCT.md`, `DESIGN.md`, `.impeccable/design.json`, `.impeccable/surfaces/src-ui-mod-rs.md`):** Established product identity, canonical DESIGN.md token specification (`Sky Telemetry Cyan`, `Obsidian Void`, `Paper Porcelain`), and HTML/CSS component preview sidecar.
+- **Interactive Controls Modal, Linux Wi-Fi Profiles & Pomodoro Helpers (`src/controls.rs`, `src/pomodoro.rs`, `src/ui/mod.rs`):** Added `ControlsCommand::ConnectWifiSecured` (Windows `WlanSetProfile` + `WlanScan` + `Radio::GetRadiosAsync`; Linux `nmcli` saved-profile matching via `apply_saved_wifi_profiles` and passphrase modal parity), animated open/close (`180 ms` cubic-out / `130 ms` smoothstep-in) device sheet modal covering the full outer `card_rect` (including notch ears), and `PomodoroTimer::set_phase` / `add_minutes`.
+
+### Changed
+- **Music Progress Slider Shapes & Lyrics Readability (`src/ui/mod.rs`):** Upgraded `paint_shaped_progress_bar` & `render_playbar` across all 16 `SliderShape` variants with card-background-harmonized thumb cutouts, bespoke rail paths (`Bolt` spike-free triangles, `Star`/`Spark` glints, `Diamond`/`Crown` nodes, tapered `Flame`/`Heart`/`Leaf`, clean `Ring`/`Circle`), deduplicated `romaji == primary` lines in `resolve_lyric_line_texts`, integrated pill volume bar in `render_music_tab`, and tightened `dim_white`/`pad_v` contrast.
+- **Asymmetric Hero Split Notifications & Tab Redesigns (`src/ui/mod.rs`):** Redesigned Compact (`372×76`) and Expanded (`142` height) notifications around an Asymmetric Hero Split emblem + message/action layout; restructured `Controls` (dual tall tinted sliders + `Wi-Fi`/`Bluetooth` split strip + full-width `Audio Output` switcher + `Night`/`Sound`/`Focus` utility row), `Timer` (seamless closed-ring `paint_donut`, centered `"Start Focus"` CTA, `+1m` utility, `readable_brand_color_for_bg` labels), `Screenshot` (hero `Capture Area`, distinct `Crop`/`Record` recorder icons, full `screenshot_hide_until`, `"Saves to Pictures/Screenshots"` copy), `Calendar` (single header sync, raised digit spacing above event dots, uniform countdown pills), and `Discord` (voice-state-gated disabled transport styling and clear empty-state guidance).
+- **Custom Vector Icons (`src/ui/icons.rs`):** Upgraded `Volume`/`Muted` trapezoid + curved acoustic arcs, true intersection-math crescent `Moon` mesh, U-cradle capsule `Microphone`, curved `Headphones` headband arch, notched-crown `Discord` controller silhouette, smooth `Wifi` arcs, and added `Refresh`.
+- **Release Metadata & Packaging:** Version bumped **`0.3.7 -> 0.3.8`** across `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, and `README.md`.
+
+### Fixed
+- **Software Renderer Bottom-Chord Seam (`src/ui/soft_render.rs`):** Recomputed `edge_fn` freshly per scanline in `SoftCanvas::rasterize_triangle` to eliminate `O(H)` floating-point accumulation drift along shared horizontal bottom chords of translucent rounded pills/tiles (`translucent_rounded_rect_has_no_double_blended_bottom_seam`).
+- **Linux Night Light & Bluetooth Power Hardware Fixes (`src/controls.rs`):** Restricted GNOME `gsettings` Night Light probing via `is_gnome_desktop_env` (`XDG_CURRENT_DESKTOP`) so Hyprland/Sway use `hyprsunset`/`wlsunset`, ensured `ConnectBluetooth` powers the BlueZ adapter on, and escaped single quotes in Windows fullscreen PowerShell paths.
+
+### Measured
+- `cargo fmt --all`, `cargo test` **111 passed**, and `cargo clippy --all-targets -- -D warnings` clean. Wayland `--release` (`v0.3.8`, `wayland-1`, `/proc/<pid>/smaps_rollup`): overlay `--demo` `18,960 kB` RSS / `15,371 kB` PSS (`4,300 kB` Anonymous/Private_Dirty), Settings `--settings` `22,960 kB` RSS / `16,335 kB` PSS (`3,728 kB` Anonymous/Private_Dirty) — `< 10 MB` RAM target remains unmet and is tracked as technical debt.
+
 ## [0.3.7] - 2026-12-02
 
 ### Changed

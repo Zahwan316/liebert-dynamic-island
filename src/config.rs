@@ -227,6 +227,8 @@ pub struct Config {
     pub show_lyrics: bool,
     #[serde(alias = "compact_lyrics_album_background")]
     pub expanded_lyrics_album_background: bool,
+    pub lyrics_album_blur: u8,
+    pub lyrics_album_dim: u8,
     pub pill_album_cover_color: bool,
     pub dynamic_album_color: bool,
     pub show_pill_translation: bool,
@@ -314,6 +316,8 @@ impl Default for Config {
             auto_update: true,
             show_lyrics: true,
             expanded_lyrics_album_background: false,
+            lyrics_album_blur: 16,
+            lyrics_album_dim: 48,
             pill_album_cover_color: false,
             dynamic_album_color: true,
             show_pill_translation: true,
@@ -936,6 +940,8 @@ impl Config {
         cfg.tab_switch_delay_ms = cfg.tab_switch_delay_ms.min(600);
         cfg.auto_hide_delay_secs = cfg.auto_hide_delay_secs.clamp(0, 60);
         cfg.corner_radius = cfg.corner_radius.clamp(8, 28);
+        cfg.lyrics_album_blur = cfg.lyrics_album_blur.min(40);
+        cfg.lyrics_album_dim = cfg.lyrics_album_dim.min(85);
         cfg.lyric_offset_ms = cfg.lyric_offset_ms.clamp(-5000, 5000);
         cfg.pomodoro_focus_mins = cfg.pomodoro_focus_mins.clamp(1, 120);
         cfg.pomodoro_short_break_mins = cfg.pomodoro_short_break_mins.clamp(1, 60);
@@ -1041,6 +1047,8 @@ mod tests {
         assert!(
             !cfg.auto_width && !cfg.expanded_lyrics_album_background && !cfg.pill_album_cover_color
         );
+        assert_eq!(cfg.lyrics_album_blur, 16);
+        assert_eq!(cfg.lyrics_album_dim, 48);
         assert_eq!(cfg.slider_shape, SliderShape::Pixel);
         assert_eq!(SliderShape::ALL.len(), 16);
         assert!(cfg.karaoke_lyrics && cfg.romaji_lyrics && cfg.translate_lyrics);

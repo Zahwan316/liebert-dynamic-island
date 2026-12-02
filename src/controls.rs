@@ -66,6 +66,10 @@ pub enum ControlsCommand {
     SetBrightness(u8),
     ToggleWifi,
     ConnectWifi(WifiNetwork),
+    ConnectWifiSecured {
+        network: WifiNetwork,
+        password: String,
+    },
     DisconnectWifi(String),
     ToggleBluetooth,
     ConnectBluetooth(String),
@@ -108,6 +112,20 @@ impl ControlsHandle {
     }
 }
 
+fn schedule_delayed_refresh(
+    tx: mpsc::Sender<ControlsCommand>,
+    delay_ms: u64,
+    cmd: ControlsCommand,
+) {
+    let _ = std::thread::Builder::new()
+        .name("controls-followup".to_owned())
+        .stack_size(96 * 1024)
+        .spawn(move || {
+            std::thread::sleep(Duration::from_millis(delay_ms));
+            let _ = tx.send(cmd);
+        });
+}
+
 fn controls_worker_loop(
     cmd_tx: mpsc::Sender<ControlsCommand>,
     cmd_rx: mpsc::Receiver<ControlsCommand>,
@@ -146,6 +164,8 @@ fn controls_worker_loop(
         let mut do_refresh_wifi = false;
         let mut do_refresh_bt = false;
         let mut do_refresh_audio = false;
+        let mut followup_wifi = false;
+        let mut followup_bt = false;
         let mut discrete = Vec::new();
 
         for cmd in first.into_iter().chain(cmd_rx.try_iter()) {
@@ -184,26 +204,37 @@ fn controls_worker_loop(
                 ControlsCommand::ToggleWifi => {
                     toggle_wifi(&mut backend, &mut snapshot);
                     do_refresh_wifi = true;
+                    followup_wifi = true;
                 }
                 ControlsCommand::ConnectWifi(net) => {
-                    connect_wifi(&mut backend, &mut snapshot, &net);
+                    connect_wifi(&mut backend, &mut snapshot, &net, None);
                     do_refresh_wifi = true;
+                    followup_wifi = true;
+                }
+                ControlsCommand::ConnectWifiSecured { network, password } => {
+                    connect_wifi(&mut backend, &mut snapshot, &network, Some(&password));
+                    do_refresh_wifi = true;
+                    followup_wifi = true;
                 }
                 ControlsCommand::DisconnectWifi(ssid) => {
                     disconnect_wifi(&mut backend, &mut snapshot, &ssid);
                     do_refresh_wifi = true;
+                    followup_wifi = true;
                 }
                 ControlsCommand::ToggleBluetooth => {
                     toggle_bluetooth(&mut backend, &mut snapshot);
                     do_refresh_bt = true;
+                    followup_bt = true;
                 }
                 ControlsCommand::ConnectBluetooth(id) => {
                     set_bluetooth_connected(&mut backend, &mut snapshot, &id, true);
                     do_refresh_bt = true;
+                    followup_bt = true;
                 }
                 ControlsCommand::DisconnectBluetooth(id) => {
                     set_bluetooth_connected(&mut backend, &mut snapshot, &id, false);
                     do_refresh_bt = true;
+                    followup_bt = true;
                 }
                 ControlsCommand::SelectAudioOutput(id) => {
                     select_audio_output(&mut backend, &mut snapshot, &id);
@@ -319,6 +350,12 @@ fn controls_worker_loop(
         if changed {
             let _ = snap_tx.send(snapshot.clone());
             on_wake();
+        }
+        if followup_wifi {
+            schedule_delayed_refresh(cmd_tx.clone(), 950, ControlsCommand::RefreshWifi);
+        }
+        if followup_bt {
+            schedule_delayed_refresh(cmd_tx.clone(), 950, ControlsCommand::RefreshBluetooth);
         }
     }
 }
@@ -476,6 +513,7 @@ mod fallback_ctrl {
         _: &mut PlatformControlsState,
         _: &mut SystemControlsSnapshot,
         _: &WifiNetwork,
+        _: Option<&str>,
     ) {
     }
     pub fn disconnect_wifi(_: &mut PlatformControlsState, _: &mut SystemControlsSnapshot, _: &str) {
@@ -806,6 +844,12 @@ mod linux_ctrl {
             ],
         ) {
             snap.wifi_networks = parse_nmcli_wifi_list(&list);
+            if let Some((true, conns, _)) =
+                run_out("nmcli", &["-t", "-f", "NAME,TYPE", "connection", "show"])
+            {
+                let profiles = parse_nmcli_wifi_profiles(&conns);
+                apply_saved_wifi_profiles(&mut snap.wifi_networks, &profiles);
+            }
             snap.wifi_active_ssid = snap
                 .wifi_networks
                 .iter()
@@ -816,10 +860,34 @@ mod linux_ctrl {
 
     pub fn toggle_wifi(st: &mut PlatformControlsState, snap: &mut SystemControlsSnapshot) {
         if !st.has_nmcli {
+            snap.status_message = Some("nmcli (NetworkManager) not available".to_owned());
             return;
         }
-        let next = if snap.wifi_enabled { "off" } else { "on" };
-        let _ = run_out("nmcli", &["radio", "wifi", next]);
+        let currently_on = run_out("nmcli", &["-t", "-f", "WIFI", "radio"])
+            .map(|(_, out, _)| out.trim().eq_ignore_ascii_case("enabled"))
+            .unwrap_or(snap.wifi_enabled);
+        let want_on = !currently_on;
+        let next = if want_on { "on" } else { "off" };
+        match run_out("nmcli", &["radio", "wifi", next]) {
+            Some((true, _, _)) => {
+                snap.wifi_enabled = want_on;
+                if !want_on {
+                    snap.wifi_active_ssid = None;
+                    snap.wifi_networks.clear();
+                }
+            }
+            Some((false, _, err)) => {
+                let msg = err.lines().next().unwrap_or("Wi-Fi toggle failed").trim();
+                snap.status_message = Some(if msg.is_empty() {
+                    "Wi-Fi toggle failed".to_owned()
+                } else {
+                    msg.to_owned()
+                });
+            }
+            None => {
+                snap.status_message = Some("Failed to execute nmcli".to_owned());
+            }
+        }
     }
 
     fn saved_wifi_profile(st: &PlatformControlsState, ssid: &str) -> Option<String> {
@@ -851,18 +919,27 @@ mod linux_ctrl {
         st: &mut PlatformControlsState,
         snap: &mut SystemControlsSnapshot,
         net: &WifiNetwork,
+        password: Option<&str>,
     ) {
         if !st.has_nmcli {
+            snap.status_message = Some("nmcli (NetworkManager) not available".to_owned());
             return;
         }
-        let profile = if net.profile_name.is_empty() {
-            saved_wifi_profile(st, &net.ssid)
+        let result = if let Some(pw) = password.filter(|p| !p.is_empty()) {
+            run_out(
+                "nmcli",
+                &["device", "wifi", "connect", &net.ssid, "password", pw],
+            )
         } else {
-            Some(net.profile_name.clone())
-        };
-        let result = match profile.as_deref() {
-            Some(profile) => run_out("nmcli", &["connection", "up", "id", profile]),
-            None => run_out("nmcli", &["device", "wifi", "connect", &net.ssid]),
+            let profile = if net.profile_name.is_empty() {
+                saved_wifi_profile(st, &net.ssid)
+            } else {
+                Some(net.profile_name.clone())
+            };
+            match profile.as_deref() {
+                Some(profile) => run_out("nmcli", &["connection", "up", "id", profile]),
+                None => run_out("nmcli", &["device", "wifi", "connect", &net.ssid]),
+            }
         };
         if let Some((ok, _, err)) = result
             && !ok
@@ -982,7 +1059,7 @@ mod linux_ctrl {
 
     pub fn toggle_bluetooth(_st: &mut PlatformControlsState, snap: &mut SystemControlsSnapshot) {
         let next = !snap.bt_enabled;
-        zbus::block_on(async {
+        match zbus::block_on(async {
             let conn = Connection::system().await?;
             let om = Proxy::new(
                 &conn,
@@ -994,6 +1071,7 @@ mod linux_ctrl {
             let (objects,) = om
                 .call::<_, _, (ManagedObjects,)>("GetManagedObjects", &())
                 .await?;
+            let mut toggled = false;
             for (path, ifaces) in objects {
                 if ifaces.contains_key("org.bluez.Adapter1") {
                     let p = Proxy::new(
@@ -1003,17 +1081,32 @@ mod linux_ctrl {
                         "org.freedesktop.DBus.Properties",
                     )
                     .await?;
-                    let _ = p
-                        .call::<_, _, ()>(
-                            "Set",
-                            &("org.bluez.Adapter1", "Powered", Variant::from(next)),
-                        )
-                        .await;
+                    if p.call::<_, _, ()>(
+                        "Set",
+                        &("org.bluez.Adapter1", "Powered", Variant::from(next)),
+                    )
+                    .await
+                    .is_ok()
+                    {
+                        toggled = true;
+                    }
                 }
             }
-            Ok::<_, zbus::Error>(())
-        })
-        .ok();
+            Ok::<bool, zbus::Error>(toggled)
+        }) {
+            Ok(true) => {
+                snap.bt_enabled = next;
+                if !next {
+                    snap.bt_active_device = None;
+                }
+            }
+            Ok(false) => {
+                snap.status_message = Some("No BlueZ Bluetooth adapter found".to_owned());
+            }
+            Err(err) => {
+                snap.status_message = Some(format!("Bluetooth: {err}"));
+            }
+        }
     }
 
     pub fn set_bluetooth_connected(
@@ -1022,14 +1115,54 @@ mod linux_ctrl {
         device_path: &str,
         connect: bool,
     ) {
+        let need_power = connect && !snap.bt_enabled;
         let method = if connect { "Connect" } else { "Disconnect" };
         if let Err(err) = zbus::block_on(async {
             let conn = Connection::system().await?;
+            if need_power {
+                let om = Proxy::new(
+                    &conn,
+                    "org.bluez",
+                    "/",
+                    "org.freedesktop.DBus.ObjectManager",
+                )
+                .await?;
+                if let Ok((objects,)) = om
+                    .call::<_, _, (ManagedObjects,)>("GetManagedObjects", &())
+                    .await
+                {
+                    for (path, ifaces) in objects {
+                        if ifaces.contains_key("org.bluez.Adapter1")
+                            && let Ok(p) = Proxy::new(
+                                &conn,
+                                "org.bluez",
+                                path.as_str(),
+                                "org.freedesktop.DBus.Properties",
+                            )
+                            .await
+                        {
+                            let _ = p
+                                .call::<_, _, ()>(
+                                    "Set",
+                                    &("org.bluez.Adapter1", "Powered", Variant::from(true)),
+                                )
+                                .await;
+                        }
+                    }
+                }
+            }
             let proxy = Proxy::new(&conn, "org.bluez", device_path, "org.bluez.Device1").await?;
             proxy.call::<_, _, ()>(method, &()).await
         }) {
             snap.status_message = Some(format!("Bluetooth: {err}"));
         }
+    }
+
+    fn is_gnome_color_session() -> bool {
+        let desktop_gnome = std::env::var("XDG_CURRENT_DESKTOP")
+            .ok()
+            .is_some_and(|d| is_gnome_desktop_env(&d));
+        desktop_gnome || process_running("gsd-color") || process_running("gsd-color-settings")
     }
 
     fn refresh_night_light(st: &mut PlatformControlsState, snap: &mut SystemControlsSnapshot) {
@@ -1038,7 +1171,17 @@ mod linux_ctrl {
         {
             st.night_light_child = None;
         }
-        if cmd_exists("gsettings")
+        if cmd_exists("hyprctl")
+            && let Some((true, out, _)) = run_out("hyprctl", &["hyprsunset", "temperature"])
+            && !out.contains("err")
+        {
+            snap.night_light_available = true;
+            let temp = out.trim().parse::<u32>().unwrap_or(6500);
+            snap.night_light_enabled = temp < 6000;
+            return;
+        }
+        if is_gnome_color_session()
+            && cmd_exists("gsettings")
             && let Some((true, out, _)) = run_out(
                 "gsettings",
                 &[
@@ -1050,15 +1193,6 @@ mod linux_ctrl {
         {
             snap.night_light_available = true;
             snap.night_light_enabled = out.trim() == "true";
-            return;
-        }
-        if cmd_exists("hyprctl")
-            && let Some((true, out, _)) = run_out("hyprctl", &["hyprsunset", "temperature"])
-            && !out.contains("err")
-        {
-            snap.night_light_available = true;
-            let temp = out.trim().parse::<u32>().unwrap_or(6500);
-            snap.night_light_enabled = temp < 6000;
             return;
         }
         if cmd_exists("hyprsunset")
@@ -1081,7 +1215,24 @@ mod linux_ctrl {
     }
 
     pub fn toggle_night_light(st: &mut PlatformControlsState, snap: &mut SystemControlsSnapshot) {
-        if cmd_exists("gsettings")
+        if cmd_exists("hyprctl")
+            && let Some((true, out, _)) = run_out("hyprctl", &["hyprsunset", "temperature"])
+            && !out.contains("err")
+        {
+            let cur = out.trim().parse::<u32>().unwrap_or(6500);
+            let enabling = cur >= 6000;
+            if enabling {
+                let _ = run_out("hyprctl", &["hyprsunset", "temperature", "4200"]);
+            } else {
+                let _ = run_out("hyprctl", &["hyprsunset", "identity"]);
+            }
+            snap.night_light_available = true;
+            snap.night_light_enabled = enabling;
+            return;
+        }
+
+        if is_gnome_color_session()
+            && cmd_exists("gsettings")
             && let Some((true, out, _)) = run_out(
                 "gsettings",
                 &[
@@ -1107,22 +1258,6 @@ mod linux_ctrl {
             );
             snap.night_light_available = true;
             snap.night_light_enabled = next == "true";
-            return;
-        }
-
-        if cmd_exists("hyprctl")
-            && let Some((true, out, _)) = run_out("hyprctl", &["hyprsunset", "temperature"])
-            && !out.contains("err")
-        {
-            let cur = out.trim().parse::<u32>().unwrap_or(6500);
-            let enabling = cur >= 6000;
-            if enabling {
-                let _ = run_out("hyprctl", &["hyprsunset", "temperature", "4200"]);
-            } else {
-                let _ = run_out("hyprctl", &["hyprsunset", "identity"]);
-            }
-            snap.night_light_available = true;
-            snap.night_light_enabled = enabling;
             return;
         }
 
@@ -1458,8 +1593,8 @@ mod windows_ctrl {
     use windows::Win32::NetworkManagement::WiFi::{
         WLAN_AVAILABLE_NETWORK_CONNECTED, WLAN_AVAILABLE_NETWORK_LIST, WLAN_CONNECTION_PARAMETERS,
         WLAN_INTERFACE_INFO_LIST, WlanCloseHandle, WlanConnect, WlanDisconnect, WlanEnumInterfaces,
-        WlanFreeMemory, WlanGetAvailableNetworkList, WlanOpenHandle, dot11_BSS_type_any,
-        wlan_connection_mode_profile, wlan_interface_state_connected,
+        WlanFreeMemory, WlanGetAvailableNetworkList, WlanOpenHandle, WlanScan, WlanSetProfile,
+        dot11_BSS_type_any, wlan_connection_mode_profile, wlan_interface_state_connected,
     };
     use windows::Win32::System::Com::StructuredStorage::{
         PropVariantClear, PropVariantToStringAlloc,
@@ -1532,11 +1667,11 @@ mod windows_ctrl {
     pub fn refresh_all(
         st: &mut PlatformControlsState,
         snap: &mut SystemControlsSnapshot,
-        _rescan_wifi: bool,
+        rescan_wifi: bool,
     ) {
         refresh_audio(st, snap);
         refresh_brightness(st, snap);
-        refresh_radios_and_wifi_bt(st, snap);
+        refresh_radios_and_wifi_bt(st, snap, rescan_wifi);
         refresh_night_light(st, snap);
     }
 
@@ -1828,6 +1963,7 @@ mod windows_ctrl {
     fn refresh_radios_and_wifi_bt(
         st: &mut PlatformControlsState,
         snap: &mut SystemControlsSnapshot,
+        rescan_wifi: bool,
     ) {
         let mut wifi_radio_state = None;
         let mut bt_radio_state = None;
@@ -1844,7 +1980,7 @@ mod windows_ctrl {
             }
         }
 
-        refresh_wifi_with_radio(st, snap, wifi_radio_state);
+        refresh_wifi_with_radio(st, snap, wifi_radio_state, rescan_wifi);
         refresh_bluetooth_with_radio(snap, bt_radio_state);
     }
 
@@ -1852,6 +1988,7 @@ mod windows_ctrl {
         _st: &mut PlatformControlsState,
         snap: &mut SystemControlsSnapshot,
         radio_on: Option<bool>,
+        rescan: bool,
     ) {
         let mut neg = 0u32;
         let mut handle = HANDLE::default();
@@ -1877,6 +2014,9 @@ mod windows_ctrl {
             };
             for iface in ifaces {
                 any_iface = true;
+                if rescan && radio_on != Some(false) {
+                    let _ = unsafe { WlanScan(handle, &iface.InterfaceGuid, None, None, None) };
+                }
                 let mut net_ptr: *mut WLAN_AVAILABLE_NETWORK_LIST = std::ptr::null_mut();
                 if unsafe {
                     WlanGetAvailableNetworkList(handle, &iface.InterfaceGuid, 0, None, &mut net_ptr)
@@ -1928,24 +2068,28 @@ mod windows_ctrl {
     pub fn refresh_wifi(
         st: &mut PlatformControlsState,
         snap: &mut SystemControlsSnapshot,
-        _rescan: bool,
+        rescan: bool,
     ) {
-        refresh_radios_and_wifi_bt(st, snap);
+        refresh_radios_and_wifi_bt(st, snap, rescan);
     }
 
     pub fn toggle_wifi(_st: &mut PlatformControlsState, snap: &mut SystemControlsSnapshot) {
-        let target = if snap.wifi_enabled {
-            RadioState::Off
+        if let Some(next_on) = toggle_radio_kind_flipped(RadioKind::WiFi, snap.wifi_enabled) {
+            snap.wifi_enabled = next_on;
+            if !next_on {
+                snap.wifi_active_ssid = None;
+                snap.wifi_networks.clear();
+            }
         } else {
-            RadioState::On
-        };
-        toggle_radio_kind(RadioKind::WiFi, target);
+            snap.status_message = Some("Wi-Fi radio control unavailable".to_owned());
+        }
     }
 
     pub fn connect_wifi(
         _st: &mut PlatformControlsState,
         snap: &mut SystemControlsSnapshot,
         net: &WifiNetwork,
+        password: Option<&str>,
     ) {
         let mut neg = 0u32;
         let mut handle = HANDLE::default();
@@ -1961,30 +2105,53 @@ mod windows_ctrl {
             let ifaces = unsafe {
                 std::slice::from_raw_parts((*iface_ptr).InterfaceInfo.as_ptr(), n_ifaces)
             };
-            let profile_name = if net.profile_name.is_empty() {
-                &net.ssid
-            } else {
-                &net.profile_name
-            };
-            let wide_prof = HSTRING::from(profile_name.as_str());
             if let Some(first) = ifaces.first() {
-                let params = WLAN_CONNECTION_PARAMETERS {
-                    wlanConnectionMode: wlan_connection_mode_profile,
-                    strProfile: PCWSTR(wide_prof.as_ptr()),
-                    pDot11Ssid: std::ptr::null_mut(),
-                    pDesiredBssidList: std::ptr::null_mut(),
-                    dot11BssType: dot11_BSS_type_any,
-                    dwFlags: 0,
-                };
-                connected_ok =
-                    unsafe { WlanConnect(handle, &first.InterfaceGuid, &params, None) } == 0;
+                let mut target_profile: Option<&str> = Some(if net.profile_name.is_empty() {
+                    &net.ssid
+                } else {
+                    &net.profile_name
+                });
+                if let Some(pw) = password.filter(|p| !p.is_empty()) {
+                    let xml = build_wpa2_profile_xml(&net.ssid, pw);
+                    let wide_xml = HSTRING::from(xml.as_str());
+                    let mut reason = 0u32;
+                    let set_rc = unsafe {
+                        WlanSetProfile(
+                            handle,
+                            &first.InterfaceGuid,
+                            0,
+                            PCWSTR(wide_xml.as_ptr()),
+                            PCWSTR::null(),
+                            true,
+                            None,
+                            &mut reason,
+                        )
+                    };
+                    if set_rc == 0 {
+                        target_profile = Some(&net.ssid);
+                    } else {
+                        target_profile = None;
+                    }
+                }
+                if let Some(prof_name) = target_profile {
+                    let wide_prof = HSTRING::from(prof_name);
+                    let params = WLAN_CONNECTION_PARAMETERS {
+                        wlanConnectionMode: wlan_connection_mode_profile,
+                        strProfile: PCWSTR(wide_prof.as_ptr()),
+                        pDot11Ssid: std::ptr::null_mut(),
+                        pDesiredBssidList: std::ptr::null_mut(),
+                        dot11BssType: dot11_BSS_type_any,
+                        dwFlags: 0,
+                    };
+                    connected_ok =
+                        unsafe { WlanConnect(handle, &first.InterfaceGuid, &params, None) } == 0;
+                }
             }
             unsafe { WlanFreeMemory(iface_ptr.cast::<c_void>()) };
         }
         unsafe { WlanCloseHandle(handle, None) };
 
         if !connected_ok {
-            // Unsaved secured networks require Windows passphrase prompt in Quick Settings.
             let _ = unsafe {
                 ShellExecuteW(
                     Some(HWND::default()),
@@ -2093,26 +2260,42 @@ mod windows_ctrl {
         refresh_bluetooth_with_radio(snap, bt_on);
     }
 
-    fn toggle_radio_kind(kind: RadioKind, target: RadioState) {
+    fn toggle_radio_kind_flipped(kind: RadioKind, fallback_on: bool) -> Option<bool> {
         let _ = Radio::RequestAccessAsync().and_then(|op| op.join());
+        let mut next_state: Option<bool> = None;
         if let Ok(radios) = Radio::GetRadiosAsync().and_then(|op| op.join()) {
             for r in &radios {
-                if r.Kind().is_ok_and(|k| k == kind)
-                    && let Ok(op) = r.SetStateAsync(target)
-                {
-                    let _ = op.join();
+                if r.Kind().is_ok_and(|k| k == kind) {
+                    let cur = r
+                        .State()
+                        .map(|s| s == RadioState::On)
+                        .unwrap_or(fallback_on);
+                    let want = !cur;
+                    let target = if want {
+                        RadioState::On
+                    } else {
+                        RadioState::Off
+                    };
+                    if let Ok(op) = r.SetStateAsync(target)
+                        && op.join().is_ok()
+                    {
+                        next_state = Some(want);
+                    }
                 }
             }
         }
+        next_state
     }
 
     pub fn toggle_bluetooth(_st: &mut PlatformControlsState, snap: &mut SystemControlsSnapshot) {
-        let target = if snap.bt_enabled {
-            RadioState::Off
+        if let Some(next_on) = toggle_radio_kind_flipped(RadioKind::Bluetooth, snap.bt_enabled) {
+            snap.bt_enabled = next_on;
+            if !next_on {
+                snap.bt_active_device = None;
+            }
         } else {
-            RadioState::On
-        };
-        toggle_radio_kind(RadioKind::Bluetooth, target);
+            snap.status_message = Some("Bluetooth radio control unavailable".to_owned());
+        }
     }
 
     pub fn set_bluetooth_connected(
@@ -2324,8 +2507,9 @@ mod windows_ctrl {
             ))
             .to_string_lossy()
             .into_owned();
+        let ps_path = path.replace('\'', "''");
         let script = format!(
-            "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $bmp.Save('{path}'); $g.Dispose(); $bmp.Dispose()"
+            "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $bmp.Save('{ps_path}'); $g.Dispose(); $bmp.Dispose()"
         );
         if Command::new("powershell")
             .args(["-NoProfile", "-NonInteractive", "-Command", &script])
@@ -2545,6 +2729,17 @@ fn parse_nmcli_wifi_profiles(output: &str) -> Vec<String> {
 }
 
 #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn apply_saved_wifi_profiles(networks: &mut [WifiNetwork], profiles: &[String]) {
+    for net in networks {
+        if net.profile_name.is_empty()
+            && let Some(prof) = profiles.iter().find(|p| *p == &net.ssid)
+        {
+            net.profile_name = prof.clone();
+        }
+    }
+}
+
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
 fn parse_nmcli_wifi_devices(output: &str) -> Vec<String> {
     output
         .lines()
@@ -2638,6 +2833,46 @@ pub(crate) fn toggle_cloudstore_night_light_bytes(data: &[u8]) -> Option<(Vec<u8
         out[10..18].copy_from_slice(&ts.to_le_bytes());
     }
     Some((out, !currently_on))
+}
+
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn is_gnome_desktop_env(xdg_current_desktop: &str) -> bool {
+    xdg_current_desktop
+        .split(':')
+        .any(|part| part.trim().eq_ignore_ascii_case("gnome"))
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn xml_escape_text(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) fn build_wpa2_profile_xml(ssid: &str, passphrase: &str) -> String {
+    let esc_ssid = xml_escape_text(ssid);
+    let esc_pw = xml_escape_text(passphrase);
+    format!(
+        "<?xml version=\"1.0\"?>\
+<WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\">\
+<name>{esc_ssid}</name>\
+<SSIDConfig><SSID><name>{esc_ssid}</name></SSID></SSIDConfig>\
+<connectionType>ESS</connectionType>\
+<connectionMode>auto</connectionMode>\
+<MSM><security><authEncryption><authentication>WPA2PSK</authentication><encryption>AES</encryption><useOneX>false</useOneX></authEncryption>\
+<sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>{esc_pw}</keyMaterial></sharedKey>\
+</security></MSM></WLANProfile>"
+    )
 }
 
 #[cfg(test)]
@@ -2751,5 +2986,45 @@ Audio
         assert_eq!(back_off.len(), 41);
         assert_eq!(back_off[18], 0x13);
         assert!(!is_cloudstore_night_light_enabled(&back_off));
+    }
+
+    #[test]
+    fn gnome_desktop_detection_ignores_hyprland_and_matches_gnome() {
+        assert!(!is_gnome_desktop_env("Hyprland"));
+        assert!(!is_gnome_desktop_env("sway:wlroots"));
+        assert!(is_gnome_desktop_env("GNOME"));
+        assert!(is_gnome_desktop_env("ubuntu:GNOME"));
+    }
+
+    #[test]
+    fn wpa2_profile_xml_escapes_special_chars() {
+        let xml = build_wpa2_profile_xml("Café & <5G>", "p@ss'&\"<w>");
+        assert!(xml.contains("<name>Café &amp; &lt;5G&gt;</name>"));
+        assert!(xml.contains("<keyMaterial>p@ss&apos;&amp;&quot;&lt;w&gt;</keyMaterial>"));
+        assert!(xml.contains("WPA2PSK"));
+    }
+
+    #[test]
+    fn saved_wifi_profiles_match_unsaved_ssids_cleanly() {
+        let mut nets = vec![
+            WifiNetwork {
+                ssid: "Studio_5G".to_owned(),
+                signal: 88,
+                connected: true,
+                secured: true,
+                profile_name: String::new(),
+            },
+            WifiNetwork {
+                ssid: "Lab_Guest".to_owned(),
+                signal: 54,
+                connected: false,
+                secured: true,
+                profile_name: String::new(),
+            },
+        ];
+        let profiles = vec!["Studio_5G".to_owned(), "Home_Backup".to_owned()];
+        apply_saved_wifi_profiles(&mut nets, &profiles);
+        assert_eq!(nets[0].profile_name, "Studio_5G");
+        assert!(nets[1].profile_name.is_empty());
     }
 }

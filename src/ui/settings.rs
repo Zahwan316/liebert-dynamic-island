@@ -2000,9 +2000,35 @@ fn render_lyrics_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
                 ui,
                 &mut config.expanded_lyrics_album_background,
                 "Full-card album cover background",
-                None,
+                Some("Fill the Music & Lyrics card backdrop with current album art"),
                 accent,
             );
+            if config.expanded_lyrics_album_background {
+                changed |= setting_slider_row(
+                    ui,
+                    &mut config.lyrics_album_blur,
+                    0..=40,
+                    None,
+                    |v| {
+                        if v == 0 {
+                            "Sharp".to_owned()
+                        } else {
+                            format!("{v} px")
+                        }
+                    },
+                    "Album cover blur",
+                    Some("Blur radius applied behind player and synced lyrics"),
+                );
+                changed |= setting_slider_row(
+                    ui,
+                    &mut config.lyrics_album_dim,
+                    0..=85,
+                    None,
+                    |v| format!("{v}%"),
+                    "Backdrop scrim dim",
+                    Some("Darkens or brightens the blurred cover for lyric contrast"),
+                );
+            }
             changed |= setting_toggle_row(
                 ui,
                 &mut config.dynamic_album_color,
