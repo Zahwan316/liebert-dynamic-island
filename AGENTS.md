@@ -56,3 +56,7 @@ Root vault Obsidian proyek berada di `/docs` (`.obsidian/` tetap di `.gitignore`
 ## 8. GitHub Release CI Error Gate (User Preference)
 - **Wajib cek build GitHub Release sebelum memulai perintah baru:** Setiap kali menerima perintah/request baru dari pengguna, periksa terlebih dahulu status run terbaru `.github/workflows/release.yml` di GitHub Actions.
 - **Perbaiki dulu jika gagal:** Bila build/workflow GitHub Release terakhir mengalami error (`conclusion == "failure"`), investigasi log job yang gagal, perbaiki error tersebut terlebih dahulu, rilis ulang perbaikannya hingga CI hijau (`§6`), **baru** lanjutkan mengerjakan perintah/permintaan dari pengguna.
+
+## 9. Settings UI Convention — `NEW` Badge (User Preference)
+- **Setiap menambah settingan baru, wajib menambahkan badge `NEW` di sampingnya** pada `src/ui/settings.rs` menggunakan helper bersama (`setting_toggle_row_new`, `setting_field_header_with_badge`, atau `paint_new_badge`), berbentuk pill borderless (`Stroke::NONE`) ber-kontras tinggi mengikuti `readable_accent`.
+

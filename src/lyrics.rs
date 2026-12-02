@@ -638,13 +638,13 @@ pub fn spawn_lyrics_worker(
                         }
                         fetched
                     };
-                    let enriched = enrich_lyrics_data(
+                    let (enriched, tr_failed) = enrich_lyrics_data(
                         &agent,
                         base,
                         req.translate_lang.as_deref(),
                         req.need_romaji,
                     );
-                    if !matches!(enriched, LyricsData::NotFound) {
+                    if !matches!(enriched, LyricsData::NotFound) && !tr_failed {
                         enriched_cache.insert(full_key, enriched.clone());
                     }
                     enriched
@@ -656,6 +656,7 @@ pub fn spawn_lyrics_worker(
                     lyrics,
                 });
                 on_wake();
+                crate::platform::light::trim_heap();
             }
         })
         .expect("spawn lyrics worker thread");
@@ -666,34 +667,175 @@ fn enrich_lyrics_data(
     data: LyricsData,
     translate_lang: Option<&str>,
     need_romaji: bool,
-) -> LyricsData {
+) -> (LyricsData, bool) {
     if translate_lang.is_none() && !need_romaji {
-        return data;
+        return (data, false);
     }
 
     match data {
         LyricsData::Synced(lines_arc) => {
             let mut lines = lines_arc.to_vec();
             let texts: Vec<String> = lines.iter().map(|l| l.text.clone()).collect();
-            let (romajis, translations) = enrich_lines(agent, &texts, translate_lang, need_romaji);
+            let (romajis, translations, tr_failed) =
+                enrich_lines(agent, &texts, translate_lang, need_romaji);
             for (line, (r, t)) in lines.iter_mut().zip(romajis.into_iter().zip(translations)) {
                 line.romaji = r;
                 line.translation = t;
             }
-            LyricsData::Synced(Arc::from(lines))
+            (LyricsData::Synced(Arc::from(lines)), tr_failed)
         }
         LyricsData::Plain(lines_arc) => {
             let mut lines = lines_arc.to_vec();
             let texts: Vec<String> = lines.iter().map(|l| l.text.clone()).collect();
-            let (romajis, translations) = enrich_lines(agent, &texts, translate_lang, need_romaji);
+            let (romajis, translations, tr_failed) =
+                enrich_lines(agent, &texts, translate_lang, need_romaji);
             for (line, (r, t)) in lines.iter_mut().zip(romajis.into_iter().zip(translations)) {
                 line.romaji = r;
                 line.translation = t;
             }
-            LyricsData::Plain(Arc::from(lines))
+            (LyricsData::Plain(Arc::from(lines)), tr_failed)
         }
-        other => other,
+        other => (other, false),
     }
+}
+
+fn is_translatable_lyric_line(line: &str) -> bool {
+    line.chars()
+        .any(|c| !c.is_whitespace() && !matches!(c, '♪' | '♫' | '♬' | '-' | '.' | '•' | '…' | '~'))
+}
+
+fn normalize_single_line(raw: &str) -> String {
+    raw.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn parse_indexed_translations(translated: &str, expected_count: usize) -> Option<Vec<String>> {
+    let mut slots: Vec<Option<String>> = vec![None; expected_count];
+    let mut pos = 0usize;
+    let mut markers: Vec<(usize, usize, usize)> = Vec::new();
+    let open = "⟪";
+    let close = "⟫";
+    while let Some(rel_start) = translated[pos..].find(open) {
+        let abs_start = pos + rel_start;
+        let inner_start = abs_start + open.len();
+        let Some(rel_end) = translated[inner_start..].find(close) else {
+            break;
+        };
+        let inner = translated[inner_start..inner_start + rel_end].trim();
+        let after_marker = inner_start + rel_end + close.len();
+        if let Ok(idx) = inner.parse::<usize>()
+            && idx < expected_count
+        {
+            markers.push((idx, abs_start, after_marker));
+        }
+        pos = after_marker.min(translated.len());
+    }
+    if markers.len() != expected_count {
+        return None;
+    }
+    let mut seen = 0usize;
+    for (m_pos, &(idx, _, content_start)) in markers.iter().enumerate() {
+        let content_end = markers
+            .get(m_pos + 1)
+            .map_or(translated.len(), |&(_, next_start, _)| next_start);
+        if content_end < content_start || slots[idx].is_some() {
+            return None;
+        }
+        slots[idx] = Some(normalize_single_line(
+            &translated[content_start..content_end],
+        ));
+        seen += 1;
+    }
+    if seen != expected_count {
+        return None;
+    }
+    slots.into_iter().collect()
+}
+
+fn translate_indexed_slice(
+    agent: &Agent,
+    items: &[(usize, &str)],
+    target_lang: &str,
+    out: &mut [Option<String>],
+) -> bool {
+    if items.is_empty() {
+        return false;
+    }
+    if items.len() == 1 {
+        let (orig_idx, line) = items[0];
+        let mut resp = query_google_translate(agent, line, target_lang, false);
+        if resp.is_none() {
+            std::thread::sleep(Duration::from_millis(120));
+            resp = query_google_translate(agent, line, target_lang, false);
+        }
+        if let Some((Some(tr), _)) = resp {
+            let cleaned = normalize_single_line(&tr);
+            if !cleaned.is_empty() && !cleaned.eq_ignore_ascii_case(line.trim()) {
+                out[orig_idx] = Some(cleaned);
+            }
+            return false;
+        }
+        return true;
+    }
+
+    let query: String = items
+        .iter()
+        .enumerate()
+        .map(|(k, (_, text))| format!("⟪{k}⟫ {}", text.trim()))
+        .collect::<Vec<_>>()
+        .join("\n");
+    if let Some((Some(tr_block), _)) = query_google_translate(agent, &query, target_lang, false)
+        && let Some(parsed) = parse_indexed_translations(&tr_block, items.len())
+    {
+        for ((orig_idx, orig_line), tr_line) in items.iter().zip(parsed) {
+            if !tr_line.is_empty() && !tr_line.eq_ignore_ascii_case(orig_line.trim()) {
+                out[*orig_idx] = Some(tr_line);
+            }
+        }
+        return false;
+    }
+
+    // Batch failed or Google split/dropped a marker: bisect cleanly down to single-line queries.
+    let mid = items.len() / 2;
+    let left_err = translate_indexed_slice(agent, &items[..mid], target_lang, out);
+    let right_err = translate_indexed_slice(agent, &items[mid..], target_lang, out);
+    left_err || right_err
+}
+
+fn fetch_romaji_slice(
+    agent: &Agent,
+    items: &[(usize, &str)],
+    target_lang: &str,
+    out: &mut [Option<String>],
+) {
+    if items.is_empty() {
+        return;
+    }
+    let query: String = items
+        .iter()
+        .map(|(_, line)| normalize_single_line(line))
+        .collect::<Vec<_>>()
+        .join("\n");
+    if let Some((_, Some(rm_block))) = query_google_translate(agent, &query, target_lang, true) {
+        let rm_lines: Vec<&str> = rm_block.lines().collect();
+        if rm_lines.len() == items.len() {
+            for ((orig_idx, orig_line), rm_line) in items.iter().zip(rm_lines) {
+                let cleaned = normalize_single_line(rm_line);
+                if !cleaned.is_empty()
+                    && !cleaned.eq_ignore_ascii_case(orig_line.trim())
+                    && !cleaned.contains('⟪')
+                {
+                    out[*orig_idx] = Some(cleaned);
+                }
+            }
+            return;
+        }
+    }
+    if items.len() == 1 {
+        return;
+    }
+    let mid = items.len() / 2;
+    fetch_romaji_slice(agent, &items[..mid], target_lang, out);
+    fetch_romaji_slice(agent, &items[mid..], target_lang, out);
 }
 
 fn enrich_lines(
@@ -701,11 +843,11 @@ fn enrich_lines(
     lines: &[String],
     translate_lang: Option<&str>,
     need_romaji: bool,
-) -> (Vec<Option<String>>, Vec<Option<String>>) {
+) -> (Vec<Option<String>>, Vec<Option<String>>, bool) {
     let mut romajis = vec![None; lines.len()];
     let mut translations = vec![None; lines.len()];
     if lines.is_empty() {
-        return (romajis, translations);
+        return (romajis, translations, false);
     }
 
     let is_japanese_song = lines.iter().any(|l| has_japanese_kana(l));
@@ -715,52 +857,59 @@ fn enrich_lines(
         }
     }
 
-    if translate_lang.is_some() || (need_romaji && is_japanese_song) {
-        let tl = translate_lang.unwrap_or("en");
-        for (chunk_idx, chunk) in lines.chunks(20).enumerate() {
-            let base_idx = chunk_idx * 20;
-            let query = chunk.join("\n");
-            let want_romaji_dt = need_romaji && is_japanese_song;
-            let (tr_block, rm_block) =
-                query_google_translate(agent, &query, tl, want_romaji_dt).unwrap_or((None, None));
-            if translate_lang.is_some()
-                && let Some(tr) = tr_block
-            {
-                for (offset, line_tr) in tr.lines().enumerate() {
-                    if let Some(orig) = chunk.get(offset) {
-                        let trimmed = line_tr.trim();
-                        if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case(orig.trim()) {
-                            translations[base_idx + offset] = Some(trimmed.to_owned());
-                        }
-                    }
-                }
-            }
-            if want_romaji_dt && let Some(rm) = rm_block {
-                for (offset, line_rm) in rm.lines().enumerate() {
-                    if let Some(orig) = chunk.get(offset) {
-                        let trimmed = line_rm.trim();
-                        if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case(orig.trim()) {
-                            romajis[base_idx + offset] = Some(trimmed.to_owned());
-                        }
-                    }
-                }
+    let mut tr_failed = false;
+    if let Some(tl) = translate_lang.map(str::trim).filter(|s| !s.is_empty()) {
+        let translatable: Vec<(usize, &str)> = lines
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, l)| {
+                let trimmed = l.trim();
+                is_translatable_lyric_line(trimmed).then_some((idx, trimmed))
+            })
+            .collect();
+        for batch in translatable.chunks(12) {
+            if translate_indexed_slice(agent, batch, tl, &mut translations) {
+                tr_failed = true;
             }
         }
     }
 
-    (romajis, translations)
+    if need_romaji && is_japanese_song {
+        let missing_rm: Vec<(usize, &str)> = lines
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, l)| {
+                let trimmed = l.trim();
+                (romajis[idx].is_none() && is_translatable_lyric_line(trimmed))
+                    .then_some((idx, trimmed))
+            })
+            .collect();
+        let rm_tl = translate_lang
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("en");
+        for batch in missing_rm.chunks(12) {
+            fetch_romaji_slice(agent, batch, rm_tl, &mut romajis);
+        }
+    }
+
+    (romajis, translations, tr_failed)
 }
 
-fn query_google_translate(
+const TRANSLATE_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+fn query_google_translate_endpoint(
     agent: &Agent,
+    endpoint: &str,
+    client: &str,
     text: &str,
     target_lang: &str,
     want_romaji: bool,
 ) -> Option<(Option<String>, Option<String>)> {
     let mut req = agent
-        .get("https://translate.googleapis.com/translate_a/single")
-        .header("User-Agent", "LiebertDynamicIsland/0.1")
-        .query("client", "gtx")
+        .get(endpoint)
+        .header("User-Agent", TRANSLATE_USER_AGENT)
+        .query("client", client)
         .query("sl", "auto")
         .query("tl", target_lang)
         .query("dt", "t");
@@ -776,7 +925,37 @@ fn query_google_translate(
         .limit(512 * 1024)
         .read_to_string()
         .ok()?;
-    Some(parse_google_translate_json(&body))
+    let (tr, rm) = parse_google_translate_json(&body);
+    if tr.is_none() && rm.is_none() {
+        return None;
+    }
+    Some((tr, rm))
+}
+
+fn query_google_translate(
+    agent: &Agent,
+    text: &str,
+    target_lang: &str,
+    want_romaji: bool,
+) -> Option<(Option<String>, Option<String>)> {
+    query_google_translate_endpoint(
+        agent,
+        "https://translate.googleapis.com/translate_a/single",
+        "gtx",
+        text,
+        target_lang,
+        want_romaji,
+    )
+    .or_else(|| {
+        query_google_translate_endpoint(
+            agent,
+            "https://clients5.google.com/translate_a/single",
+            "dict-chrome-ex",
+            text,
+            target_lang,
+            want_romaji,
+        )
+    })
 }
 
 pub fn parse_google_translate_json(body: &str) -> (Option<String>, Option<String>) {
@@ -831,7 +1010,7 @@ fn fetch_lyrics(
 }
 
 const LRCLIB_USER_AGENT: &str =
-    "LiebertDynamicIsland/0.4.0 (https://github.com/Zahwan316/liebert-dynamic-island)";
+    "LiebertDynamicIsland/0.4.1 (https://github.com/Zahwan316/liebert-dynamic-island)";
 
 fn query_lrclib_get(
     agent: &Agent,
@@ -1487,5 +1666,16 @@ mod tests {
             plain_lyrics: None,
         };
         assert!(lrc_candidate_matches(&exact, "YOASOBI", "Idol", Some(213)));
+    }
+
+    #[test]
+    fn parse_indexed_translations_handles_multiline_sentences_and_spaces() {
+        let raw = "⟪0⟫ Halo dunia\n⟪ 1 ⟫ Tunggu sebentar.\nTolong jangan pergi!\n⟪2⟫ Malam tiba dengan lembut";
+        let parsed = parse_indexed_translations(raw, 3).expect("should align all 3 blocks");
+        assert_eq!(parsed[0], "Halo dunia");
+        assert_eq!(parsed[1], "Tunggu sebentar. Tolong jangan pergi!");
+        assert_eq!(parsed[2], "Malam tiba dengan lembut");
+
+        assert!(parse_indexed_translations("⟪0⟫ Only first line", 2).is_none());
     }
 }

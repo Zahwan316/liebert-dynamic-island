@@ -206,16 +206,10 @@ impl DaemonState {
         let Some(track) = &self.media else {
             return;
         };
-        let translate_lang = if self.config.translate_lyrics
-            && (self.config.show_pill_translation
-                || (self.config.karaoke_lyrics
-                    && self.config.karaoke_lyric_mode == KaraokeLyricMode::Translate))
-            && !self.config.lyric_translate_lang.trim().is_empty()
-        {
-            Some(self.config.lyric_translate_lang.clone())
-        } else {
-            None
-        };
+        let translate_lang = ((self.config.translate_lyrics
+            || self.config.karaoke_lyric_mode == KaraokeLyricMode::Translate)
+            && !self.config.lyric_translate_lang.trim().is_empty())
+        .then(|| self.config.lyric_translate_lang.clone());
         let need_romaji = self.config.romaji_lyrics
             || (self.config.karaoke_lyrics
                 && self.config.karaoke_lyric_mode == KaraokeLyricMode::Romaji);
@@ -418,6 +412,13 @@ pub fn run_daemon(demo_mode: bool) -> ExitCode {
                 UiToDaemon::ConfigSaved(cfg) => {
                     let prev_url = daemon.config.google_calendar_ics_url.clone();
                     let prev_autostart = daemon.config.start_with_os;
+                    let prev_lyric_opts = (
+                        daemon.config.show_lyrics,
+                        daemon.config.translate_lyrics,
+                        daemon.config.lyric_translate_lang.clone(),
+                        daemon.config.romaji_lyrics,
+                        daemon.config.karaoke_lyric_mode,
+                    );
                     daemon.config = cfg;
                     daemon
                         .state
@@ -432,6 +433,21 @@ pub fn run_daemon(demo_mode: bool) -> ExitCode {
                         daemon.config.collapse_timeout_secs,
                     ));
                     daemon.sync_tray();
+                    let new_lyric_opts = (
+                        daemon.config.show_lyrics,
+                        daemon.config.translate_lyrics,
+                        daemon.config.lyric_translate_lang.clone(),
+                        daemon.config.romaji_lyrics,
+                        daemon.config.karaoke_lyric_mode,
+                    );
+                    if new_lyric_opts != prev_lyric_opts && daemon.media.is_some() {
+                        if daemon.config.show_lyrics {
+                            daemon.lyrics = LyricsData::Loading;
+                            daemon.request_lyrics_if_needed(&lyrics_req_tx);
+                        } else {
+                            daemon.lyrics = LyricsData::NotFound;
+                        }
+                    }
                     if daemon.config.google_calendar_ics_url != prev_url {
                         let _ = calendar_cmd_tx.send(CalendarCommand::SetUrl(
                             daemon.config.google_calendar_ics_url.clone(),

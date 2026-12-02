@@ -1009,13 +1009,27 @@ impl IslandApp {
         }
         self.cjk_scanned_key = key;
         let lines_iter: Vec<String> = match &self.lyrics {
-            LyricsData::Synced(lines) => lines.iter().map(|l| l.text.clone()).collect(),
-            LyricsData::Plain(lines) => lines.iter().map(|l| l.text.clone()).collect(),
+            LyricsData::Synced(lines) => lines
+                .iter()
+                .flat_map(|l| {
+                    std::iter::once(l.text.clone())
+                        .chain(l.romaji.clone())
+                        .chain(l.translation.clone())
+                })
+                .collect(),
+            LyricsData::Plain(lines) => lines
+                .iter()
+                .flat_map(|l| {
+                    std::iter::once(l.text.clone())
+                        .chain(l.romaji.clone())
+                        .chain(l.translation.clone())
+                })
+                .collect(),
             _ => return,
         };
         for text in lines_iter {
             self.ensure_cjk_font_loaded_for_text(ctx, &text);
-            if self.loaded_cjk_scripts == 0b11 {
+            if self.loaded_cjk_scripts == 0b11 && self.loaded_extra_scripts == 0b111 {
                 break;
             }
         }
@@ -1044,18 +1058,41 @@ impl IslandApp {
         }
     }
 
+    fn lyric_fetch_opts(&self) -> (bool, bool, KaraokeLyricMode, bool, String) {
+        (
+            self.config.show_lyrics,
+            self.config.romaji_lyrics,
+            self.config.karaoke_lyric_mode,
+            self.config.translate_lyrics,
+            self.config.lyric_translate_lang.clone(),
+        )
+    }
+
+    fn needs_lyrics_translation(&self) -> bool {
+        (self.config.translate_lyrics
+            || self.config.karaoke_lyric_mode == KaraokeLyricMode::Translate)
+            && !self.config.lyric_translate_lang.trim().is_empty()
+    }
+
     fn request_lyrics_for_current(&mut self) {
+        if !self.config.show_lyrics {
+            self.lyrics = LyricsData::NotFound;
+            self.lyric_height_cache = None;
+            return;
+        }
         let Some((artist, title)) = self.last_lyrics_key.clone() else {
             return;
         };
-        let translate_lang = (self.config.translate_lyrics
-            || self.config.karaoke_lyric_mode == KaraokeLyricMode::Translate)
+        let translate_lang = self
+            .needs_lyrics_translation()
             .then(|| self.config.lyric_translate_lang.clone());
         let duration_secs = self
             .media
             .as_ref()
             .and_then(|m| (m.duration_ms > 0).then_some(m.duration_ms / 1000));
         self.lyrics = LyricsData::Loading;
+        self.lyric_height_cache = None;
+        self.cjk_scanned_key = None;
         let _ = self.channels.lyrics_req_tx.send(LyricsRequest {
             artist,
             title,
@@ -1124,7 +1161,9 @@ impl IslandApp {
             KaraokeLyricMode::Original => k.text,
         };
         let tr_text = if self.config.show_pill_translation && self.config.translate_lyrics {
-            k.translation.map(str::to_owned)
+            k.translation
+                .filter(|t| !t.trim().eq_ignore_ascii_case(main_text.trim()))
+                .map(str::to_owned)
         } else {
             None
         };
@@ -1293,8 +1332,14 @@ impl IslandApp {
                         m.artist.trim().eq_ignore_ascii_case(artist.trim())
                             && m.title.trim().eq_ignore_ascii_case(title.trim())
                     });
-                    if media_matches && self.last_lyrics_key.as_ref() == Some(&(artist, title)) {
+                    let key_matches = self.last_lyrics_key.as_ref().is_some_and(|(a, t)| {
+                        a.trim().eq_ignore_ascii_case(artist.trim())
+                            && t.trim().eq_ignore_ascii_case(title.trim())
+                    });
+                    if media_matches && key_matches {
                         self.lyrics = lyrics;
+                        self.lyric_height_cache = None;
+                        self.cjk_scanned_key = None;
                         self.ensure_cjk_fonts_for_lyrics(ctx);
                     }
                 }
@@ -1552,7 +1597,22 @@ impl IslandApp {
         if snap_matches_media {
             self.last_lyrics_key = snap.lyrics_key;
             self.lyrics = LyricsData::from(snap.lyrics);
+            self.lyric_height_cache = None;
+            self.cjk_scanned_key = None;
             self.ensure_cjk_fonts_for_lyrics(ctx);
+            let missing_tr = self.needs_lyrics_translation()
+                && match &self.lyrics {
+                    LyricsData::Synced(lines) => {
+                        !lines.is_empty() && lines.iter().all(|l| l.translation.is_none())
+                    }
+                    LyricsData::Plain(lines) => {
+                        !lines.is_empty() && lines.iter().all(|l| l.translation.is_none())
+                    }
+                    _ => false,
+                };
+            if missing_tr {
+                self.request_lyrics_for_current();
+            }
         } else {
             self.last_lyrics_key = None;
             self.last_lyrics_had_duration = false;
@@ -1872,7 +1932,7 @@ impl IslandApp {
     fn sync_runtime_config(
         &mut self,
         ctx: &egui::Context,
-        prev_lyric_opts: (bool, KaraokeLyricMode, bool, String),
+        prev_lyric_opts: (bool, bool, KaraokeLyricMode, bool, String),
         now: Instant,
     ) {
         if let Some(tx) = &self.channels.sysmon_cmd_tx {
@@ -1883,13 +1943,7 @@ impl IslandApp {
                 collect_net: self.config.taskbar_show_network,
             });
         }
-        let new_lyric_opts = (
-            self.config.romaji_lyrics,
-            self.config.karaoke_lyric_mode,
-            self.config.translate_lyrics,
-            self.config.lyric_translate_lang.clone(),
-        );
-        if new_lyric_opts != prev_lyric_opts {
+        if self.lyric_fetch_opts() != prev_lyric_opts {
             self.request_lyrics_for_current();
         }
         if self.config.font_name != self.applied_font_name {
@@ -1930,12 +1984,7 @@ impl IslandApp {
 
     #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
     pub fn apply_external_config(&mut self, cfg: Config, ctx: &egui::Context) {
-        let prev_lyric_opts = (
-            self.config.romaji_lyrics,
-            self.config.karaoke_lyric_mode,
-            self.config.translate_lyrics,
-            self.config.lyric_translate_lang.clone(),
-        );
+        let prev_lyric_opts = self.lyric_fetch_opts();
         self.config = cfg;
         self.calendar_url_input = self.config.google_calendar_ics_url.clone();
         self.sync_runtime_config(ctx, prev_lyric_opts, Instant::now());
@@ -2834,44 +2883,6 @@ impl IslandApp {
                                 painter.add(RectShape::filled(card_rect, radius, scrim_col));
                             }
                         }
-                        if self.config.show_lyrics
-                            && (self.config.lyrics_black_background || has_album_backdrop)
-                        {
-                            let lyrics_backing = if self.config.lyrics_black_background {
-                                Color32::from_rgba_unmultiplied(
-                                    0,
-                                    0,
-                                    0,
-                                    (244.0 * vis).round() as u8,
-                                )
-                            } else {
-                                Color32::from_rgba_unmultiplied(
-                                    sr,
-                                    sg,
-                                    sb,
-                                    if is_light_color(self.text_color32()) {
-                                        (68.0 * vis).round() as u8
-                                    } else {
-                                        (110.0 * vis).round() as u8
-                                    },
-                                )
-                            };
-                            let lyrics_zone = lyrics_backdrop_zone(
-                                card_rect,
-                                ear_w,
-                                self.config.scale,
-                                self.config.lyric_layout,
-                            );
-                            if lyrics_zone.width() > 24.0 && lyrics_zone.height() > 24.0 {
-                                let mut lp = ui.painter().clone();
-                                lp.set_clip_rect(card_rect);
-                                lp.rect_filled(
-                                    lyrics_zone,
-                                    CornerRadius::same((12.0 * self.config.scale).round() as u8),
-                                    lyrics_backing,
-                                );
-                            }
-                        }
                         (16.0 + ear_w, 2.0 * self.config.scale)
                     } else {
                         let [br, bg, bb, ba] = self.config.bg_color;
@@ -2968,12 +2979,7 @@ impl IslandApp {
             self.installed_fonts = None;
         }
 
-        let prev_lyric_opts = (
-            self.config.romaji_lyrics,
-            self.config.karaoke_lyric_mode,
-            self.config.translate_lyrics,
-            self.config.lyric_translate_lang.clone(),
-        );
+        let prev_lyric_opts = self.lyric_fetch_opts();
         let mut config_dirty = false;
         let mut test_notif_req = false;
         render_settings_viewport(
@@ -4305,7 +4311,7 @@ impl IslandApp {
         }
         // Reserve left/right gutters matching side arrows and a bottom dock strip for slider dots.
         let reserve = 26.0 * s;
-        let dock_h = 22.0 * s;
+        let dock_h = if is_music_card { 16.0 * s } else { 22.0 * s };
         let content_rect = Rect::from_min_max(
             Pos2::new(nav_card.min.x + reserve, nav_card.min.y),
             Pos2::new(
@@ -4540,10 +4546,6 @@ impl IslandApp {
     fn draw_side_nav(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, card: Rect) {
         let s = self.config.scale;
         let is_light = self.is_light_surface();
-        let black_lyrics_bg = self.active_tab == IslandTab::Music
-            && self.media.is_some()
-            && self.config.show_lyrics
-            && self.config.lyrics_black_background;
         let muted = self.muted_color32();
         let text_col = self.text_color32();
         let btn = Vec2::new(20.0 * s, 28.0 * s);
@@ -4560,15 +4562,8 @@ impl IslandApp {
                     Sense::click(),
                 )
                 .on_hover_cursor(CursorIcon::PointingHand);
-            let dark_nav = !is_light || black_lyrics_bg;
-            let bg = surface_tint(!dark_nav, if resp.hovered() { 34 } else { 18 });
-            let fg = if dark_nav && is_light {
-                Color32::from_white_alpha(if resp.hovered() { 245 } else { 200 })
-            } else if resp.hovered() {
-                text_col
-            } else {
-                muted
-            };
+            let bg = surface_tint(is_light, if resp.hovered() { 34 } else { 18 });
+            let fg = if resp.hovered() { text_col } else { muted };
             ui.painter()
                 .rect_filled(rect, CornerRadius::same((6.0 * s).round() as u8), bg);
             paint_icon(
@@ -4592,12 +4587,7 @@ impl IslandApp {
         let is_light = self.is_light_surface();
         let s = self.config.scale;
 
-        let prev_lyric_opts = (
-            self.config.romaji_lyrics,
-            self.config.karaoke_lyric_mode,
-            self.config.translate_lyrics,
-            self.config.lyric_translate_lang.clone(),
-        );
+        let prev_lyric_opts = self.lyric_fetch_opts();
         let total = self.notification_history.len();
 
         ui.horizontal(|ui| {
@@ -9029,7 +9019,6 @@ impl IslandApp {
         let anim_time_secs = ui.input(|i| i.time) as f32;
         let play_secs = self.play_elapsed_secs(now);
         let layout = self.config.lyric_layout;
-        let black_lyrics_bg = self.config.lyrics_black_background;
 
         self.ensure_bold_lyrics_fonts_loaded(ctx);
         self.ensure_lyrics_requested_for_media(ctx);
@@ -9069,18 +9058,6 @@ impl IslandApp {
         let total_w = ui.available_width();
         let body_h = ui.available_height().max(140.0 * s);
         let mut h_cache_opt = self.lyric_height_cache.take();
-
-        let lyric_is_light = is_light && !black_lyrics_bg;
-        let lyric_text_col = if black_lyrics_bg {
-            Color32::WHITE
-        } else {
-            text_col
-        };
-        let lyric_muted_col = if black_lyrics_bg {
-            Color32::from_rgb(174, 178, 190)
-        } else {
-            muted
-        };
 
         let draw_art = |ui: &mut egui::Ui, size: f32, round_px: f32, vinyl: bool| {
             let (art_rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
@@ -9201,38 +9178,40 @@ impl IslandApp {
                            h_cache_opt: &mut Option<LyricHeightCache>,
                            new_scroll_focus: &mut Option<(String, String, usize)>,
                            retry_lyrics: &mut bool| {
-            let pad_x = if black_lyrics_bg { 6.0 * s } else { 0.0 };
-            let effective_w = (wrap_w - pad_x * 2.0).max(52.0);
-            ui.horizontal(|ui| {
-                if pad_x > 0.0 {
-                    ui.add_space(pad_x);
-                }
-                render_music_lyrics_scroller(
-                    ui,
-                    lyrics_data,
-                    &track_key,
-                    effective_w,
-                    pane_h,
-                    lyric_align,
-                    lyric_ms,
-                    anim_time_secs,
-                    accent,
-                    lyric_text_col,
-                    lyric_muted_col,
-                    lyric_is_light,
-                    show_karaoke,
-                    karaoke_anim,
-                    karaoke_mode,
-                    romaji_lyrics,
-                    translate_lyrics,
-                    translate_lang,
-                    scroll_focus_key,
-                    h_cache_opt,
-                    new_scroll_focus,
-                    retry_lyrics,
-                    s,
-                );
-            });
+            let effective_w = wrap_w.max(52.0);
+            let pane_h = pane_h.max(80.0);
+            ui.allocate_ui_with_layout(
+                Vec2::new(effective_w, pane_h),
+                egui::Layout::top_down(lyric_align),
+                |ui| {
+                    ui.set_clip_rect(ui.max_rect());
+                    render_music_lyrics_scroller(
+                        ui,
+                        lyrics_data,
+                        &track_key,
+                        effective_w,
+                        pane_h,
+                        lyric_align,
+                        lyric_ms,
+                        anim_time_secs,
+                        accent,
+                        text_col,
+                        muted,
+                        is_light,
+                        show_karaoke,
+                        karaoke_anim,
+                        karaoke_mode,
+                        romaji_lyrics,
+                        translate_lyrics,
+                        translate_lang,
+                        scroll_focus_key,
+                        h_cache_opt,
+                        new_scroll_focus,
+                        retry_lyrics,
+                        s,
+                    );
+                },
+            );
         };
 
         match layout {
@@ -9565,7 +9544,7 @@ impl IslandApp {
                     },
                 );
                 ui.add_space(6.0 * s);
-                let lyr_h = (body_h - hero_h - 6.0 * s).max(110.0 * s);
+                let lyr_h = ui.available_height().max(96.0 * s);
                 draw_lyrics(
                     ui,
                     total_w,
@@ -9594,7 +9573,8 @@ impl IslandApp {
                     );
                 });
                 ui.add_space(4.0 * s);
-                let lyr_h = (body_h - 122.0 * s).max(96.0 * s);
+                let footer_h = 56.0 * s;
+                let lyr_h = (ui.available_height() - footer_h).max(96.0 * s);
                 ui.allocate_ui_with_layout(
                     Vec2::new(total_w, lyr_h),
                     egui::Layout::top_down(egui::Align::Center),
@@ -9644,7 +9624,7 @@ impl IslandApp {
                 ui.add_space(3.0 * s);
                 draw_playbar(ui, &mut pending_seek);
                 ui.add_space(5.0 * s);
-                let lyr_h = (body_h - 66.0 * s).max(120.0 * s);
+                let lyr_h = ui.available_height().max(96.0 * s);
                 draw_lyrics(
                     ui,
                     total_w,
@@ -10745,48 +10725,6 @@ fn surface_tint(is_light: bool, alpha: u8) -> Color32 {
     }
 }
 
-fn lyrics_backdrop_zone(card_rect: Rect, ear_w: f32, s: f32, layout: LyricLayout) -> Rect {
-    let inset = ear_w + 16.0 * s;
-    let top = card_rect.top() + 30.0 * s;
-    let bottom = (card_rect.bottom() - 25.0 * s).max(top + 24.0);
-    match layout {
-        LyricLayout::Default | LyricLayout::VinylDeck => Rect::from_min_max(
-            Pos2::new(card_rect.left() + card_rect.width() * 0.455, top),
-            Pos2::new(
-                (card_rect.right() - inset).max(card_rect.left() + 80.0),
-                bottom,
-            ),
-        ),
-        LyricLayout::Mirrored => Rect::from_min_max(
-            Pos2::new(card_rect.left() + inset, top),
-            Pos2::new(card_rect.left() + card_rect.width() * 0.545, bottom),
-        ),
-        LyricLayout::StackedHero => Rect::from_min_max(
-            Pos2::new(card_rect.left() + inset, card_rect.top() + 110.0 * s),
-            Pos2::new(card_rect.right() - inset, bottom),
-        ),
-        LyricLayout::CenteredStage => Rect::from_min_max(
-            Pos2::new(card_rect.left() + inset, card_rect.top() + 94.0 * s),
-            Pos2::new(
-                card_rect.right() - inset,
-                (bottom - 56.0 * s).max(top + 80.0),
-            ),
-        ),
-        LyricLayout::CinemaWide => Rect::from_min_max(
-            Pos2::new(card_rect.left() + card_rect.width() * 0.355, top),
-            Pos2::new(card_rect.right() - inset, bottom),
-        ),
-        LyricLayout::MinimalFocus => Rect::from_min_max(
-            Pos2::new(card_rect.left() + inset, card_rect.top() + 92.0 * s),
-            Pos2::new(card_rect.right() - inset, bottom),
-        ),
-        LyricLayout::CompactCard => Rect::from_min_max(
-            Pos2::new(card_rect.left() + card_rect.width() * 0.46, top),
-            Pos2::new(card_rect.right() - inset, bottom),
-        ),
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 fn paint_vinyl_disc(
     painter: &egui::Painter,
@@ -11143,11 +11081,15 @@ fn render_music_lyrics_scroller(
     s: f32,
 ) {
     let wrap_w = wrap_w.max(60.0);
+    let pane_h = body_h.max(80.0);
     egui::ScrollArea::vertical()
         .id_salt("music_lyrics_scroll")
-        .max_height(body_h)
+        .max_height(pane_h)
+        .min_scrolled_height(pane_h)
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            ui.set_min_width(wrap_w);
+            ui.set_min_height(pane_h);
             ui.with_layout(egui::Layout::top_down(align), |ui| match lyrics {
                 LyricsData::Loading => {
                     render_aligned_wrapped_text(
@@ -11242,14 +11184,7 @@ fn render_music_lyrics_scroller(
                         }
                     };
                     let view_clip = ui.clip_rect().expand(90.0 * s);
-                    let pad_v = if lines.len() <= 4 {
-                        4.0 * s
-                    } else if lines.len() <= 8 {
-                        (body_h * 0.14).max(10.0 * s)
-                    } else {
-                        (body_h * 0.24).max(14.0 * s)
-                    };
-                    ui.add_space(pad_v);
+                    ui.add_space(4.0 * s);
                     for (idx, line) in lines.iter().enumerate() {
                         let is_active_line = Some(idx) == curr_idx;
                         let need_scroll = is_active_line
@@ -11367,7 +11302,7 @@ fn render_music_lyrics_scroller(
                             *slot = (ui.cursor().top() - row_y0).max(1.0);
                         }
                     }
-                    ui.add_space(pad_v);
+                    ui.add_space(8.0 * s);
                 }
                 LyricsData::Plain(lines) => {
                     let lit_romaji = readable_brand_color_for_bg(accent, is_light);
@@ -14709,17 +14644,72 @@ mod tests {
     }
 
     #[test]
-    fn lyrics_backdrop_zone_valid_across_all_8_layouts() {
-        let card = Rect::from_min_size(Pos2::ZERO, Vec2::new(468.0, 336.0));
-        for layout in LyricLayout::ALL {
-            let z = lyrics_backdrop_zone(card, 0.0, 1.0, layout);
-            assert!(
-                z.width() > 60.0 && z.height() > 60.0,
-                "layout {:?} backdrop zone invalid: {:?}",
-                layout,
-                z
+    fn music_lyrics_scroller_spans_full_height_and_renders_translation() {
+        let ctx = egui::Context::default();
+        let lines: Vec<crate::lyrics::LyricLine> = (0..12)
+            .map(|i| crate::lyrics::LyricLine {
+                time_ms: (i as u64 + 1) * 3_000,
+                end_ms: Some((i as u64 + 2) * 3_000),
+                text: format!("Original line {i}"),
+                romaji: None,
+                translation: Some(format!("Terjemahan {i}")),
+                words: Vec::new(),
+            })
+            .collect();
+        let lyrics = LyricsData::Synced(Arc::from(lines));
+        let key = ("Artist".to_owned(), "Track".to_owned());
+        let body_h = 290.0;
+        let mut h_cache = None;
+        let mut scroll_focus = Some((key.0.clone(), key.1.clone(), 0));
+        let mut retry = false;
+        let raw_in = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(260.0, 320.0))),
+            ..Default::default()
+        };
+        let mut pane_rect = Rect::NOTHING;
+        let mut out = ctx.run_ui(raw_in, |ui| {
+            let mut resp_rect = Rect::NOTHING;
+            ui.allocate_ui_with_layout(
+                Vec2::new(220.0, body_h),
+                egui::Layout::top_down(egui::Align::Center),
+                |ui| {
+                    render_music_lyrics_scroller(
+                        ui,
+                        &lyrics,
+                        &key,
+                        220.0,
+                        body_h,
+                        egui::Align::Center,
+                        4_000,
+                        1.0,
+                        Color32::from_rgb(90, 165, 255),
+                        Color32::WHITE,
+                        Color32::from_gray(170),
+                        false,
+                        true,
+                        KaraokeAnimation::Classic,
+                        KaraokeLyricMode::Original,
+                        false,
+                        true,
+                        "id",
+                        &Some((key.0.clone(), key.1.clone(), 0)),
+                        &mut h_cache,
+                        &mut scroll_focus,
+                        &mut retry,
+                        1.0,
+                    );
+                    resp_rect = ui.min_rect();
+                },
             );
-            assert!(card.contains_rect(z));
-        }
+            pane_rect = resp_rect;
+        });
+        assert!(
+            pane_rect.height() >= body_h - 1.0,
+            "lyrics scroller height {} should span full body_h {}",
+            pane_rect.height(),
+            body_h
+        );
+        assert!(out.shapes.len() > 10, "expected lyric + translation shapes");
+        out.textures_delta.clear();
     }
 }

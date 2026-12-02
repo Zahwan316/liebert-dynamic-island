@@ -5,6 +5,26 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.4.1] - 2026-12-02
+
+### Added
+- **`NEW` Badge Rule & Inline Badges in Settings (`AGENTS.md`, `src/ui/settings.rs`):** Added mandatory rule §9 requiring a borderless accent-matched `NEW` pill beside every newly added Settings option via shared helpers (`paint_new_badge`, `setting_toggle_row_new`, `setting_field_header_with_badge`), applied to the new features (`Lyrics stage layout (8 options)`, `Show live FPS & frametime in games`, `Keep island visible in fullscreen games`, `Excluded fullscreen apps`, `Auto-link Discord desktop client`).
+
+### Changed
+- **Version Bump & Packaging (`Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`):** Incremented release version **`0.4.0 -> 0.4.1`** across metadata, internal User-Agent strings, packaging scripts, and `CHANGELOG.md`.
+- **Lyrics Fetch Memory Trim (`src/lyrics.rs`):** Calls `trim_heap()` right after emitting `PlatformEvent::LyricsLoaded` so transient TLS/HTTP/JSON translation buffers return promptly to the OS.
+
+### Fixed
+- **Full-Height Lyrics Pane Without Black Box (`src/ui/mod.rs`, `src/ui/settings.rs`):** Removed the `lyrics_backing` / `lyrics_backdrop_zone` dark rectangular fill behind the lyrics column (and removed the `Black lyrics background` Settings toggle while preserving backwards-compatible `config.toml` deserialization), replaced the height-constraining `ui.horizontal` wrapper with explicit `Vec2::new(effective_w, pane_h)` layout allocation + `.min_scrolled_height(pane_h)` + `ui.available_height()` across all 8 `LyricLayout` modes, reduced `dock_h` on the expanded Music card (`16.0 * s`), and tightened excessive `pad_v` bottom void so lyrics extend cleanly down to the bottom of the card on Windows and Linux.
+- **Reliable Multi-Line & Live Lyrics Translation (`src/lyrics.rs`, `src/daemon.rs`, `src/ui/{mod,settings}.rs`):**
+  - Tagged translatable chunks with unambiguous `⟪k⟫` index markers (`parse_indexed_translations`) + recursive bisection down to single-line retry queries (`translate_indexed_slice`), dual Google Translate endpoint fallback (`translate.googleapis.com` → `clients5.google.com`) with desktop browser `User-Agent`, separated `dt=rm` kanji romaji requests so markers never pollute romaji, and prevented `enriched_cache` from caching failed translation fetches.
+  - Fixed `daemon.rs::request_lyrics_if_needed` (no longer skips translation when `show_pill_translation` is off) and `UiToDaemon::ConfigSaved` (re-fetches lyrics immediately when translation/language/romaji options change).
+  - Expanded UI option tracking (`lyric_fetch_opts`), `apply_snapshot` translation completeness checks, `ensure_cjk_fonts_for_lyrics` scanning over `translation`/`romaji` text, deduplicated compact pill subtitles (`current_pill_lyric_snapshot`), and enabled `Target language` in Settings whenever `KaraokeLyricMode::Translate` or `translate_lyrics` is active.
+
+### Measured
+- `cargo fmt --all -- --check`, `cargo test` **120 passed**, and `cargo clippy --all-targets -- -D warnings` clean.
+- Linux `--release` binary size `11,903,760 B` (`11.35 MiB`). Wayland `--release` (`/proc/<pid>/smaps_rollup`, `wayland-1`): overlay `--demo` **`16,784 kB` RSS / `12,057 kB` PSS** (`3,308 kB` `Pss_Anon`, down from `20,212 kB` RSS / `14,198 kB` PSS in `v0.4.0`), Settings `--settings` **`17,320 kB` RSS / `12,099 kB` PSS** (`2,676 kB` `Pss_Anon`, down from `21,348 kB` RSS / `13,822 kB` PSS in `v0.4.0`) — `< 10 MB` total RSS/PSS remains technical debt due to `Pss_File` shared/mapped binary pages (`8,571 kB` / `7,569 kB`).
+
 ## [0.4.0] - 2026-12-02
 
 *(Public release combining all v0.3.9 features, memory reductions & fixes plus the Windows CI `clippy::dead_code` fix.)*

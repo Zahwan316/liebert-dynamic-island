@@ -126,13 +126,56 @@ fn setting_overview(ui: &mut egui::Ui, text: &str) {
     ui.add(egui::Label::new(RichText::new(text).size(11.0).color(pal.subtle)).wrap());
 }
 
-fn setting_field_header(ui: &mut egui::Ui, title: &str, desc: &str) {
+fn paint_new_badge(ui: &mut egui::Ui, accent: [u8; 3]) {
+    let pal = SettingsPalette::of(ui);
+    let accent_col = pal.readable_accent(accent);
+    let fill = Color32::from_rgba_unmultiplied(
+        accent_col.r(),
+        accent_col.g(),
+        accent_col.b(),
+        if pal.is_light { 34 } else { 44 },
+    );
+    let font = FontId::monospace(8.8);
+    let txt_sz = ui
+        .painter()
+        .layout_no_wrap("NEW".to_owned(), font.clone(), accent_col)
+        .size();
+    let sz = Vec2::new((txt_sz.x + 10.0).ceil(), 15.0);
+    let (rect, _) = ui.allocate_exact_size(sz, Sense::hover());
+    ui.painter().rect_filled(rect, CornerRadius::same(5), fill);
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        "NEW",
+        font,
+        accent_col,
+    );
+}
+
+fn setting_field_header_with_badge(
+    ui: &mut egui::Ui,
+    title: &str,
+    desc: &str,
+    new_accent: Option<[u8; 3]>,
+) {
     let pal = SettingsPalette::of(ui);
     ui.add_space(SP_1);
-    ui.label(RichText::new(title).size(12.0).color(pal.text_strong));
+    if let Some(accent) = new_accent {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.label(RichText::new(title).size(12.0).color(pal.text_strong));
+            paint_new_badge(ui, accent);
+        });
+    } else {
+        ui.label(RichText::new(title).size(12.0).color(pal.text_strong));
+    }
     if !desc.is_empty() {
         setting_overview(ui, desc);
     }
+}
+
+fn setting_field_header(ui: &mut egui::Ui, title: &str, desc: &str) {
+    setting_field_header_with_badge(ui, title, desc, None);
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -592,10 +635,11 @@ fn settings_switch(ui: &mut egui::Ui, value: &mut bool, accent: [u8; 3]) -> bool
     resp.clicked()
 }
 
-fn setting_row(
+fn setting_row_inner(
     ui: &mut egui::Ui,
     title: &str,
     hint: Option<&str>,
+    new_accent: Option<[u8; 3]>,
     add_right: impl FnOnce(&mut egui::Ui),
 ) {
     let pal = SettingsPalette::of(ui);
@@ -608,7 +652,20 @@ fn setting_row(
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
-                ui.add(egui::Label::new(RichText::new(title).size(12.5).color(pal.text)).wrap());
+                if let Some(accent) = new_accent {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        ui.add(
+                            egui::Label::new(RichText::new(title).size(12.5).color(pal.text))
+                                .wrap(),
+                        );
+                        paint_new_badge(ui, accent);
+                    });
+                } else {
+                    ui.add(
+                        egui::Label::new(RichText::new(title).size(12.5).color(pal.text)).wrap(),
+                    );
+                }
                 if let Some(h) = hint {
                     ui.add(egui::Label::new(RichText::new(h).size(10.5).color(pal.subtle)).wrap());
                 }
@@ -621,6 +678,15 @@ fn setting_row(
     });
 }
 
+fn setting_row(
+    ui: &mut egui::Ui,
+    title: &str,
+    hint: Option<&str>,
+    add_right: impl FnOnce(&mut egui::Ui),
+) {
+    setting_row_inner(ui, title, hint, None, add_right);
+}
+
 fn setting_toggle_row(
     ui: &mut egui::Ui,
     value: &mut bool,
@@ -630,6 +696,20 @@ fn setting_toggle_row(
 ) -> bool {
     let mut changed = false;
     setting_row(ui, title, hint, |ui| {
+        changed = settings_switch(ui, value, accent);
+    });
+    changed
+}
+
+fn setting_toggle_row_new(
+    ui: &mut egui::Ui,
+    value: &mut bool,
+    title: &str,
+    hint: Option<&str>,
+    accent: [u8; 3],
+) -> bool {
+    let mut changed = false;
+    setting_row_inner(ui, title, hint, Some(accent), |ui| {
         changed = settings_switch(ui, value, accent);
     });
     changed
@@ -1858,7 +1938,7 @@ fn render_display_tab(
                 });
         });
         if config.idle_display == IdleDisplayMode::System {
-            changed |= setting_toggle_row(
+            changed |= setting_toggle_row_new(
                 ui,
                 &mut config.system_pill_show_fps_in_games,
                 "Show live FPS & frametime in games",
@@ -2256,10 +2336,11 @@ fn render_lyrics_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
     if config.show_lyrics {
         ui.add_space(SP_3);
         settings_section(ui, "Lyrics layout & backdrop", None, |ui| {
-            setting_field_header(
+            setting_field_header_with_badge(
                 ui,
                 "Lyrics stage layout (8 options)",
                 config.lyric_layout.label(),
+                Some(accent),
             );
             let avail_w = ui.available_width().max(240.0);
             let cols = if avail_w >= 460.0 { 4 } else { 2 };
@@ -2320,14 +2401,6 @@ fn render_lyrics_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
                 });
                 ui.add_space(gap * 0.5);
             }
-
-            changed |= setting_toggle_row(
-                ui,
-                &mut config.lyrics_black_background,
-                "Black lyrics background",
-                Some("Pure black (#000000) surface behind the lyrics stage"),
-                accent,
-            );
         });
 
         ui.add_space(SP_3);
@@ -2449,10 +2522,13 @@ fn render_lyrics_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
                 ui,
                 &mut config.translate_lyrics,
                 "Translate lyrics",
-                None,
+                Some("Translates expanded & compact pill lyrics to the target language"),
                 accent,
             );
-            ui.add_enabled_ui(config.translate_lyrics, |ui| {
+            let can_translate = config.translate_lyrics
+                || (config.karaoke_lyrics
+                    && config.karaoke_lyric_mode == KaraokeLyricMode::Translate);
+            ui.add_enabled_ui(can_translate, |ui| {
                 setting_row(ui, "Target language", None, |ui| {
                     let selected_lang = TRANSLATE_LANGUAGES
                         .iter()
@@ -2477,13 +2553,15 @@ fn render_lyrics_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
                             }
                         });
                 });
-                changed |= setting_toggle_row(
-                    ui,
-                    &mut config.show_pill_translation,
-                    "Show translation inside compact pill",
-                    None,
-                    accent,
-                );
+                ui.add_enabled_ui(config.translate_lyrics, |ui| {
+                    changed |= setting_toggle_row(
+                        ui,
+                        &mut config.show_pill_translation,
+                        "Show translation inside compact pill",
+                        None,
+                        accent,
+                    );
+                });
             });
         });
     }
@@ -2541,7 +2619,7 @@ fn render_features_tab(
                 None,
                 accent,
             );
-            changed |= setting_toggle_row(
+            changed |= setting_toggle_row_new(
                 ui,
                 &mut config.fullscreen_keep_visible_in_games,
                 "Keep island visible in fullscreen games",
@@ -2549,10 +2627,11 @@ fn render_features_tab(
                 accent,
             );
 
-            setting_field_header(
+            setting_field_header_with_badge(
                 ui,
                 "Excluded fullscreen apps",
                 &format!("{} excluded", config.fullscreen_excluded_apps.len()),
+                Some(accent),
             );
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = SP_2;
@@ -2716,7 +2795,7 @@ fn render_features_tab(
                 Some("Manage Discord voice channels, mic/deafen, and live speakers"),
                 accent,
             );
-            changed |= setting_toggle_row(
+            changed |= setting_toggle_row_new(
                 ui,
                 &mut config.discord_auto_link,
                 "Auto-link Discord desktop client",
