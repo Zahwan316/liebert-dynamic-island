@@ -5,6 +5,20 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.4.3] - 2026-12-03
+
+### Fixed
+- **Game FPS Pill & Fullscreen Visibility (`src/sysmon.rs`, `src/ui/mod.rs`):** `effective_idle_mode()` automatically switches to `IdleDisplayMode::System` when `system_pill_show_fps_in_games && system_metrics.game_active`, `should_hide_for_fullscreen()` keeps the island visible in games when `system_pill_show_fps_in_games` is enabled, `game_active` detection now covers windowed/borderless games with GPU load `>= 12%`, and `spawn_sysmon_worker` polls at `500 ms` while gaming.
+- **Faster 2-Stage Lyrics Fetching (`src/lyrics.rs`):** Tightened HTTP timeouts (`3s` connect, `5s` global) and added 2-stage progressive emission so raw/cached lyrics appear immediately via `PlatformEvent::LyricsLoaded` before translation/romaji enrichment runs in the background.
+- **Accurate Processor Status & CPU Brand (`src/sysmon.rs`, `src/ui/mod.rs`):** Cached `(cpu_brand, cpu_cores, cpu_threads)` once in `Sampler::new()` (Windows Registry `ProcessorNameString` + `GetLogicalProcessorInformationEx`; Linux `/proc/cpuinfo`) and rendered `<brand> · <cores>C/<threads>T` in the System tab.
+- **Total Storage Across All Fixed Drives (`src/sysmon.rs`):** Replaced `C:\`-only `read_system_drive_usage()` with `read_total_storage_usage()`, summing all `DRIVE_FIXED` volumes via `GetLogicalDrives()` + `GetDriveTypeW` + `GetDiskFreeSpaceExW`.
+- **Direct Discord & Google OAuth Login (`src/discord.rs`, `src/calendar.rs`, `src/ui/settings.rs`):** Added `resolve_discord_oauth_credentials` and `resolve_google_oauth_credentials` (config → runtime `LIEBERT_*` env → compile-time `option_env!`), added `userinfo.email` scope to Google OAuth, and added borderless `Discord Portal` / `Google Console` quick-link buttons when no Client ID is configured.
+
+### Changed
+- **Version Bump & Packaging (`Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`):** Incremented release version **`0.4.2 -> 0.4.3`**.
+
+---
+
 ## [0.4.2] - 2026-12-02
 
 ### Added

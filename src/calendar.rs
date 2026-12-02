@@ -407,7 +407,12 @@ pub fn spawn_calendar_worker(
 
             loop {
                 if !oauth_cfg.google_oauth_refresh_token.trim().is_empty()
-                    && !oauth_cfg.google_oauth_client_id.trim().is_empty()
+                    && !resolve_google_oauth_credentials(
+                        &oauth_cfg.google_oauth_client_id,
+                        &oauth_cfg.google_oauth_client_secret,
+                    )
+                    .0
+                    .is_empty()
                 {
                     let res = fetch_google_oauth_events(&agent, &oauth_cfg);
                     let _ = event_tx.send(PlatformEvent::CalendarUpdated(res));
@@ -473,6 +478,38 @@ pub fn spawn_calendar_worker(
 
 pub const GOOGLE_SUGGESTED_REDIRECT_URI: &str = "http://127.0.0.1:17425/callback";
 
+pub fn resolve_google_oauth_credentials(client_id: &str, client_secret: &str) -> (String, String) {
+    let id = client_id.trim();
+    let id = if !id.is_empty() {
+        id.to_owned()
+    } else if let Ok(v) = std::env::var("LIEBERT_GOOGLE_CLIENT_ID")
+        && !v.trim().is_empty()
+    {
+        v.trim().to_owned()
+    } else {
+        option_env!("LIEBERT_GOOGLE_CLIENT_ID")
+            .unwrap_or("")
+            .trim()
+            .to_owned()
+    };
+
+    let sec = client_secret.trim();
+    let sec = if !sec.is_empty() {
+        sec.to_owned()
+    } else if let Ok(v) = std::env::var("LIEBERT_GOOGLE_CLIENT_SECRET")
+        && !v.trim().is_empty()
+    {
+        v.trim().to_owned()
+    } else {
+        option_env!("LIEBERT_GOOGLE_CLIENT_SECRET")
+            .unwrap_or("")
+            .trim()
+            .to_owned()
+    };
+
+    (id, sec)
+}
+
 pub fn run_google_oauth_flow(
     client_id: &str,
     client_secret: &str,
@@ -483,8 +520,9 @@ pub fn run_google_oauth_flow(
         parse_loopback_redirect_uri, url_encode, wait_for_oauth_callback,
     };
 
-    let client_id = client_id.trim();
-    let client_secret = client_secret.trim();
+    let (resolved_id, resolved_sec) = resolve_google_oauth_credentials(client_id, client_secret);
+    let client_id = resolved_id.as_str();
+    let client_secret = resolved_sec.as_str();
     if client_id.is_empty() {
         return Err("Enter Google OAuth Client ID first".to_owned());
     }
@@ -501,7 +539,7 @@ pub fn run_google_oauth_flow(
 
     let (verifier, challenge) = generate_pkce_pair();
     let auth_url = format!(
-        "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}&response_type=code&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcalendar.readonly&access_type=offline&prompt=consent&include_granted_scopes=true&code_challenge={}&code_challenge_method=S256",
+        "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}&response_type=code&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcalendar.readonly%20https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fuserinfo.email&access_type=offline&prompt=consent&include_granted_scopes=true&code_challenge={}&code_challenge_method=S256",
         url_encode(client_id),
         url_encode(&redirect_uri),
         url_encode(&challenge),
@@ -589,14 +627,18 @@ fn fetch_google_oauth_events(
         .http_status_as_error(false)
         .build()
         .into();
+    let (cid, csec) = resolve_google_oauth_credentials(
+        &cfg.google_oauth_client_id,
+        &cfg.google_oauth_client_secret,
+    );
     let mut form = format!(
         "client_id={}&refresh_token={}&grant_type=refresh_token",
-        url_encode(cfg.google_oauth_client_id.trim()),
+        url_encode(&cid),
         url_encode(cfg.google_oauth_refresh_token.trim()),
     );
-    if !cfg.google_oauth_client_secret.trim().is_empty() {
+    if !csec.is_empty() {
         form.push_str("&client_secret=");
-        form.push_str(&url_encode(cfg.google_oauth_client_secret.trim()));
+        form.push_str(&url_encode(&csec));
     }
     let mut tok_resp = oauth_agent
         .post("https://oauth2.googleapis.com/token")

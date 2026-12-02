@@ -10,6 +10,14 @@ tags:
 
 ## 2026-12-02
 
+### Fixed
+
+- `src/sysmon.rs`, `src/ui/mod.rs`: **Show FPS saat membuka game** — `effective_idle_mode()` otomatis menampilkan pill `System` saat `system_pill_show_fps_in_games && system_metrics.game_active`, `should_hide_for_fullscreen()` mempertahankan visibilitas island di game ketika `system_pill_show_fps_in_games` aktif, deteksi `game_active` diperluas ke game windowed/borderless dengan beban GPU `>= 12%`, dan worker polling dipercepat ke `500 ms` saat gaming.
+- `src/lyrics.rs`: **Fetching lirik lebih cepat** — timeout HTTP diperketat (`3s` connect, `5s` global) dan worker kini mengirim lirik mentah/cache secara langsung (2-stage progressive emission) sebelum melakukan translasi/romanisasi di latar belakang.
+- `src/sysmon.rs`, `src/ui/mod.rs`: **Status Processor & brand CPU akurat** — membaca dan men-cache `(cpu_brand, cpu_cores, cpu_threads)` sekali di `Sampler::new()` (Windows Registry `ProcessorNameString` + `GetLogicalProcessorInformationEx`; Linux `/proc/cpuinfo`) dan menampilkan `<brand> · <cores>C/<threads>T` pada tab System.
+- `src/sysmon.rs`: **Total storage seluruh drive** — mengganti `read_system_drive_usage()` (drive `C:\` saja) menjadi `read_total_storage_usage()` yang menjumlahkan seluruh `DRIVE_FIXED` lewat `GetLogicalDrives()` + `GetDriveTypeW` + `GetDiskFreeSpaceExW`.
+- `src/discord.rs`, `src/calendar.rs`, `src/ui/settings.rs`: **OAuth Discord & Google langsung** — menambah `resolve_discord_oauth_credentials` dan `resolve_google_oauth_credentials` (config → env `LIEBERT_*` → compile-time `option_env!`), menambah scope `userinfo.email` pada Google OAuth, serta tombol `Discord Portal` / `Google Console` borderless saat Client ID belum diisi.
+
 ### Added (v0.4.2)
 
 - `src/config.rs`, `src/ui/settings.rs`: **Opsi `Redirect URI` Discord & Google OAuth (Badge `NEW`)** — menambah `discord_redirect_uri` (default `http://127.0.0.1:17420/callback` + Copy/Reset) dan `google_oauth_redirect_uri` opsional (untuk Google Web Client ID + `Copy Web Redirect URI`) dengan badge borderless `NEW` sesuai `AGENTS.md §9`.

@@ -625,6 +625,9 @@ impl IslandApp {
     }
 
     fn effective_idle_mode(&self) -> IdleDisplayMode {
+        if self.config.system_pill_show_fps_in_games && self.system_metrics.game_active {
+            return IdleDisplayMode::System;
+        }
         match self.config.idle_display {
             IdleDisplayMode::Auto => {
                 if self.config.show_lyrics && self.media.is_some() {
@@ -803,7 +806,7 @@ impl IslandApp {
         platform::should_hide_for_fullscreen_state(
             config.hide_in_fullscreen,
             config.hide_in_windowed_fullscreen,
-            config.fullscreen_keep_visible_in_games,
+            config.fullscreen_keep_visible_in_games || config.system_pill_show_fps_in_games,
             &config.fullscreen_excluded_apps,
             fs,
             recording,
@@ -8736,7 +8739,11 @@ impl IslandApp {
             (
                 IconKind::Cpu,
                 "Processor",
-                format!("{} cores · {} threads", m.cpu_cores, m.cpu_threads),
+                if m.cpu_brand.is_empty() {
+                    format!("{} cores · {} threads", m.cpu_cores, m.cpu_threads)
+                } else {
+                    format!("{} · {}C/{}T", m.cpu_brand, m.cpu_cores, m.cpu_threads)
+                },
                 Color32::from_rgb(168, 176, 200),
             ),
             (
@@ -14251,6 +14258,26 @@ mod tests {
         assert!(!clicked);
         assert_eq!(value, 42);
         assert!((rect.height() - 42.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn show_fps_in_games_keeps_island_visible_in_fullscreen_game() {
+        let cfg = Config {
+            hide_in_fullscreen: true,
+            fullscreen_keep_visible_in_games: false,
+            system_pill_show_fps_in_games: true,
+            ..Config::default()
+        };
+        let fs = FullscreenState {
+            exclusive: true,
+            windowed: false,
+            app_name: "game.exe".to_owned(),
+            pid: Some(1234),
+            is_game: true,
+            xwayland: false,
+            x11_window_id: None,
+        };
+        assert!(!IslandApp::should_hide_for_fullscreen(&cfg, &fs, false));
     }
 
     #[test]

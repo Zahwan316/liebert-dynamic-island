@@ -2916,11 +2916,13 @@ fn render_features_tab(
                     .inner
                     .clicked()
                 {
-                    let trimmed_id = config.discord_client_id.trim().to_owned();
+                    let (trimmed_id, sec) = crate::discord::resolve_discord_oauth_credentials(
+                        &config.discord_client_id,
+                        &config.discord_client_secret,
+                    );
                     if trimmed_id.is_empty() {
                         discord_oauth.status = "Enter Discord Client ID first".to_owned();
                     } else {
-                        let sec = config.discord_client_secret.trim().to_owned();
                         let redir = config.discord_redirect_uri.trim().to_owned();
                         discord_oauth.start(
                             ui.ctx(),
@@ -2929,6 +2931,13 @@ fn render_features_tab(
                             move || run_discord_oauth_browser(&trimmed_id, &sec, &redir),
                         );
                     }
+                }
+                if config.discord_client_id.trim().is_empty()
+                    && settings_button(ui, "Discord Portal", false, accent).clicked()
+                {
+                    crate::updater::open_release_url(
+                        "https://discord.com/developers/applications",
+                    );
                 }
                 if !config.discord_access_token.is_empty()
                     && settings_button(ui, "Sign out", false, accent).clicked()
@@ -3349,11 +3358,13 @@ fn render_calendar_tab(ui: &mut egui::Ui, st: &mut SettingsBodyState<'_>) {
                     .inner
                     .clicked()
                 {
-                    let trimmed_id = st.config.google_oauth_client_id.trim().to_owned();
+                    let (trimmed_id, sec) = crate::calendar::resolve_google_oauth_credentials(
+                        &st.config.google_oauth_client_id,
+                        &st.config.google_oauth_client_secret,
+                    );
                     if trimmed_id.is_empty() {
                         st.google_oauth.status = "Enter Google OAuth Client ID first".to_owned();
                     } else {
-                        let sec = st.config.google_oauth_client_secret.trim().to_owned();
                         let redir = st.config.google_oauth_redirect_uri.trim().to_owned();
                         st.google_oauth.start(
                             ui.ctx(),
@@ -3362,6 +3373,13 @@ fn render_calendar_tab(ui: &mut egui::Ui, st: &mut SettingsBodyState<'_>) {
                             move || run_google_oauth_flow(&trimmed_id, &sec, &redir),
                         );
                     }
+                }
+                if st.config.google_oauth_client_id.trim().is_empty()
+                    && settings_button(ui, "Google Console", false, accent).clicked()
+                {
+                    crate::updater::open_release_url(
+                        "https://console.cloud.google.com/apis/credentials",
+                    );
                 }
                 if !st.config.google_oauth_refresh_token.is_empty()
                     && settings_button(ui, "Disconnect", false, accent).clicked()

@@ -13,6 +13,18 @@ pub(crate) struct GpuSample {
     pub vram_total_mb: Option<f32>,
 }
 
+pub fn clean_cpu_brand(raw: &str) -> String {
+    let mut s = raw
+        .replace("(R)", "")
+        .replace("(TM)", "")
+        .replace("(tm)", "")
+        .replace("CPU", "");
+    if let Some(idx) = s.find(" @ ") {
+        s.truncate(idx);
+    }
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SystemMetrics {
     pub cpu_pct: f32,
@@ -32,6 +44,7 @@ pub struct SystemMetrics {
     pub net_up_bps: u64,
     pub battery: Option<BatteryInfo>,
     pub os_name: String,
+    pub cpu_brand: String,
     pub cpu_cores: u16,
     pub cpu_threads: u16,
     pub uptime_secs: u64,
@@ -302,30 +315,125 @@ mod imp {
         (mem.dwMemoryLoad as f32, used as f32, total as f32)
     }
 
-    fn read_system_drive_usage() -> Option<(f32, f32, f32)> {
-        let mut free_avail = 0u64;
-        let mut total_bytes = 0u64;
-        let mut total_free = 0u64;
-        unsafe {
-            GetDiskFreeSpaceExW(
-                w!("C:\\"),
-                Some(&mut free_avail),
-                Some(&mut total_bytes),
-                Some(&mut total_free),
-            )
+    fn read_total_storage_usage() -> Option<(f32, f32, f32)> {
+        use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
+        const DRIVE_FIXED: u32 = 3;
+        let mask = unsafe { GetLogicalDrives() };
+        if mask == 0 {
+            return None;
         }
-        .ok()?;
-        if total_bytes == 0 {
+        let mut total_bytes_sum = 0u64;
+        let mut total_free_sum = 0u64;
+        for i in 0..26u32 {
+            if (mask & (1 << i)) == 0 {
+                continue;
+            }
+            let letter = (b'A' + i as u8) as u16;
+            let root: [u16; 4] = [letter, b':' as u16, b'\\' as u16, 0];
+            let pcw = windows::core::PCWSTR(root.as_ptr());
+            if unsafe { GetDriveTypeW(pcw) } != DRIVE_FIXED {
+                continue;
+            }
+            let mut free_avail = 0u64;
+            let mut total_bytes = 0u64;
+            let mut total_free = 0u64;
+            if unsafe {
+                GetDiskFreeSpaceExW(
+                    pcw,
+                    Some(&mut free_avail),
+                    Some(&mut total_bytes),
+                    Some(&mut total_free),
+                )
+            }
+            .is_ok()
+                && total_bytes > 0
+            {
+                total_bytes_sum = total_bytes_sum.saturating_add(total_bytes);
+                total_free_sum = total_free_sum.saturating_add(total_free);
+            }
+        }
+        if total_bytes_sum == 0 {
             return None;
         }
         const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
-        let used = total_bytes.saturating_sub(total_free);
-        let pct = ((used as f64 / total_bytes as f64) * 100.0).clamp(0.0, 100.0) as f32;
+        let used = total_bytes_sum.saturating_sub(total_free_sum);
+        let pct = ((used as f64 / total_bytes_sum as f64) * 100.0).clamp(0.0, 100.0) as f32;
         Some((
             pct,
             (used as f64 / GIB) as f32,
-            (total_bytes as f64 / GIB) as f32,
+            (total_bytes_sum as f64 / GIB) as f32,
         ))
+    }
+
+    fn read_windows_cpu_info() -> (String, u16, u16) {
+        use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
+        use windows::Win32::System::SystemInformation::{
+            GetLogicalProcessorInformationEx, RelationProcessorCore,
+            SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX,
+        };
+
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get() as u16)
+            .unwrap_or(1);
+
+        let mut buf = [0u16; 256];
+        let mut cb_data = (buf.len() * std::mem::size_of::<u16>()) as u32;
+        let brand = if unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                w!("HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0"),
+                w!("ProcessorNameString"),
+                RRF_RT_REG_SZ,
+                None,
+                Some(buf.as_mut_ptr() as *mut _),
+                Some(&mut cb_data),
+            )
+        }
+        .is_ok()
+        {
+            let len = (cb_data as usize / 2).min(buf.len());
+            let raw = String::from_utf16_lossy(&buf[..len]);
+            super::clean_cpu_brand(raw.trim_end_matches('\0'))
+        } else {
+            String::new()
+        };
+
+        let mut needed = 0u32;
+        let _ = unsafe {
+            GetLogicalProcessorInformationEx(RelationProcessorCore, None, &mut needed)
+        };
+        let mut cores = 0u16;
+        if needed > 0 {
+            let mut raw_buf = vec![0u8; needed as usize];
+            if unsafe {
+                GetLogicalProcessorInformationEx(
+                    RelationProcessorCore,
+                    Some(raw_buf.as_mut_ptr() as *mut SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX),
+                    &mut needed,
+                )
+            }
+            .is_ok()
+            {
+                let mut offset = 0usize;
+                while offset + std::mem::size_of::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>()
+                    <= needed as usize
+                {
+                    let info = unsafe {
+                        &*(raw_buf.as_ptr().add(offset)
+                            as *const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX)
+                    };
+                    if info.Size == 0 {
+                        break;
+                    }
+                    cores = cores.saturating_add(1);
+                    offset += info.Size as usize;
+                }
+            }
+        }
+        if cores == 0 {
+            cores = threads;
+        }
+        (brand, cores, threads)
     }
 
     fn read_dxgi_vram_total_mb() -> Option<f32> {
@@ -547,6 +655,9 @@ mod imp {
         fps_tracker: super::FpsTracker,
         last_game_pid: Option<u32>,
         prev_dwm_sample: Option<(u64, Instant)>,
+        cpu_brand: String,
+        cpu_cores: u16,
+        cpu_threads: u16,
     }
 
     fn read_rtss_sample(target_pid: Option<u32>) -> Option<(f32, f32)> {
@@ -626,6 +737,7 @@ mod imp {
 
     impl Sampler {
         pub fn new() -> Self {
+            let (cpu_brand, cpu_cores, cpu_threads) = read_windows_cpu_info();
             Self {
                 prev_cpu: read_cpu_times(),
                 prev_net: None,
@@ -644,6 +756,9 @@ mod imp {
                 fps_tracker: super::FpsTracker::default(),
                 last_game_pid: None,
                 prev_dwm_sample: None,
+                cpu_brand,
+                cpu_cores,
+                cpu_threads,
             }
         }
 
@@ -665,7 +780,7 @@ mod imp {
             let disk_cap = match self.last_disk_cap {
                 Some((v, at)) if now.duration_since(at) < Duration::from_secs(10) => Some(v),
                 _ => {
-                    let v = read_system_drive_usage();
+                    let v = read_total_storage_usage();
                     if let Some(cap) = v {
                         self.last_disk_cap = Some((cap, now));
                     }
@@ -786,7 +901,8 @@ mod imp {
             }
 
             let fg = crate::platform::snapshot_foreground();
-            let game_active = fg.is_game || (fg.exclusive && gpu_pct.is_some_and(|g| g >= 18.0));
+            let game_active =
+                fg.is_game || ((fg.exclusive || fg.windowed) && gpu_pct.is_some_and(|g| g >= 12.0));
             let mut game_name = String::new();
             let mut fps = None;
             let mut fps_avg = None;
@@ -856,12 +972,9 @@ mod imp {
                 net_up_bps,
                 battery: read_battery(),
                 os_name: "Windows".to_owned(),
-                cpu_cores: std::thread::available_parallelism()
-                    .map(|n| n.get() as u16)
-                    .unwrap_or(0),
-                cpu_threads: std::thread::available_parallelism()
-                    .map(|n| n.get() as u16)
-                    .unwrap_or(0),
+                cpu_brand: self.cpu_brand.clone(),
+                cpu_cores: self.cpu_cores,
+                cpu_threads: self.cpu_threads,
                 uptime_secs: unsafe { windows::Win32::System::SystemInformation::GetTickCount64() }
                     / 1000,
                 game_active,
@@ -980,10 +1093,71 @@ mod imp {
         cpu_temp_sensor: Option<(Instant, Option<PathBuf>)>,
         gpu_cache: Option<(Instant, GpuSample)>,
         damage_watcher: Option<LinuxDamageWatcher>,
+        cpu_brand: String,
+        cpu_cores: u16,
+        cpu_threads: u16,
+    }
+
+    fn parse_linux_cpuinfo(text: &str) -> (String, u16, u16) {
+        let mut brand = String::new();
+        let mut physical_id: Option<&str> = None;
+        let mut core_id: Option<&str> = None;
+        let mut unique_cores = std::collections::HashSet::new();
+        let mut logical = 0u16;
+
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                if let (Some(p), Some(c)) = (physical_id.take(), core_id.take()) {
+                    unique_cores.insert((p, c));
+                }
+                physical_id = None;
+                core_id = None;
+                continue;
+            }
+            if let Some((k, v)) = trimmed.split_once(':') {
+                let key = k.trim();
+                let val = v.trim();
+                match key {
+                    "processor" => logical = logical.saturating_add(1),
+                    "model name" | "Hardware" if brand.is_empty() => {
+                        brand = super::clean_cpu_brand(val);
+                    }
+                    "physical id" => physical_id = Some(val),
+                    "core id" => core_id = Some(val),
+                    _ => {}
+                }
+            }
+        }
+        if let (Some(p), Some(c)) = (physical_id, core_id) {
+            unique_cores.insert((p, c));
+        }
+
+        let threads = if logical > 0 {
+            logical
+        } else {
+            std::thread::available_parallelism()
+                .map(|n| n.get() as u16)
+                .unwrap_or(1)
+        };
+        let cores = if !unique_cores.is_empty() {
+            unique_cores.len() as u16
+        } else {
+            threads
+        };
+        (brand, cores, threads)
     }
 
     impl Sampler {
         pub fn new() -> Self {
+            let (cpu_brand, cpu_cores, cpu_threads) = std::fs::read_to_string("/proc/cpuinfo")
+                .map(|s| parse_linux_cpuinfo(&s))
+                .unwrap_or_else(|_| {
+                    let t = std::thread::available_parallelism()
+                        .map(|n| n.get() as u16)
+                        .unwrap_or(1);
+                    (String::new(), t, t)
+                });
             Self {
                 prev_cpu: None,
                 prev_disk: None,
@@ -992,6 +1166,9 @@ mod imp {
                 cpu_temp_sensor: None,
                 gpu_cache: None,
                 damage_watcher: None,
+                cpu_brand,
+                cpu_cores,
+                cpu_threads,
             }
         }
 
@@ -999,12 +1176,9 @@ mod imp {
             let mut out = SystemMetrics {
                 battery: read_battery(),
                 os_name: "Linux".to_owned(),
-                cpu_cores: std::thread::available_parallelism()
-                    .map(|n| n.get() as u16)
-                    .unwrap_or(0),
-                cpu_threads: std::thread::available_parallelism()
-                    .map(|n| n.get() as u16)
-                    .unwrap_or(0),
+                cpu_brand: self.cpu_brand.clone(),
+                cpu_cores: self.cpu_cores,
+                cpu_threads: self.cpu_threads,
                 uptime_secs: std::fs::read_to_string("/proc/uptime")
                     .ok()
                     .and_then(|s| s.split_whitespace().next()?.parse::<f64>().ok())
@@ -1080,7 +1254,8 @@ mod imp {
             out.gpu_vram_total_mb = vram_total;
 
             let fg = crate::platform::snapshot_foreground();
-            let game_active = fg.is_game || (fg.exclusive && gpu_pct.is_some_and(|g| g >= 18.0));
+            let game_active =
+                fg.is_game || ((fg.exclusive || fg.windowed) && gpu_pct.is_some_and(|g| g >= 12.0));
             out.game_active = game_active;
             if game_active {
                 out.game_name = fg.app_name.clone();
@@ -1754,12 +1929,10 @@ pub fn spawn_sysmon_worker(
                 }
                 on_wake();
 
-                let wait = if enabled {
-                    if is_gaming {
-                        Duration::from_millis(interval_ms.min(500))
-                    } else {
-                        Duration::from_millis(interval_ms)
-                    }
+                let wait = if is_gaming {
+                    Duration::from_millis(interval_ms.min(500))
+                } else if enabled {
+                    Duration::from_millis(interval_ms)
                 } else {
                     Duration::from_secs(4)
                 };
@@ -1815,6 +1988,18 @@ mod tests {
                 vram_used_mb: Some(3072.0),
                 vram_total_mb: Some(8192.0),
             }
+        );
+    }
+
+    #[test]
+    fn clean_cpu_brand_strips_trademarks_and_clock_suffix() {
+        assert_eq!(
+            super::clean_cpu_brand("Intel(R) Core(TM) i7-13700H CPU @ 2.40GHz"),
+            "Intel Core i7-13700H"
+        );
+        assert_eq!(
+            super::clean_cpu_brand("AMD Ryzen 7 7840HS w/ Radeon 780M Graphics"),
+            "AMD Ryzen 7 7840HS w/ Radeon 780M Graphics"
         );
     }
 
