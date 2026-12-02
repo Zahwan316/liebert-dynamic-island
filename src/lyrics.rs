@@ -762,7 +762,8 @@ pub fn spawn_lyrics_worker(
         .stack_size(256 * 1024)
         .spawn(move || {
             let config = Agent::config_builder()
-                .timeout_global(Some(Duration::from_secs(10)))
+                .timeout_connect(Some(Duration::from_secs(3)))
+                .timeout_global(Some(Duration::from_secs(5)))
                 .build();
             let agent: Agent = config.into();
             type RawCacheKey = (String, String, Option<u64>);
@@ -772,7 +773,8 @@ pub fn spawn_lyrics_worker(
             let mut enriched_cache: BoundedCache<EnrichedCacheKey, LyricsData> =
                 BoundedCache::new(MAX_ENRICHED_LYRICS_CACHE);
 
-            while let Ok(mut req) = req_rx.recv() {
+            let mut pending_req: Option<LyricsRequest> = None;
+            while let Some(mut req) = pending_req.take().or_else(|| req_rx.recv().ok()) {
                 while let Ok(newer) = req_rx.try_recv() {
                     req = newer;
                 }
@@ -791,19 +793,39 @@ pub fn spawn_lyrics_worker(
                     req.need_romaji,
                 );
 
-                let lyrics = if let Some(cached) = enriched_cache.get(&full_key) {
-                    cached.clone()
+                let (base, already_enriched) = if let Some(cached) = enriched_cache.get(&full_key) {
+                    (cached.clone(), true)
+                } else if let Some(raw) = raw_cache.get(&track_key) {
+                    (raw.clone(), false)
                 } else {
-                    let base = if let Some(raw) = raw_cache.get(&track_key) {
-                        raw.clone()
-                    } else {
-                        let fetched =
-                            fetch_lyrics(&agent, &req.artist, &req.title, req.duration_secs);
-                        if !matches!(fetched, LyricsData::NotFound) {
-                            raw_cache.insert(track_key, fetched.clone());
-                        }
-                        fetched
-                    };
+                    let fetched =
+                        fetch_lyrics(&agent, &req.artist, &req.title, req.duration_secs);
+                    if !matches!(fetched, LyricsData::NotFound) {
+                        raw_cache.insert(track_key, fetched.clone());
+                    }
+                    (fetched, false)
+                };
+
+                let _ = event_tx.send(PlatformEvent::LyricsLoaded {
+                    artist: req.artist.clone(),
+                    title: req.title.clone(),
+                    lyrics: base.clone(),
+                });
+                on_wake();
+
+                if !already_enriched
+                    && !matches!(base, LyricsData::NotFound)
+                    && (req.translate_lang.is_some() || req.need_romaji)
+                    && let Ok(newer) = req_rx.try_recv()
+                {
+                    pending_req = Some(newer);
+                    continue;
+                }
+
+                if !already_enriched
+                    && !matches!(base, LyricsData::NotFound)
+                    && (req.translate_lang.is_some() || req.need_romaji)
+                {
                     let (enriched, tr_failed) = enrich_lyrics_data(
                         &agent,
                         base,
@@ -813,15 +835,13 @@ pub fn spawn_lyrics_worker(
                     if !matches!(enriched, LyricsData::NotFound) && !tr_failed {
                         enriched_cache.insert(full_key, enriched.clone());
                     }
-                    enriched
-                };
-
-                let _ = event_tx.send(PlatformEvent::LyricsLoaded {
-                    artist: req.artist,
-                    title: req.title,
-                    lyrics,
-                });
-                on_wake();
+                    let _ = event_tx.send(PlatformEvent::LyricsLoaded {
+                        artist: req.artist,
+                        title: req.title,
+                        lyrics: enriched,
+                    });
+                    on_wake();
+                }
                 crate::platform::light::trim_heap();
             }
         })

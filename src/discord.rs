@@ -18,6 +18,38 @@ pub struct DiscordVoiceMember {
     pub speaking: bool,
 }
 
+pub fn resolve_discord_oauth_credentials(client_id: &str, client_secret: &str) -> (String, String) {
+    let id = client_id.trim();
+    let id = if !id.is_empty() {
+        id.to_owned()
+    } else if let Ok(v) = std::env::var("LIEBERT_DISCORD_CLIENT_ID")
+        && !v.trim().is_empty()
+    {
+        v.trim().to_owned()
+    } else {
+        option_env!("LIEBERT_DISCORD_CLIENT_ID")
+            .unwrap_or("")
+            .trim()
+            .to_owned()
+    };
+
+    let sec = client_secret.trim();
+    let sec = if !sec.is_empty() {
+        sec.to_owned()
+    } else if let Ok(v) = std::env::var("LIEBERT_DISCORD_CLIENT_SECRET")
+        && !v.trim().is_empty()
+    {
+        v.trim().to_owned()
+    } else {
+        option_env!("LIEBERT_DISCORD_CLIENT_SECRET")
+            .unwrap_or("")
+            .trim()
+            .to_owned()
+    };
+
+    (id, sec)
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct DiscordSnapshot {
     pub connected: bool,
@@ -1166,8 +1198,7 @@ fn discord_worker(
                         changed = true;
                         let (tx, rx) = mpsc::channel();
                         oauth_rx = Some(rx);
-                        let id = client_id.clone();
-                        let sec = client_secret.clone();
+                        let (id, sec) = resolve_discord_oauth_credentials(&client_id, &client_secret);
                         let redir = redirect_uri.clone();
                         let wake = on_wake.clone();
                         let _ = std::thread::Builder::new()
