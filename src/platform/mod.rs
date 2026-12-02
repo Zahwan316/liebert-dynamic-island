@@ -200,13 +200,203 @@ pub enum MediaCommand {
     SeekMs(u64),
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FullscreenState {
+    pub exclusive: bool,
+    pub windowed: bool,
+    pub app_name: String,
+    pub pid: Option<u32>,
+    pub is_game: bool,
+    pub xwayland: bool,
+    pub x11_window_id: Option<u32>,
+}
+
+static LATEST_FOREGROUND: std::sync::OnceLock<std::sync::Mutex<FullscreenState>> =
+    std::sync::OnceLock::new();
+
+#[allow(dead_code)]
+pub fn update_foreground_cache(fs: FullscreenState) {
+    let lock = LATEST_FOREGROUND.get_or_init(|| std::sync::Mutex::new(FullscreenState::default()));
+    if let Ok(mut guard) = lock.lock() {
+        *guard = fs;
+    }
+}
+
+pub fn snapshot_foreground() -> FullscreenState {
+    LATEST_FOREGROUND
+        .get_or_init(|| std::sync::Mutex::new(FullscreenState::default()))
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
+
+pub fn is_game_process(
+    app_name: &str,
+    exe_or_cmdline: &str,
+    title: &str,
+    exclusive: bool,
+    d3d_fullscreen: bool,
+) -> bool {
+    if d3d_fullscreen {
+        return true;
+    }
+    let app_lc = app_name.trim().to_ascii_lowercase();
+    let cmd_lc = exe_or_cmdline.to_ascii_lowercase();
+    let title_lc = title.to_ascii_lowercase();
+
+    const NON_GAMES: &[&str] = &[
+        "firefox",
+        "chrome",
+        "chromium",
+        "brave",
+        "msedge",
+        "edge",
+        "opera",
+        "vivaldi",
+        "zen",
+        "vlc",
+        "mpv",
+        "celluloid",
+        "totem",
+        "obs",
+        "discord",
+        "slack",
+        "telegram",
+        "whatsapp",
+        "code",
+        "cursor",
+        "zed",
+        "kitty",
+        "alacritty",
+        "wezterm",
+        "foot",
+        "konsole",
+        "gnome-terminal",
+        "windowsterminal",
+        "explorer",
+        "dolphin",
+        "nautilus",
+        "thunar",
+        "libreoffice",
+        "soffice",
+        "gimp",
+        "blender",
+        "inkscape",
+        "resolve",
+        "premiere",
+        "spotify",
+        "liebert-dynamic-island",
+    ];
+    let looks_non_game = NON_GAMES
+        .iter()
+        .any(|&ng| app_lc == ng || app_lc.starts_with(&format!("{ng}.")) || app_lc.contains(ng));
+    if looks_non_game {
+        return false;
+    }
+
+    const GAME_MARKERS: &[&str] = &[
+        "steam_app_",
+        "steamapps\\common",
+        "steamapps/common",
+        "epic games",
+        "riot games",
+        "gog galaxy",
+        "xboxgames",
+        "proton",
+        "wine",
+        "gamescope",
+        "lutris",
+        "heroic",
+        "mangohud",
+        "dxvk",
+        "vkd3d",
+        "pcsx2",
+        "rpcs3",
+        "dolphin-emu",
+        "ryujinx",
+        "cemu",
+        "retroarch",
+        "minecraft",
+        "cs2",
+        "dota2",
+        "valorant",
+        "eldenring",
+        "cyberpunk",
+        "genshin",
+        "starrail",
+        "zenless",
+        "wuthering",
+        "fortnite",
+        "overwatch",
+        "r5apex",
+        "league of legends",
+        "helldivers",
+        "bg3",
+        "palworld",
+        "rocketleague",
+        "terraria",
+        "stardew",
+        "factorio",
+        "hollow_knight",
+        "osu!",
+        "osu",
+        "roblox",
+        "pubg",
+        "gta5",
+        "rdr2",
+    ];
+    if GAME_MARKERS
+        .iter()
+        .any(|&m| app_lc.contains(m) || cmd_lc.contains(m) || title_lc.contains(m))
+    {
+        return true;
+    }
+    exclusive && !app_lc.is_empty()
+}
+
+pub fn app_matches_exclusion_list(app_name: &str, excluded: &[String]) -> bool {
+    let app_lc = app_name.trim().to_ascii_lowercase();
+    if app_lc.is_empty() {
+        return false;
+    }
+    let app_stem = app_lc.strip_suffix(".exe").unwrap_or(&app_lc);
+    excluded.iter().any(|item| {
+        let ex_lc = item.trim().to_ascii_lowercase();
+        if ex_lc.is_empty() {
+            return false;
+        }
+        let ex_stem = ex_lc.strip_suffix(".exe").unwrap_or(&ex_lc);
+        app_lc == ex_lc || app_stem == ex_stem || app_lc.contains(&ex_lc)
+    })
+}
+
+pub fn should_hide_for_fullscreen_state(
+    hide_exclusive: bool,
+    hide_windowed: bool,
+    keep_visible_in_games: bool,
+    excluded_apps: &[String],
+    fs: &FullscreenState,
+    recording: bool,
+) -> bool {
+    if !hide_exclusive || recording {
+        return false;
+    }
+    if keep_visible_in_games && fs.is_game {
+        return false;
+    }
+    if app_matches_exclusion_list(&fs.app_name, excluded_apps) {
+        return false;
+    }
+    fs.exclusive || (hide_windowed && fs.windowed)
+}
+
 #[derive(Debug, Clone)]
 pub enum PlatformEvent {
     Notification(NotificationItem),
     Removed(String),
     Status(ListenerStatus),
     Media(Option<MediaTrack>),
-    Fullscreen(bool, bool),
+    Fullscreen(FullscreenState),
     LyricsLoaded {
         artist: String,
         title: String,
@@ -592,5 +782,64 @@ mod tests {
         let art = decode_album_art(&bytes).expect("decode 1280x720 cover");
         assert_eq!((art.width, art.height), (128, 72));
         assert_eq!(art.rgba.len(), 128 * 72 * 4);
+    }
+
+    #[test]
+    fn fullscreen_exclusions_and_game_detection_behave_accurately() {
+        assert!(is_game_process(
+            "cs2.exe",
+            r"C:\Games\steamapps\common\cs2.exe",
+            "Counter-Strike 2",
+            true,
+            true
+        ));
+        assert!(!is_game_process(
+            "firefox",
+            "/usr/bin/firefox",
+            "YouTube",
+            true,
+            false
+        ));
+        assert!(!is_game_process(
+            "mpv",
+            "/usr/bin/mpv movie.mkv",
+            "mpv",
+            true,
+            false
+        ));
+
+        let game_fs = FullscreenState {
+            exclusive: true,
+            windowed: true,
+            app_name: "cs2.exe".to_owned(),
+            pid: Some(4242),
+            is_game: true,
+            xwayland: false,
+            x11_window_id: None,
+        };
+        assert!(should_hide_for_fullscreen_state(
+            true,
+            true,
+            false,
+            &[],
+            &game_fs,
+            false
+        ));
+        assert!(!should_hide_for_fullscreen_state(
+            true,
+            true,
+            false,
+            &["cs2".to_owned()],
+            &game_fs,
+            false
+        ));
+        assert!(!should_hide_for_fullscreen_state(
+            true,
+            true,
+            true,
+            &[],
+            &game_fs,
+            false
+        ));
     }
 }

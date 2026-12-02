@@ -10,6 +10,29 @@ tags:
 
 ## 2026-12-02
 
+### Added (v0.3.9)
+
+- `src/config.rs`, `src/ui/settings.rs`, `src/ui/mod.rs`: **8 Layout Lirik & Toggle Background Hitam Lirik** — menambah enum `LyricLayout` (8 opsi: `Default`, `Mirrored`, `StackedHero`, `CenteredStage`, `CinemaWide`, `MinimalFocus`, `VinylDeck` dengan piringan hitam berputar & artwork label melingkar ter-rotasi UV, serta `CompactCard`) lengkap dengan pemilih wireframe 2×4 dan toggle **`Black lyrics background`** (`lyrics_black_background`, panel `#000000` dengan kontras teks putih tajam termasuk di mode tema Terang).
+- `src/sysmon.rs`, `src/platform/{mod,light,linux,windows}.rs`, `src/config.rs`, `src/ui/{mod,settings}.rs`, `src/ipc.rs`, `src/daemon.rs`: **Idle Pill Mode System & Game FPS Monitor + Exclude Fullscreen Apps** — menambah `IdleDisplayMode::System` (menampilkan `CPU% · RAM%` di desktop dan otomatis mengembang ke `FPS`, `AVG`, `MIN-MAX`, dan `Frametime ms` saat game aktif melalui RTSS/DWM di Windows serta `x11rb` XDamage di Linux), `FullscreenState`, toggle `Keep island visible in fullscreen games`, serta daftar `Excluded fullscreen apps` lengkap dengan tombol `Scan apps` lintas OS (`EnumWindows` Windows; Hyprland/X11 Linux).
+- `src/ui/mod.rs`: **Redesign Tab `Tasks` (Todo) 2-Kolom & Grouping Notifikasi** — merombak tab `Tasks` menjadi HUD borderless 2 kolom (kiri: donut ring progres + input quick-add inline + filter `All`/`Active`/`Done` + aksi; kanan: daftar tugas interaktif), serta mengelompokkan riwayat tab `Notifications` per aplikasi (`group_notifications`) ke kartu tumpuk ringkas yang bisa di-expand (`notif_expanded_groups`), di-collapse, di-clear per grup, dan tetap swipe-to-dismiss per item.
+- `src/discord.rs`, `src/config.rs`, `src/ui/{settings,mod}.rs`: **Discord Auto-Link & OAuth2 PKCE Login** — menambah `discord_auto_link`, deteksi pipa IPC desktop (Windows named pipes & Linux Standard/Flatpak/Snap/Vesktop), flow OAuth2 PKCE SHA-256 pure-Rust (`127.0.0.1:17420..17424/callback`), tombol `Sign in w/ Discord` / `Logout`, status `@username`, serta kontrol suara nyata (`Mic On`/`Audio`/`Leave`) dan indikator muted/deafened/speaking anggota voice.
+- `src/tz.rs`, `src/lyrics.rs`: **Reader TZif Pure-Rust & Romanisasi Kana Hepburn Lokal** — menggantikan crate `chrono-tz` dan `kakasi` dengan pembaca `/usr/share/zoneinfo` pure-Rust (`src/tz.rs`) serta konverter Kana Hepburn lokal + fallback Kanji via Google Translate `dt=rm`.
+
+### Changed (v0.3.9)
+
+- `Cargo.toml`, `src/platform/light.rs`, `src/ui/mod.rs`: **Optimasi Memori & Ukuran Binary** — menghapus crate `chrono-tz`, `kakasi`, dan codec `bmp`/`gif` di `image`, menunda pemuatan font `Emoji`/`Symbols`/`Thai` lewat `extra_fallback_fonts_for`, memangkas resolusi/cache `album_art_blur_tex` saat idle (`trim_heap()`), serta memastikan CJK fallback termuat otomatis saat lirik dirender (`ensure_cjk_fonts_for_lyrics`).
+- `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`, `CHANGELOG.md`: Versi dinaikkan **`0.3.8 → 0.3.9`**; AppImage (`5,5M`), tar.gz (`5,0M`), dan bundel AUR (`768 B`) dibangun ulang. Lihat [[03 - Catatan Rapat & Keputusan]] (ADR-046).
+
+### Fixed (v0.3.9)
+
+- `src/ui/mod.rs`: **Kontras Chevron Samping pada Background Lirik Hitam & Tombol Panel Tasks** — menjaga tombol `<`/`>` di `draw_side_nav` tetap terang terbaca di atas zona lirik `#000000` saat tema Terang, menyelaraskan margin `lyrics_backdrop_zone`, menambah garis vertikal aksen grup notifikasi expanded, dan mencegah text wrap di tombol panel kiri tab Tasks.
+- `src/discord.rs`, `src/platform/{light,linux,windows}.rs`, `src/sysmon.rs`: **Stabilisasi Peek Socket Unix & Kompatibilitas Lint/Cross-Compile Windows** — mengganti unstable `UnixStream::peek` dengan `libc::recv(..., MSG_PEEK | MSG_DONTWAIT)`, memperbaiki error konversi `x11rb` reply, serta menambah tanda kurung `let...else` pada `unsafe { OpenProcess(...) }` di Windows.
+
+### Measured (v0.3.9)
+
+- `cargo fmt --all -- --check`, `cargo test` **119 passed**, dan `cargo clippy --all-targets -- -D warnings` bersih; inspeksi visual tangkapan layar `SoftCanvas` (`2×` HiDPI) terverifikasi bebas clip/overlap across seluruh fitur baru.
+- Binary release `target/release/liebert-dynamic-island` turun dari **`15,27 MB → 11,86 MB`** (`11.863.056` B; AppImage **`6,5M → 5,5M`**, tar.gz **`6,2M → 5,0M`**). Pengukuran RAM Wayland `--release` (`/proc/<pid>/smaps_rollup`, `wayland-1`): overlay `--demo` (8s) **`20,212 kB` RSS / `14,198 kB` PSS** (`4,832 kB` `Pss_Anon` vs `12,060 kB` pada AppImage `v0.3.8` aktif, `9,144 kB` `Pss_File`), dan Settings `--settings` **`21,348 kB` RSS / `13,822 kB` PSS** (`2,660 kB` `Pss_Anon` turun `49%` vs `5,220 kB` pada `v0.3.8`, `4,050 kB` `Pss_Shmem` tiled `1864×1022`). Target `< 10 MB` total masih belum tercapai karena `Pss_File` halaman kode/rodata binary monolitik (`7,11–9,14 MB`) + SHM permukaan dan dicatat sebagai utang teknis ADR-046. Lihat [[01 - Arsitektur & Spesifikasi]] dan [[02 - Daftar Tugas & Backlog]].
+
 ### Added (v0.3.8)
 
 - `src/config.rs`, `src/ui/settings.rs`, `src/ui/mod.rs`: **Customizable Lyrics Album Blur & Dim Scrim** — menambah pengaturan `lyrics_album_blur` (`0–40 px`) dan `lyrics_album_dim` (`0–85%`) di Settings → Lyrics saat full album cover aktif, cache tekstur blur GPU/CPU (`blur_album_cover_rgba`, `album_art_blur_tex`), serta scrim kontras kolom lirik kanan di bawah header `MUSIC`.

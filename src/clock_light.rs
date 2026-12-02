@@ -1,45 +1,8 @@
-use chrono::{DateTime, FixedOffset, Local, Timelike, Utc};
+use chrono::{DateTime, Local, Timelike, Utc};
 
-#[allow(dead_code)] // Used by lightweight Settings binary without chrono-tz.
+#[allow(dead_code)] // Shared lightweight timezone validator without chrono-tz bloat.
 pub fn is_valid_timezone(tz_name: &str) -> bool {
-    let trimmed = tz_name.trim();
-    if trimmed.eq_ignore_ascii_case("local") || trimmed.eq_ignore_ascii_case("utc") {
-        return true;
-    }
-    if preset_offset(trimmed).is_some() {
-        return true;
-    }
-    #[cfg(unix)]
-    {
-        let clean = trimmed.trim_start_matches('/');
-        if !clean.contains("..")
-            && std::path::Path::new("/usr/share/zoneinfo")
-                .join(clean)
-                .is_file()
-        {
-            return true;
-        }
-    }
-    false
-}
-
-#[allow(dead_code)]
-fn preset_offset(tz_name: &str) -> Option<(i32, &'static str)> {
-    match tz_name {
-        "UTC" => Some((0, "UTC")),
-        "Asia/Jakarta" => Some((7 * 3600, "WIB")),
-        "Asia/Makassar" => Some((8 * 3600, "WITA")),
-        "Asia/Jayapura" => Some((9 * 3600, "WIT")),
-        "Asia/Singapore" => Some((8 * 3600, "SGT")),
-        "Asia/Tokyo" => Some((9 * 3600, "JST")),
-        "Asia/Seoul" => Some((9 * 3600, "KST")),
-        "Europe/London" => Some((0, "GMT")),
-        "Europe/Berlin" => Some((3600, "CET")),
-        "America/New_York" => Some((-5 * 3600, "EST")),
-        "America/Los_Angeles" => Some((-8 * 3600, "PST")),
-        "Australia/Sydney" => Some((10 * 3600, "AEST")),
-        _ => None,
-    }
+    crate::tz::is_valid_timezone(tz_name)
 }
 
 #[allow(dead_code)]
@@ -50,13 +13,17 @@ pub fn format_clock(
     show_seconds: bool,
 ) -> (String, String) {
     let trimmed = tz_name.trim();
-    if let Some((secs, label)) = preset_offset(trimmed)
-        && let Some(offset) = FixedOffset::east_opt(secs)
+    if !trimmed.eq_ignore_ascii_case("local")
+        && let Some((off, label)) = crate::tz::resolve_timezone_at(trimmed, now_utc.timestamp())
     {
-        let dt = now_utc.with_timezone(&offset);
+        let dt = now_utc.with_timezone(&off);
         return (
             format_hms(dt.hour(), dt.minute(), dt.second(), use_24h, show_seconds),
-            label.to_owned(),
+            if label.is_empty() {
+                "UTC".to_owned()
+            } else {
+                label
+            },
         );
     }
 

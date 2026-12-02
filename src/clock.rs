@@ -1,5 +1,4 @@
 use chrono::{DateTime, Local, Timelike, Utc};
-use chrono_tz::Tz;
 
 pub fn format_clock(
     now_utc: DateTime<Utc>,
@@ -9,12 +8,16 @@ pub fn format_clock(
 ) -> (String, String) {
     let trimmed = tz_name.trim();
     if !trimmed.eq_ignore_ascii_case("local")
-        && let Ok(tz) = trimmed.parse::<Tz>()
+        && let Some((off, label)) = crate::tz::resolve_timezone_at(trimmed, now_utc.timestamp())
     {
-        let dt = now_utc.with_timezone(&tz);
+        let dt = now_utc.with_timezone(&off);
         let time_str = format_hms(dt.hour(), dt.minute(), dt.second(), use_24h, show_seconds);
-        let label = dt.format("%Z").to_string();
-        return (time_str, label);
+        let tz_label = if label.is_empty() {
+            "UTC".to_owned()
+        } else {
+            label
+        };
+        return (time_str, tz_label);
     }
 
     let dt = now_utc.with_timezone(&Local);

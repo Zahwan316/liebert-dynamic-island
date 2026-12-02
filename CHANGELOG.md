@@ -5,6 +5,24 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.3.9] - 2026-12-02
+
+### Added
+- **8 Lyric Card Layouts & Pure-Black Lyrics Background (`src/config.rs`, `src/ui/settings.rs`, `src/ui/mod.rs`):** Added `LyricLayout` with 8 selectable presets (`Default`, `Mirrored`, `StackedHero`, `CenteredStage`, `CinemaWide`, `MinimalFocus`, `VinylDeck` with animated turntable platter + UV-rotated circular album art, and `CompactCard`) featuring a 2×4 wireframe selector in Settings → Lyrics, alongside a **`Black lyrics background`** (`lyrics_black_background`) toggle that renders `#000000` behind the lyrics pane with high-contrast white lyrics even under Light themes.
+- **System & Live Gaming FPS Idle Pill + Fullscreen App Exclusions (`src/sysmon.rs`, `src/platform/{mod,light,linux,windows}.rs`, `src/config.rs`, `src/ui/{mod,settings}.rs`, `src/ipc.rs`, `src/daemon.rs`):** Added `IdleDisplayMode::System` (`CPU% · RAM%` on desktop, automatically expanding in games to live `FPS`, `AVG`, `MIN-MAX`, and `Frametime ms` via RTSS shared memory / DWM timing on Windows and `x11rb` XDamage frame tracking on Linux), `Keep island visible in fullscreen games` (`fullscreen_keep_visible_in_games`), and per-app `Excluded fullscreen apps` (`fullscreen_excluded_apps`) with live `Scan apps` process/window discovery across Windows (`EnumWindows`) and Linux (Hyprland / X11).
+- **2-Column Tasks Tab Redesign (`src/ui/mod.rs`):** Redesigned the overlay `Tasks` tab as a borderless two-column HUD featuring a `paint_donut` progress ring, inline quick-add input + `+` button (`todos.save()`), `All`/`Active`/`Done` filters, and an interactive task deck on the right.
+- **Discord Auto-Link & OAuth2 PKCE Login (`src/discord.rs`, `src/config.rs`, `src/ui/{settings,mod}.rs`):** Added automatic Discord Desktop IPC linking (`discord_auto_link` across Windows named pipes and Linux Standard/Flatpak/Snap/Vesktop sockets), pure-Rust SHA-256 PKCE browser OAuth2 login (`127.0.0.1:17420..17424/callback`), `Sign in w/ Discord` / `Logout`, live `@username` display, and real working `Mic On` / `Audio` / `Leave` voice channel controls + speaker mute/deafen indicators.
+- **Grouped Expandable Notifications (`src/ui/mod.rs`):** Grouped same-app notifications inside the `Notifications` tab (`group_notifications`) into collapsible stacked preview cards with count badges and per-group `Clear`, expanding into a tree-spined list with individual swipe-to-dismiss.
+- **Pure-Rust Timezone Reader & Hepburn Kana Transliteration (`src/tz.rs`, `src/lyrics.rs`):** Replaced heavy `chrono-tz` and `kakasi` crates with a zero-dependency TZif parser (`src/tz.rs`) and built-in Hepburn Kana-to-Romaji converter + Google Translate `dt=rm` enrichment.
+
+### Changed
+- **Idle Memory & Binary Size Optimization (`Cargo.toml`, `src/platform/light.rs`, `src/ui/mod.rs`):** Dropped `chrono-tz`, `kakasi`, and unused `bmp`/`gif` codecs from `image`, deferred `Emoji`/`Symbols`/`Thai` fallback fonts into lazy `extra_fallback_fonts_for(ExtraScript)`, resized/evicted idle blur cover textures (`blur_album_cover_rgba`) with `trim_heap()`, and ensured CJK fallback fonts load lazily when lyrics are rendered.
+- **Release Metadata & Packaging:** Version bumped **`0.3.8 -> 0.3.9`** across `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, and `README.md`.
+
+### Fixed
+- **Side-Nav Contrast on Dark/Black Lyrics Backdrop & Compact Card Layout (`src/ui/mod.rs`):** Aligned `lyrics_backdrop_zone` margins cleanly inside expanded chrome gutters, kept `<`/`>` side-nav controls legible over pure-black lyrics regions under Light themes, and ensured single-line crisp action buttons on the compact two-column Tasks panel.
+- **Unix Discord IPC Frame Peeking & Windows Cross-Compile Safety (`src/discord.rs`, `src/platform/{light,linux,windows}.rs`, `src/sysmon.rs`):** Replaced unstable `UnixStream::peek` with `libc::recv(..., MSG_PEEK | MSG_DONTWAIT)`, fixed `x11rb` reply error mapping, and fixed Rust `let...else` precedence around `unsafe { OpenProcess(...) }` on Windows.
+
 ## [0.3.8] - 2026-12-02
 
 ### Added

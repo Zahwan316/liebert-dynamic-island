@@ -908,14 +908,16 @@ pub fn spawn_fullscreen_watcher(
         .name("win-fullscreen-watcher".to_owned())
         .spawn(move || {
             let mut last_fs = detect_fullscreen_state();
-            let _ = tx.send(PlatformEvent::Fullscreen(last_fs.0, last_fs.1));
+            super::update_foreground_cache(last_fs.clone());
+            let _ = tx.send(PlatformEvent::Fullscreen(last_fs.clone()));
             on_wake();
             loop {
                 std::thread::sleep(Duration::from_millis(250));
                 let fs = detect_fullscreen_state();
+                super::update_foreground_cache(fs.clone());
                 if fs != last_fs {
-                    last_fs = fs;
-                    if tx.send(PlatformEvent::Fullscreen(fs.0, fs.1)).is_err() {
+                    last_fs = fs.clone();
+                    if tx.send(PlatformEvent::Fullscreen(fs)).is_err() {
                         break;
                     }
                     on_wake();
@@ -927,19 +929,56 @@ pub fn spawn_fullscreen_watcher(
 
 #[allow(dead_code)] // Facade compatibility wrapper.
 pub fn is_foreground_fullscreen() -> bool {
-    detect_fullscreen_state().1
+    detect_fullscreen_state().windowed
 }
 
-pub fn detect_fullscreen_state() -> (bool, bool) {
+fn foreground_process_image(pid: u32) -> (String, String) {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
+    use windows::core::PWSTR;
+
+    if pid == 0 {
+        return (String::new(), String::new());
+    }
+    let Ok(handle) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else {
+        return (String::new(), String::new());
+    };
+    let mut buf = [0u16; 512];
+    let mut len = buf.len() as u32;
+    let ok = unsafe {
+        QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        )
+    };
+    let _ = unsafe { CloseHandle(handle) };
+    if ok.is_err() || len == 0 {
+        return (String::new(), String::new());
+    }
+    let full = String::from_utf16_lossy(&buf[..len as usize]);
+    let base = std::path::Path::new(&full)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .to_owned();
+    (base, full)
+}
+
+pub fn detect_fullscreen_state() -> super::FullscreenState {
     let fg = unsafe { GetForegroundWindow() };
     if fg.is_invalid() {
-        return (false, false);
+        return super::FullscreenState::default();
     }
     if fg == unsafe { GetDesktopWindow() } || fg == unsafe { GetShellWindow() } {
-        return (false, false);
+        return super::FullscreenState::default();
     }
     if unsafe { IsIconic(fg) }.as_bool() || !unsafe { IsWindowVisible(fg) }.as_bool() {
-        return (false, false);
+        return super::FullscreenState::default();
     }
 
     let root = unsafe { GetAncestor(fg, GA_ROOT) };
@@ -948,7 +987,7 @@ pub fn detect_fullscreen_state() -> (bool, bool) {
     let mut pid = 0u32;
     unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
     if pid == std::process::id() {
-        return (false, false);
+        return super::FullscreenState::default();
     }
 
     let mut class_buf = [0u16; 64];
@@ -959,9 +998,11 @@ pub fn detect_fullscreen_state() -> (bool, bool) {
             class_name.as_str(),
             "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
         ) {
-            return (false, false);
+            return super::FullscreenState::default();
         }
     }
+
+    let (app_name, full_path) = foreground_process_image(pid);
 
     let hmon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY) };
     let mut info = MONITORINFO {
@@ -971,7 +1012,11 @@ pub fn detect_fullscreen_state() -> (bool, bool) {
     if !unsafe { GetMonitorInfoW(hmon, &mut info) }.as_bool()
         || (info.dwFlags & MONITORINFOF_PRIMARY) == 0
     {
-        return (false, false);
+        return super::FullscreenState {
+            app_name,
+            pid: (pid != 0).then_some(pid),
+            ..Default::default()
+        };
     }
 
     if let Ok(quns) = unsafe { SHQueryUserNotificationState() }
@@ -980,7 +1025,16 @@ pub fn detect_fullscreen_state() -> (bool, bool) {
             QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_BUSY | QUNS_PRESENTATION_MODE
         )
     {
-        return (true, true);
+        let d3d = quns == QUNS_RUNNING_D3D_FULL_SCREEN;
+        let is_game = super::is_game_process(&app_name, &full_path, "", true, d3d);
+        return super::FullscreenState {
+            exclusive: true,
+            windowed: true,
+            app_name,
+            pid: (pid != 0).then_some(pid),
+            is_game,
+            ..Default::default()
+        };
     }
 
     let is_zoomed = unsafe { IsZoomed(hwnd) }.as_bool();
@@ -995,14 +1049,30 @@ pub fn detect_fullscreen_state() -> (bool, bool) {
     }
     .is_ok();
     if !dwm_ok && unsafe { GetWindowRect(hwnd, &mut win_rect) }.is_err() {
-        return (false, is_zoomed);
+        let is_game = super::is_game_process(&app_name, &full_path, "", false, false);
+        return super::FullscreenState {
+            exclusive: false,
+            windowed: is_zoomed,
+            app_name,
+            pid: (pid != 0).then_some(pid),
+            is_game,
+            ..Default::default()
+        };
     }
 
     let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32;
     let has_caption = (style & WS_CAPTION.0) == WS_CAPTION.0;
     let (exclusive, windowed) =
         classify_fullscreen_rects(win_rect, info.rcMonitor, info.rcWork, has_caption);
-    (exclusive, windowed || is_zoomed)
+    let is_game = super::is_game_process(&app_name, &full_path, "", exclusive, false);
+    super::FullscreenState {
+        exclusive,
+        windowed: windowed || is_zoomed,
+        app_name,
+        pid: (pid != 0).then_some(pid),
+        is_game,
+        ..Default::default()
+    }
 }
 
 fn classify_fullscreen_rects(

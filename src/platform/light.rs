@@ -32,6 +32,14 @@ pub enum CjkScript {
     Korean,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
+pub enum ExtraScript {
+    Emoji,
+    Symbols,
+    Thai,
+}
+
 /// Tunes glibc allocator arenas & trims pages on Linux to minimize background RAM footprint.
 pub fn configure_low_ram_allocator() {
     #[cfg(target_os = "linux")]
@@ -185,34 +193,6 @@ pub fn base_fallback_fonts() -> Vec<FontFileSpec> {
         } else {
             specs[0].family = FontFamilyTarget::Both;
         }
-        // Emoji/symbol/Thai coverage: Segoe UI lacks these, so without an explicit fallback
-        // they render as tofu boxes in notifications, lyrics, and Settings.
-        for (name, path, family) in [
-            (
-                "win_segoe_ui_emoji",
-                "C:\\Windows\\Fonts\\seguiemj.ttf",
-                FontFamilyTarget::Proportional,
-            ),
-            (
-                "win_segoe_ui_symbol",
-                "C:\\Windows\\Fonts\\seguisym.ttf",
-                FontFamilyTarget::Proportional,
-            ),
-            (
-                "win_leelawadee_ui",
-                "C:\\Windows\\Fonts\\LeelawUI.ttf",
-                FontFamilyTarget::Proportional,
-            ),
-        ] {
-            if Path::new(path).is_file() {
-                specs.push(FontFileSpec {
-                    name: name.to_owned(),
-                    path: path.to_owned(),
-                    family,
-                    face_indices: &[0],
-                });
-            }
-        }
         specs
     }
 
@@ -250,53 +230,265 @@ pub fn base_fallback_fonts() -> Vec<FontFileSpec> {
                 face_indices: &[0],
             });
         }
-        // Color emoji, extra symbols and Thai are separate fonts on most distros; without
-        // these fallbacks they render as tofu boxes in notifications, lyrics, and Settings.
-        for (name, candidates, pattern) in [
-            (
+        specs
+    }
+
+    #[cfg(not(any(windows, target_os = "linux")))]
+    Vec::new()
+}
+
+/// Emoji, Symbols2, and Thai fallbacks are loaded lazily when matching codepoints appear,
+/// avoiding eagerly mmapping and parsing ~20+ MB font files when idle.
+#[allow(dead_code)]
+pub fn extra_fallback_fonts_for(script: ExtraScript) -> Vec<FontFileSpec> {
+    #[cfg(windows)]
+    {
+        let (name, path) = match script {
+            ExtraScript::Emoji => ("win_segoe_ui_emoji", r"C:\Windows\Fonts\seguiemj.ttf"),
+            ExtraScript::Symbols => ("win_segoe_ui_symbol", r"C:\Windows\Fonts\seguisym.ttf"),
+            ExtraScript::Thai => ("win_leelawadee_ui", r"C:\Windows\Fonts\LeelawUI.ttf"),
+        };
+        if Path::new(path).is_file() {
+            vec![FontFileSpec {
+                name: name.to_owned(),
+                path: path.to_owned(),
+                family: FontFamilyTarget::Proportional,
+                face_indices: &[0],
+            }]
+        } else {
+            Vec::new()
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let (name, candidates, pattern): (&str, &[&str], &str) = match script {
+            ExtraScript::Emoji => (
                 "linux_emoji",
                 &[
                     "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
                     "/usr/share/fonts/noto/NotoColorEmoji.ttf",
                     "/usr/share/fonts/noto-emoji/NotoColorEmoji.ttf",
                     "/usr/share/fonts/google-noto-emoji/NotoColorEmoji.ttf",
-                ][..],
+                ],
                 "emoji",
             ),
-            (
+            ExtraScript::Symbols => (
                 "linux_symbols",
                 &[
                     "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
                     "/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf",
                     "/usr/share/fonts/truetype/noto/NotoSansSymbols-Regular.ttf",
-                ][..],
+                ],
                 "Noto Sans Symbols2",
             ),
-            (
+            ExtraScript::Thai => (
                 "linux_thai",
                 &[
                     "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf",
                     "/usr/share/fonts/noto/NotoSansThai-Regular.ttf",
                     "/usr/share/fonts/google-noto/NotoSansThai-Regular.ttf",
                     "/usr/share/fonts/truetype/tlwg/Loma.ttf",
-                ][..],
+                ],
                 "Noto Sans Thai",
             ),
-        ] {
-            if let Some(path) = first_existing_path(candidates).or_else(|| fc_match_file(pattern)) {
-                specs.push(FontFileSpec {
-                    name: name.to_owned(),
-                    path,
-                    family: FontFamilyTarget::Proportional,
-                    face_indices: &[0],
-                });
-            }
+        };
+        if let Some(path) = first_existing_path(candidates).or_else(|| fc_match_file(pattern)) {
+            vec![FontFileSpec {
+                name: name.to_owned(),
+                path,
+                family: FontFamilyTarget::Proportional,
+                face_indices: &[0],
+            }]
+        } else {
+            Vec::new()
         }
-        specs
     }
 
     #[cfg(not(any(windows, target_os = "linux")))]
-    Vec::new()
+    {
+        let _ = script;
+        Vec::new()
+    }
+}
+
+/// Lists deduplicated currently visible desktop applications / process names for Settings pickers.
+pub fn list_running_apps() -> Vec<String> {
+    let mut apps = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let push_app =
+        |apps: &mut Vec<String>, seen: &mut std::collections::HashSet<String>, raw: &str| {
+            let trimmed = raw.trim();
+            if trimmed.is_empty()
+                || trimmed.eq_ignore_ascii_case("liebert-dynamic-island")
+                || trimmed.eq_ignore_ascii_case("liebert-dynamic-island.exe")
+            {
+                return;
+            }
+            let key = trimmed.to_ascii_lowercase();
+            if seen.insert(key) {
+                apps.push(trimmed.to_owned());
+            }
+        };
+
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
+        use windows::Win32::System::Threading::{
+            OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+            QueryFullProcessImageNameW,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            EnumWindows, GetClassNameW, GetWindowTextLengthW, GetWindowThreadProcessId,
+            IsWindowVisible,
+        };
+        use windows::core::{BOOL, PWSTR};
+
+        struct CollectCtx<'a> {
+            out: &'a mut Vec<String>,
+            self_pid: u32,
+        }
+        unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let ctx = unsafe { &mut *(lparam.0 as *mut CollectCtx<'_>) };
+            if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+                return BOOL(1);
+            }
+            if unsafe { GetWindowTextLengthW(hwnd) } <= 0 {
+                return BOOL(1);
+            }
+            let mut pid = 0u32;
+            unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+            if pid == 0 || pid == ctx.self_pid {
+                return BOOL(1);
+            }
+            let mut cls = [0u16; 64];
+            let clen = unsafe { GetClassNameW(hwnd, &mut cls) };
+            if clen > 0 {
+                let cname = String::from_utf16_lossy(&cls[..clen as usize]);
+                if matches!(
+                    cname.as_str(),
+                    "Progman"
+                        | "WorkerW"
+                        | "Shell_TrayWnd"
+                        | "Shell_SecondaryTrayWnd"
+                        | "Windows.UI.Core.CoreWindow"
+                ) {
+                    return BOOL(1);
+                }
+            }
+            if let Ok(proc_handle) =
+                unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }
+            {
+                let mut buf = [0u16; 260];
+                let mut len = buf.len() as u32;
+                let ok = unsafe {
+                    QueryFullProcessImageNameW(
+                        proc_handle,
+                        PROCESS_NAME_WIN32,
+                        PWSTR(buf.as_mut_ptr()),
+                        &mut len,
+                    )
+                };
+                let _ = unsafe { CloseHandle(proc_handle) };
+                if ok.is_ok() && len > 0 {
+                    let full = String::from_utf16_lossy(&buf[..len as usize]);
+                    if let Some(fname) = Path::new(&full).file_name().and_then(|n| n.to_str()) {
+                        ctx.out.push(fname.to_owned());
+                    }
+                }
+            }
+            BOOL(1)
+        }
+        let mut raw_list = Vec::new();
+        let mut ctx = CollectCtx {
+            out: &mut raw_list,
+            self_pid: std::process::id(),
+        };
+        let _ = unsafe {
+            EnumWindows(
+                Some(enum_proc),
+                LPARAM((&mut ctx as *mut CollectCtx<'_>) as isize),
+            )
+        };
+        for name in raw_list {
+            push_app(&mut apps, &mut seen, &name);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        use std::io::{Read, Write};
+        use std::os::unix::net::UnixStream;
+        use std::time::Duration;
+
+        if let (Some(sig), Some(runtime)) = (
+            std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE"),
+            std::env::var_os("XDG_RUNTIME_DIR"),
+        ) {
+            let mut sock = PathBuf::from(runtime);
+            sock.push("hypr");
+            sock.push(sig);
+            sock.push(".socket.sock");
+            if let Ok(mut stream) = UnixStream::connect(&sock) {
+                let t = Some(Duration::from_millis(120));
+                let _ = stream.set_read_timeout(t);
+                let _ = stream.set_write_timeout(t);
+                if stream.write_all(b"j/clients").is_ok() {
+                    let mut raw = String::new();
+                    if stream.read_to_string(&mut raw).is_ok()
+                        && let Ok(list) = serde_json::from_str::<Vec<serde_json::Value>>(&raw)
+                    {
+                        for win in list {
+                            if let Some(cls) = win
+                                .get("class")
+                                .or_else(|| win.get("initialClass"))
+                                .and_then(|v| v.as_str())
+                            {
+                                push_app(&mut apps, &mut seen, cls);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if apps.is_empty() && std::env::var_os("DISPLAY").is_some() {
+            let mut x11_classes: Vec<String> = Vec::new();
+            use x11rb::connection::Connection as _;
+            use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _};
+            if let Ok((conn, screen_num)) = x11rb::connect(None)
+                && let Some(screen) = conn.setup().roots.get(screen_num)
+                && let (Ok(list_atom), Ok(class_atom)) = (
+                    conn.intern_atom(false, b"_NET_CLIENT_LIST"),
+                    conn.intern_atom(false, b"WM_CLASS"),
+                )
+                && let (Ok(list_rep), Ok(class_rep)) = (list_atom.reply(), class_atom.reply())
+                && let Ok(prop_c) =
+                    conn.get_property(false, screen.root, list_rep.atom, AtomEnum::WINDOW, 0, 256)
+                && let Ok(prop) = prop_c.reply()
+                && let Some(wins) = prop.value32()
+            {
+                for w in wins {
+                    if let Ok(wc_c) =
+                        conn.get_property(false, w, class_rep.atom, AtomEnum::STRING, 0, 128)
+                        && let Ok(wc) = wc_c.reply()
+                    {
+                        for part in wc.value.split(|&b| b == 0) {
+                            let s = String::from_utf8_lossy(part);
+                            if !s.trim().is_empty() {
+                                x11_classes.push(s.into_owned());
+                            }
+                        }
+                    }
+                }
+            }
+            for cls in x11_classes {
+                push_app(&mut apps, &mut seen, &cls);
+            }
+        }
+    }
+
+    apps.sort_by_key(|a| a.to_ascii_lowercase());
+    apps
 }
 
 pub fn bold_fallback_fonts() -> Vec<FontFileSpec> {
@@ -691,6 +883,15 @@ mod tests {
                 spec.path
             );
             assert!(!spec.face_indices.is_empty());
+        }
+        for script in [ExtraScript::Emoji, ExtraScript::Symbols, ExtraScript::Thai] {
+            for spec in extra_fallback_fonts_for(script) {
+                assert!(
+                    Path::new(&spec.path).is_file(),
+                    "missing extra font {}",
+                    spec.path
+                );
+            }
         }
     }
 }

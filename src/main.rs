@@ -18,6 +18,7 @@ mod state;
 mod sysmon;
 mod todo;
 mod tray;
+mod tz;
 mod ui;
 mod updater;
 
@@ -218,8 +219,8 @@ fn run_ui_client(ipc_addr: &str, demo_mode: bool) -> ExitCode {
                             let _ = event_tx
                                 .send(PlatformEvent::Media(track.map(platform::MediaTrack::from)));
                         }
-                        DaemonToUi::Fullscreen(ex, win) => {
-                            let _ = event_tx.send(PlatformEvent::Fullscreen(ex, win));
+                        DaemonToUi::Fullscreen(fs_state) => {
+                            let _ = event_tx.send(PlatformEvent::Fullscreen(fs_state));
                         }
                         DaemonToUi::LyricsLoaded {
                             artist,

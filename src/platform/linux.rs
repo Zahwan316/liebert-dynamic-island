@@ -452,7 +452,7 @@ pub fn spawn_fullscreen_watcher(
     tx: mpsc::Sender<PlatformEvent>,
     on_wake: Arc<dyn Fn() + Send + Sync>,
 ) {
-    if hypr_socket_path().is_none() {
+    if hypr_socket_path().is_none() && std::env::var_os("DISPLAY").is_none() {
         return;
     }
     std::thread::Builder::new()
@@ -460,14 +460,16 @@ pub fn spawn_fullscreen_watcher(
         .stack_size(128 * 1024)
         .spawn(move || {
             let mut last_fs = detect_fullscreen_state();
-            let _ = tx.send(PlatformEvent::Fullscreen(last_fs.0, last_fs.1));
+            super::update_foreground_cache(last_fs.clone());
+            let _ = tx.send(PlatformEvent::Fullscreen(last_fs.clone()));
             on_wake();
             loop {
                 std::thread::sleep(Duration::from_millis(250));
                 let fs = detect_fullscreen_state();
+                super::update_foreground_cache(fs.clone());
                 if fs != last_fs {
-                    last_fs = fs;
-                    if tx.send(PlatformEvent::Fullscreen(fs.0, fs.1)).is_err() {
+                    last_fs = fs.clone();
+                    if tx.send(PlatformEvent::Fullscreen(fs)).is_err() {
                         break;
                     }
                     on_wake();
@@ -477,23 +479,224 @@ pub fn spawn_fullscreen_watcher(
         .expect("spawn linux fullscreen watcher thread");
 }
 
-pub fn detect_fullscreen_state() -> (bool, bool) {
-    let Some(raw) = hypr_ipc("j/activewindow") else {
-        return (false, false);
-    };
-    let Ok(win) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return (false, false);
-    };
-    if win.get("title").and_then(|v| v.as_str()) == Some(crate::ui::WINDOW_TITLE) {
-        return (false, false);
+fn proc_cmdline_for_pid(pid: u32) -> String {
+    std::fs::read(format!("/proc/{pid}/cmdline"))
+        .map(|bytes| {
+            bytes
+                .into_iter()
+                .map(|b| if b == 0 { b' ' } else { b })
+                .collect::<Vec<_>>()
+        })
+        .map(|v| String::from_utf8_lossy(&v).into_owned())
+        .unwrap_or_default()
+}
+
+fn find_x11_window_for_pid(target_pid: Option<u32>, active_only: bool) -> Option<u32> {
+    std::env::var_os("DISPLAY")?;
+    use x11rb::connection::Connection as _;
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _};
+    let (conn, screen_num) = x11rb::connect(None).ok()?;
+    let root = conn.setup().roots.get(screen_num)?.root;
+    let active_atom = conn
+        .intern_atom(false, b"_NET_ACTIVE_WINDOW")
+        .ok()?
+        .reply()
+        .ok()?
+        .atom;
+    if let Ok(rep_c) = conn.get_property(false, root, active_atom, AtomEnum::WINDOW, 0, 1)
+        && let Ok(rep) = rep_c.reply()
+        && let Some(mut vals) = rep.value32()
+        && let Some(w) = vals.next()
+        && w != 0
+    {
+        if active_only || target_pid.is_none() {
+            return Some(w);
+        }
+        if let Ok(pid_atom_c) = conn.intern_atom(false, b"_NET_WM_PID")
+            && let Ok(pid_atom_rep) = pid_atom_c.reply()
+            && let Ok(pid_prop_c) =
+                conn.get_property(false, w, pid_atom_rep.atom, AtomEnum::CARDINAL, 0, 1)
+            && let Ok(pid_prop) = pid_prop_c.reply()
+            && let Some(p) = pid_prop.value32().and_then(|mut it| it.next())
+            && Some(p) == target_pid
+        {
+            return Some(w);
+        }
+        return Some(w);
     }
-    let fs_mode = win.get("fullscreen").and_then(|v| v.as_i64()).unwrap_or(0);
-    // Hyprland fullscreen mode: 0 = none, 1 = maximize (windowed), 2/3 = true fullscreen.
-    (fs_mode >= 2, fs_mode != 0)
+    None
+}
+
+fn detect_x11_fullscreen_state() -> super::FullscreenState {
+    let Some(_) = std::env::var_os("DISPLAY") else {
+        return super::FullscreenState::default();
+    };
+    use x11rb::connection::Connection as _;
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _};
+    let Ok((conn, screen_num)) = x11rb::connect(None) else {
+        return super::FullscreenState::default();
+    };
+    let Some(screen) = conn.setup().roots.get(screen_num) else {
+        return super::FullscreenState::default();
+    };
+    let Some(active_atom) = conn
+        .intern_atom(false, b"_NET_ACTIVE_WINDOW")
+        .ok()
+        .and_then(|c| c.reply().ok())
+    else {
+        return super::FullscreenState::default();
+    };
+    let Some(active_rep) = conn
+        .get_property(false, screen.root, active_atom.atom, AtomEnum::WINDOW, 0, 1)
+        .ok()
+        .and_then(|c| c.reply().ok())
+    else {
+        return super::FullscreenState::default();
+    };
+    let Some(win) = active_rep
+        .value32()
+        .and_then(|mut v| v.next())
+        .filter(|&w| w != 0)
+    else {
+        return super::FullscreenState::default();
+    };
+    let title = conn
+        .intern_atom(false, b"_NET_WM_NAME")
+        .ok()
+        .and_then(|c| c.reply().ok())
+        .and_then(|a| {
+            conn.get_property(false, win, a.atom, AtomEnum::ANY, 0, 256)
+                .ok()
+                .and_then(|c| c.reply().ok())
+        })
+        .map(|p| String::from_utf8_lossy(&p.value).into_owned())
+        .unwrap_or_default();
+    if title == crate::ui::WINDOW_TITLE {
+        return super::FullscreenState::default();
+    }
+    let app_name = conn
+        .intern_atom(false, b"WM_CLASS")
+        .ok()
+        .and_then(|c| c.reply().ok())
+        .and_then(|a| {
+            conn.get_property(false, win, a.atom, AtomEnum::STRING, 0, 128)
+                .ok()
+                .and_then(|c| c.reply().ok())
+        })
+        .map(|p| {
+            p.value
+                .split(|&b| b == 0)
+                .filter_map(|s| {
+                    let t = String::from_utf8_lossy(s).trim().to_owned();
+                    (!t.is_empty()).then_some(t)
+                })
+                .next_back()
+                .unwrap_or_default()
+        })
+        .unwrap_or_default();
+    let pid = conn
+        .intern_atom(false, b"_NET_WM_PID")
+        .ok()
+        .and_then(|c| c.reply().ok())
+        .and_then(|a| {
+            conn.get_property(false, win, a.atom, AtomEnum::CARDINAL, 0, 1)
+                .ok()
+                .and_then(|c| c.reply().ok())
+        })
+        .and_then(|p| p.value32().and_then(|mut v| v.next()));
+
+    let mut exclusive = false;
+    let mut windowed = false;
+    if let (Some(state_atom), Some(fs_atom), Some(mh_atom), Some(mv_atom)) = (
+        conn.intern_atom(false, b"_NET_WM_STATE")
+            .ok()
+            .and_then(|c| c.reply().ok()),
+        conn.intern_atom(false, b"_NET_WM_STATE_FULLSCREEN")
+            .ok()
+            .and_then(|c| c.reply().ok()),
+        conn.intern_atom(false, b"_NET_WM_STATE_MAXIMIZED_HORZ")
+            .ok()
+            .and_then(|c| c.reply().ok()),
+        conn.intern_atom(false, b"_NET_WM_STATE_MAXIMIZED_VERT")
+            .ok()
+            .and_then(|c| c.reply().ok()),
+    ) && let Some(rep) = conn
+        .get_property(false, win, state_atom.atom, AtomEnum::ATOM, 0, 32)
+        .ok()
+        .and_then(|c| c.reply().ok())
+        && let Some(atoms) = rep.value32()
+    {
+        let vals: Vec<u32> = atoms.collect();
+        exclusive = vals.contains(&fs_atom.atom);
+        windowed = exclusive || (vals.contains(&mh_atom.atom) && vals.contains(&mv_atom.atom));
+    }
+
+    let cmdline = pid.map(proc_cmdline_for_pid).unwrap_or_default();
+    let is_game = super::is_game_process(&app_name, &cmdline, &title, exclusive, false);
+    super::FullscreenState {
+        exclusive,
+        windowed,
+        app_name,
+        pid,
+        is_game,
+        xwayland: true,
+        x11_window_id: Some(win),
+    }
+}
+
+pub fn detect_fullscreen_state() -> super::FullscreenState {
+    if let Some(raw) = hypr_ipc("j/activewindow") {
+        let Ok(win) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            return super::FullscreenState::default();
+        };
+        let title = win
+            .get("title")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        if title == crate::ui::WINDOW_TITLE {
+            return super::FullscreenState::default();
+        }
+        let fs_mode = win.get("fullscreen").and_then(|v| v.as_i64()).unwrap_or(0);
+        // Hyprland fullscreen mode: 0 = none, 1 = maximize (windowed), 2/3 = true fullscreen.
+        let exclusive = fs_mode >= 2;
+        let windowed = fs_mode != 0;
+        let app_name = win
+            .get("class")
+            .or_else(|| win.get("initialClass"))
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        let pid = win
+            .get("pid")
+            .and_then(|v| v.as_u64())
+            .and_then(|v| u32::try_from(v).ok());
+        let xwayland = win
+            .get("xwayland")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let x11_window_id = if xwayland {
+            find_x11_window_for_pid(pid, false)
+        } else {
+            None
+        };
+        let cmdline = pid.map(proc_cmdline_for_pid).unwrap_or_default();
+        let is_game = super::is_game_process(&app_name, &cmdline, title, exclusive, false);
+        return super::FullscreenState {
+            exclusive,
+            windowed,
+            app_name,
+            pid,
+            is_game,
+            xwayland,
+            x11_window_id,
+        };
+    }
+    detect_x11_fullscreen_state()
 }
 
 pub fn is_foreground_fullscreen() -> bool {
-    detect_fullscreen_state().1
+    detect_fullscreen_state().windowed
 }
 
 struct NotificationServer {
@@ -872,7 +1075,7 @@ impl NotificationServer {
     }
 
     fn get_server_information(&self) -> (&'static str, &'static str, &'static str, &'static str) {
-        ("liebert-dynamic-island", "Liebert", "0.3.8", "1.2")
+        ("liebert-dynamic-island", "Liebert", "0.3.9", "1.2")
     }
 }
 
@@ -1756,7 +1959,7 @@ fn load_art_from_url(agent: &ureq::Agent, url: &str) -> Option<Arc<AlbumArt>> {
                 .get(&candidate)
                 .header(
                     "User-Agent",
-                    "Mozilla/5.0 (X11; Linux x86_64) LiebertDynamicIsland/0.3.8",
+                    "Mozilla/5.0 (X11; Linux x86_64) LiebertDynamicIsland/0.3.9",
                 )
                 .header(
                     "Accept",

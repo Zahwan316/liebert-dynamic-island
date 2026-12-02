@@ -346,12 +346,234 @@ pub fn has_japanese_kana(text: &str) -> bool {
     text.chars().any(|c| matches!(c as u32, 0x3040..=0x30FF))
 }
 
+fn normalize_kana(c: char) -> char {
+    let code = c as u32;
+    // Map Katakana block (U+30A1..=U+30F6) down to Hiragana equivalents for uniform table lookup.
+    if (0x30A1..=0x30F6).contains(&code) {
+        char::from_u32(code - 0x60).unwrap_or(c)
+    } else {
+        c
+    }
+}
+
+fn kana_pair_romaji(a: char, b: char) -> Option<&'static str> {
+    Some(match (a, b) {
+        ('き', 'ゃ') => "kya",
+        ('き', 'ゅ') => "kyu",
+        ('き', 'ょ') => "kyo",
+        ('し', 'ゃ') => "sha",
+        ('し', 'ゅ') => "shu",
+        ('し', 'ょ') => "sho",
+        ('ち', 'ゃ') => "cha",
+        ('ち', 'ゅ') => "chu",
+        ('ち', 'ょ') => "cho",
+        ('に', 'ゃ') => "nya",
+        ('に', 'ゅ') => "nyu",
+        ('に', 'ょ') => "nyo",
+        ('ひ', 'ゃ') => "hya",
+        ('ひ', 'ゅ') => "hyu",
+        ('ひ', 'ょ') => "hyo",
+        ('み', 'ゃ') => "mya",
+        ('み', 'ゅ') => "myu",
+        ('み', 'ょ') => "myo",
+        ('り', 'ゃ') => "rya",
+        ('り', 'ゅ') => "ryu",
+        ('り', 'ょ') => "ryo",
+        ('ぎ', 'ゃ') => "gya",
+        ('ぎ', 'ゅ') => "gyu",
+        ('ぎ', 'ょ') => "gyo",
+        ('じ', 'ゃ') => "ja",
+        ('じ', 'ゅ') => "ju",
+        ('じ', 'ょ') => "jo",
+        ('び', 'ゃ') => "bya",
+        ('び', 'ゅ') => "byu",
+        ('び', 'ょ') => "byo",
+        ('ぴ', 'ゃ') => "pya",
+        ('ぴ', 'ゅ') => "pyu",
+        ('ぴ', 'ょ') => "pyo",
+        ('て', 'ぃ') => "ti",
+        ('で', 'ぃ') => "di",
+        ('と', 'ぅ') => "tu",
+        ('ど', 'ぅ') => "du",
+        ('ふ', 'ぁ') => "fa",
+        ('ふ', 'ぃ') => "fi",
+        ('ふ', 'ぇ') => "fe",
+        ('ふ', 'ぉ') => "fo",
+        ('う', 'ぃ') => "wi",
+        ('う', 'ぇ') => "we",
+        ('う', 'ぉ') => "wo",
+        ('ゔ', 'ぁ') => "va",
+        ('ゔ', 'ぃ') => "vi",
+        ('ゔ', 'ぇ') => "ve",
+        ('ゔ', 'ぉ') => "vo",
+        ('し', 'ぇ') => "she",
+        ('ち', 'ぇ') => "che",
+        ('じ', 'ぇ') => "je",
+        _ => return None,
+    })
+}
+
+fn single_kana_romaji(c: char) -> Option<&'static str> {
+    Some(match c {
+        'あ' => "a",
+        'い' => "i",
+        'う' => "u",
+        'え' => "e",
+        'お' => "o",
+        'ぁ' => "a",
+        'ぃ' => "i",
+        'ぅ' => "u",
+        'ぇ' => "e",
+        'ぉ' => "o",
+        'か' => "ka",
+        'き' => "ki",
+        'く' => "ku",
+        'け' => "ke",
+        'こ' => "ko",
+        'が' => "ga",
+        'ぎ' => "gi",
+        'ぐ' => "gu",
+        'げ' => "ge",
+        'ご' => "go",
+        'さ' => "sa",
+        'し' => "shi",
+        'す' => "su",
+        'せ' => "se",
+        'そ' => "so",
+        'ざ' => "za",
+        'じ' => "ji",
+        'ず' => "zu",
+        'ぜ' => "ze",
+        'ぞ' => "zo",
+        'た' => "ta",
+        'ち' => "chi",
+        'つ' => "tsu",
+        'て' => "te",
+        'と' => "to",
+        'だ' => "da",
+        'ぢ' => "ji",
+        'づ' => "zu",
+        'で' => "de",
+        'ど' => "do",
+        'な' => "na",
+        'に' => "ni",
+        'ぬ' => "nu",
+        'ね' => "ne",
+        'の' => "no",
+        'は' => "ha",
+        'ひ' => "hi",
+        'ふ' => "fu",
+        'へ' => "he",
+        'ほ' => "ho",
+        'ば' => "ba",
+        'び' => "bi",
+        'ぶ' => "bu",
+        'べ' => "be",
+        'ぼ' => "bo",
+        'ぱ' => "pa",
+        'ぴ' => "pi",
+        'ぷ' => "pu",
+        'ぺ' => "pe",
+        'ぽ' => "po",
+        'ま' => "ma",
+        'み' => "mi",
+        'む' => "mu",
+        'め' => "me",
+        'も' => "mo",
+        'や' => "ya",
+        'ゆ' => "yu",
+        'よ' => "yo",
+        'ゃ' => "ya",
+        'ゅ' => "yu",
+        'ょ' => "yo",
+        'ら' => "ra",
+        'り' => "ri",
+        'る' => "ru",
+        'れ' => "re",
+        'ろ' => "ro",
+        'わ' => "wa",
+        'ゐ' => "wi",
+        'ゑ' => "we",
+        'を' => "o",
+        'ん' => "n",
+        'ゔ' => "vu",
+        'ゎ' => "wa",
+        'ゕ' => "ka",
+        'ゖ' => "ke",
+        _ => return None,
+    })
+}
+
+fn convert_japanese_romaji(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len() * 2);
+    let mut i = 0usize;
+    let mut double_next = false;
+
+    while i < chars.len() {
+        let orig = chars[i];
+        let c = normalize_kana(orig);
+        if c == 'っ' {
+            double_next = true;
+            i += 1;
+            continue;
+        }
+        if orig == 'ー' {
+            if let Some(last) = out.chars().last()
+                && matches!(last, 'a' | 'i' | 'u' | 'e' | 'o')
+            {
+                out.push(last);
+            }
+            i += 1;
+            continue;
+        }
+        if let Some(&next) = chars.get(i + 1)
+            && let Some(dig) = kana_pair_romaji(c, normalize_kana(next))
+        {
+            if double_next {
+                if dig.starts_with("ch") {
+                    out.push('t');
+                } else if let Some(first) = dig.chars().next() {
+                    out.push(first);
+                }
+                double_next = false;
+            }
+            out.push_str(dig);
+            i += 2;
+            continue;
+        }
+        if let Some(syl) = single_kana_romaji(c) {
+            if double_next {
+                if syl.starts_with("ch") {
+                    out.push('t');
+                } else if let Some(first) = syl.chars().next()
+                    && !matches!(first, 'a' | 'i' | 'u' | 'e' | 'o' | 'n')
+                {
+                    out.push(first);
+                }
+                double_next = false;
+            }
+            out.push_str(syl);
+            i += 1;
+            continue;
+        }
+        double_next = false;
+        if orig.is_ascii() {
+            out.push(orig);
+        } else {
+            out.push_str(any_ascii::any_ascii_char(orig));
+        }
+        i += 1;
+    }
+    out
+}
+
 pub fn romanize_line(text: &str, prefer_japanese: bool) -> Option<String> {
     if !has_non_latin_script(text) {
         return None;
     }
     let raw = if prefer_japanese || has_japanese_kana(text) {
-        kakasi::convert(text).romaji
+        convert_japanese_romaji(text)
     } else {
         any_ascii::any_ascii(text)
     };
@@ -486,24 +708,39 @@ fn enrich_lines(
         return (romajis, translations);
     }
 
+    let is_japanese_song = lines.iter().any(|l| has_japanese_kana(l));
     if need_romaji {
-        let is_japanese_song = lines.iter().any(|l| has_japanese_kana(l));
         for (i, orig) in lines.iter().enumerate() {
             romajis[i] = romanize_line(orig, is_japanese_song);
         }
     }
 
-    if let Some(tl) = translate_lang {
+    if translate_lang.is_some() || (need_romaji && is_japanese_song) {
+        let tl = translate_lang.unwrap_or("en");
         for (chunk_idx, chunk) in lines.chunks(20).enumerate() {
             let base_idx = chunk_idx * 20;
             let query = chunk.join("\n");
-            let (tr_block, _) = query_google_translate(agent, &query, tl).unwrap_or((None, None));
-            if let Some(tr) = tr_block {
+            let want_romaji_dt = need_romaji && is_japanese_song;
+            let (tr_block, rm_block) =
+                query_google_translate(agent, &query, tl, want_romaji_dt).unwrap_or((None, None));
+            if translate_lang.is_some()
+                && let Some(tr) = tr_block
+            {
                 for (offset, line_tr) in tr.lines().enumerate() {
                     if let Some(orig) = chunk.get(offset) {
                         let trimmed = line_tr.trim();
                         if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case(orig.trim()) {
                             translations[base_idx + offset] = Some(trimmed.to_owned());
+                        }
+                    }
+                }
+            }
+            if want_romaji_dt && let Some(rm) = rm_block {
+                for (offset, line_rm) in rm.lines().enumerate() {
+                    if let Some(orig) = chunk.get(offset) {
+                        let trimmed = line_rm.trim();
+                        if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case(orig.trim()) {
+                            romajis[base_idx + offset] = Some(trimmed.to_owned());
                         }
                     }
                 }
@@ -518,14 +755,19 @@ fn query_google_translate(
     agent: &Agent,
     text: &str,
     target_lang: &str,
+    want_romaji: bool,
 ) -> Option<(Option<String>, Option<String>)> {
-    let body = agent
+    let mut req = agent
         .get("https://translate.googleapis.com/translate_a/single")
         .header("User-Agent", "LiebertDynamicIsland/0.1")
         .query("client", "gtx")
         .query("sl", "auto")
         .query("tl", target_lang)
-        .query("dt", "t")
+        .query("dt", "t");
+    if want_romaji {
+        req = req.query("dt", "rm");
+    }
+    let body = req
         .query("q", text)
         .call()
         .ok()?
@@ -589,7 +831,7 @@ fn fetch_lyrics(
 }
 
 const LRCLIB_USER_AGENT: &str =
-    "LiebertDynamicIsland/0.3.8 (https://github.com/Zahwan316/liebert-dynamic-island)";
+    "LiebertDynamicIsland/0.3.9 (https://github.com/Zahwan316/liebert-dynamic-island)";
 
 fn query_lrclib_get(
     agent: &Agent,
@@ -1097,8 +1339,13 @@ mod tests {
         assert!(has_cjk_or_hangul("さくら"));
         assert_eq!(romanize_line("Hello World", false), None);
 
-        let jp = romanize_line("この先に出会うどんな友とも", true).expect("japanese romaji");
+        let jp = romanize_line("このさきにであうどんなとも", true).expect("japanese kana romaji");
         assert!(jp.contains("kono") && jp.contains("saki"), "got: {jp}");
+        let kata = romanize_line("シャイン・ロック", true).expect("katakana romaji");
+        assert!(
+            kata.contains("shain") && kata.contains("rokku"),
+            "got: {kata}"
+        );
 
         let zh = romanize_line("你好世界", false).expect("chinese romanization");
         assert!(zh.is_ascii() && !zh.is_empty(), "got: {zh}");
