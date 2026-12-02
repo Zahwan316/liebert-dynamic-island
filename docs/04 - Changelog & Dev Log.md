@@ -10,6 +10,10 @@ tags:
 
 ## 2026-12-02
 
+### Fixed (v0.4.0)
+
+- `src/sysmon.rs`: **CI `clippy::dead_code` Fix Windows (`FpsTracker::record_frame_dt`)** — menambah `#[cfg_attr(windows, allow(dead_code))]` pada `record_frame_dt` (khusus dipakai `LinuxDamageWatcher` di Linux sementara Windows memakai `record_sampled`) yang menggagalkan tag `v0.3.9` pada Windows `cargo clippy --all-targets -- -D warnings`. Versi dinaikkan dengan carry-over **`0.3.9 → 0.4.0`** (`Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`, `CHANGELOG.md`). Lihat [[03 - Catatan Rapat & Keputusan]] (ADR-047).
+
 ### Added (v0.3.9)
 
 - `src/config.rs`, `src/ui/settings.rs`, `src/ui/mod.rs`: **8 Layout Lirik & Toggle Background Hitam Lirik** — menambah enum `LyricLayout` (8 opsi: `Default`, `Mirrored`, `StackedHero`, `CenteredStage`, `CinemaWide`, `MinimalFocus`, `VinylDeck` dengan piringan hitam berputar & artwork label melingkar ter-rotasi UV, serta `CompactCard`) lengkap dengan pemilih wireframe 2×4 dan toggle **`Black lyrics background`** (`lyrics_black_background`, panel `#000000` dengan kontras teks putih tajam termasuk di mode tema Terang).
