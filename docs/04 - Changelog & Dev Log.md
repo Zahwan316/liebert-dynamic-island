@@ -10,6 +10,26 @@ tags:
 
 ## 2026-12-02
 
+### Added (v0.4.2)
+
+- `src/config.rs`, `src/ui/settings.rs`: **Opsi `Redirect URI` Discord & Google OAuth (Badge `NEW`)** — menambah `discord_redirect_uri` (default `http://127.0.0.1:17420/callback` + Copy/Reset) dan `google_oauth_redirect_uri` opsional (untuk Google Web Client ID + `Copy Web Redirect URI`) dengan badge borderless `NEW` sesuai `AGENTS.md §9`.
+
+### Changed (v0.4.2)
+
+- `src/discord.rs`, `src/calendar.rs`, `src/ui/settings.rs`: **Pemusatan Helper OAuth Loopback & State Async** — berbagi `parse_loopback_redirect_uri`, `bind_loopback_listeners`, `wait_for_oauth_callback`, `generate_pkce_pair`, `extract_oauth_error`, dan `url_encode` lintas Discord & Google OAuth serta mengganti state OAuth UI ganda menjadi satu helper `OAuthBrowserState`.
+- `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`, `CHANGELOG.md`: Menaikkan versi rilis **`0.4.1 → 0.4.2`**. Lihat [[03 - Catatan Rapat & Keputusan]] (ADR-049).
+
+### Fixed (v0.4.2)
+
+- `src/lyrics.rs`: **Akurasi Romaji Mengikuti Bahasa Asli** — menghentikan fallback Chinese Pinyin `any_ascii` atas Kanji Jepang (`"YeniQukeru"`), menambah konverter Hangul **Revised Romanization** lokal (`convert_korean_romaji`), menambah `detect_song_source_lang`/`detect_line_source_lang` agar Kanji murni lagu Jepang memakai `sl=ja` (`"Unmei"` bukan Pinyin), dan memakai `fetch_romaji_slice` berindeks `⟪k⟫` untuk Jepang, Cina (`zh-CN`), Thai, Rusia, dan Arab.
+- `src/discord.rs`, `src/ui/mod.rs`: **Fix Error `Invalid OAuth2 redirect_uri` & Worker OAuth Overlay** — menghapus port-hopping diam-diam ke `17421..17424`, melakukan bind tepat sesuai `discord_redirect_uri` (dual-stack `localhost`), timeout `120s` + skip `/favicon.ico`, memakai `scope=identify` universal di browser + fallback `AUTHORIZE` lokal IPC, `.http_status_as_error(false)`, dan menjalankan login overlay di background thread.
+- `src/calendar.rs`, `src/calendar_types.rs`, `src/ui/settings.rs`: **Fix `"Sign in with Google"` Lintas Standalone & Inline Settings** — menghubungkan penuh `Sign in with Google` & `Disconnect` di `StandaloneSettingsApp` (sebelumnya `calendar_cmd_tx: None` membuat klik tidak melakukan apa-apa di Windows & Wayland `--settings`) maupun `DeferredSettingsState` via `run_google_oauth_flow` PKCE S256, pembacaan email `calendars/primary`, pesan error JSON Google yang jelas, serta sinkronisasi `cal_refresh`.
+
+### Measured (v0.4.2)
+
+- `cargo fmt --all -- --check`, `cargo test` **121 passed**, `cargo clippy --all-targets -- -D warnings` bersih; biner rilis `11,939,728 B` (`11.39 MiB`).
+- Wayland `--release` (`/proc/<pid>/smaps_rollup`, `wayland-1`): overlay `--demo` **`19,160 kB` RSS / `13,004 kB` PSS** (`3,676 kB` `Pss_Anon`), Settings `--settings` **`20,804 kB` RSS / `13,745 kB` PSS** (`2,668 kB` `Pss_Anon`). Target total `< 10 MB` masih utang teknis pada `Pss_File` (`9,150 kB` / `7,355 kB`).
+
 ### Added (v0.4.1)
 
 - `AGENTS.md`, `src/ui/settings.rs`: **Aturan & Komponen Badge `NEW` pada Settings Baru** — menambah `AGENTS.md` §9 (setiap settingan baru wajib memakai badge `NEW` di sampingnya) serta helper borderless `paint_new_badge`, `setting_toggle_row_new`, dan `setting_field_header_with_badge` mengikuti `readable_accent` pada fitur-fitur terbaru (`Lyrics stage layout (8 options)`, `Show live FPS & frametime in games`, `Keep island visible in fullscreen games`, `Excluded fullscreen apps`, `Auto-link Discord desktop client`).

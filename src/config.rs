@@ -321,12 +321,14 @@ pub struct Config {
     pub battery_critical_pct: u8,
     pub discord_client_id: String,
     pub discord_client_secret: String,
+    pub discord_redirect_uri: String,
     pub discord_access_token: String,
     pub discord_username: String,
     pub discord_auto_link: bool,
     pub show_discord_tab: bool,
     pub google_oauth_client_id: String,
     pub google_oauth_client_secret: String,
+    pub google_oauth_redirect_uri: String,
     pub google_oauth_refresh_token: String,
     pub google_oauth_email: String,
 }
@@ -368,12 +370,14 @@ impl Default for Config {
             text_align: TextAlign::Left,
             discord_client_id: String::new(),
             discord_client_secret: String::new(),
+            discord_redirect_uri: "http://127.0.0.1:17420/callback".to_owned(),
             discord_access_token: String::new(),
             discord_username: String::new(),
             discord_auto_link: true,
             show_discord_tab: true,
             google_oauth_client_id: String::new(),
             google_oauth_client_secret: String::new(),
+            google_oauth_redirect_uri: String::new(),
             google_oauth_refresh_token: String::new(),
             google_oauth_email: String::new(),
             show_notifications: true,
@@ -1129,6 +1133,8 @@ mod tests {
         assert!(!cfg.fullscreen_keep_visible_in_games);
         assert!(cfg.fullscreen_excluded_apps.is_empty());
         assert!(cfg.discord_auto_link);
+        assert_eq!(cfg.discord_redirect_uri, "http://127.0.0.1:17420/callback");
+        assert!(cfg.google_oauth_redirect_uri.is_empty());
         assert_eq!(cfg.slider_shape, SliderShape::Pixel);
         assert_eq!(SliderShape::ALL.len(), 16);
         assert!(cfg.karaoke_lyrics && cfg.romaji_lyrics && cfg.translate_lyrics);

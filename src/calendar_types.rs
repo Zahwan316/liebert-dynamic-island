@@ -16,6 +16,7 @@ pub enum CalendarCommand {
     StartGoogleOAuth {
         client_id: String,
         client_secret: String,
+        redirect_uri: String,
     },
     DisconnectGoogleOAuth,
 }

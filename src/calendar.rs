@@ -431,18 +431,24 @@ pub fn spawn_calendar_worker(
                     Ok(CalendarCommand::StartGoogleOAuth {
                         client_id,
                         client_secret,
+                        redirect_uri,
                     }) => {
-                        match run_google_oauth_loopback(
-                            &agent,
+                        match run_google_oauth_flow(
                             client_id.trim(),
                             client_secret.trim(),
+                            redirect_uri.trim(),
                         ) {
-                            Ok(refresh_token) => {
+                            Ok((refresh_token, email)) => {
                                 oauth_cfg = crate::config::Config::load();
                                 oauth_cfg.google_oauth_client_id = client_id.trim().to_owned();
                                 oauth_cfg.google_oauth_client_secret =
                                     client_secret.trim().to_owned();
+                                oauth_cfg.google_oauth_redirect_uri =
+                                    redirect_uri.trim().to_owned();
                                 oauth_cfg.google_oauth_refresh_token = refresh_token;
+                                if let Some(em) = email {
+                                    oauth_cfg.google_oauth_email = em;
+                                }
                                 let _ = oauth_cfg.save();
                             }
                             Err(err) => {
@@ -465,84 +471,124 @@ pub fn spawn_calendar_worker(
         .expect("spawn calendar worker thread");
 }
 
-fn run_google_oauth_loopback(
-    agent: &Agent,
+pub const GOOGLE_SUGGESTED_REDIRECT_URI: &str = "http://127.0.0.1:17425/callback";
+
+pub fn run_google_oauth_flow(
     client_id: &str,
     client_secret: &str,
-) -> Result<String, String> {
-    use std::io::{Read, Write};
-    use std::net::TcpListener;
+    custom_redirect_uri: &str,
+) -> Result<(String, Option<String>), String> {
+    use crate::discord::{
+        bind_loopback_listeners, extract_oauth_error, generate_pkce_pair,
+        parse_loopback_redirect_uri, url_encode, wait_for_oauth_callback,
+    };
+
+    let client_id = client_id.trim();
+    let client_secret = client_secret.trim();
     if client_id.is_empty() {
         return Err("Enter Google OAuth Client ID first".to_owned());
     }
-    let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("OAuth bind: {e}"))?;
-    let port = listener
-        .local_addr()
-        .map_err(|e| format!("OAuth addr: {e}"))?
-        .port();
-    let redirect_uri = format!("http://127.0.0.1:{port}");
+
+    let (listeners, redirect_uri) = if custom_redirect_uri.trim().is_empty() {
+        let (listeners, port) = bind_loopback_listeners("127.0.0.1", 0)?;
+        (listeners, format!("http://127.0.0.1:{port}"))
+    } else {
+        let (host, port, canonical) =
+            parse_loopback_redirect_uri(custom_redirect_uri, GOOGLE_SUGGESTED_REDIRECT_URI)?;
+        let (listeners, _) = bind_loopback_listeners(&host, port)?;
+        (listeners, canonical)
+    };
+
+    let (verifier, challenge) = generate_pkce_pair();
     let auth_url = format!(
-        "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}&response_type=code&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcalendar.readonly&access_type=offline&prompt=consent",
+        "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}&response_type=code&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcalendar.readonly&access_type=offline&prompt=consent&include_granted_scopes=true&code_challenge={}&code_challenge_method=S256",
         url_encode(client_id),
         url_encode(&redirect_uri),
+        url_encode(&challenge),
     );
     crate::updater::open_release_url(&auth_url);
 
-    let (mut stream, _) = listener
-        .accept()
-        .map_err(|e| format!("OAuth callback failed: {e}"))?;
-    let mut buf = [0u8; 2048];
-    let n = stream.read(&mut buf).unwrap_or(0);
-    let req = String::from_utf8_lossy(&buf[..n]);
-    let code = req
-        .lines()
-        .next()
-        .and_then(|line| line.split_whitespace().nth(1))
-        .and_then(|path| path.split('?').nth(1))
-        .and_then(|qs| {
-            qs.split('&')
-                .find_map(|kv| kv.strip_prefix("code="))
-                .map(url_decode)
-        });
-    let html = if code.is_some() {
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<html><body><h3>Google Calendar connected!</h3><p>You can close this tab and return to Liebert Dynamic Island.</p></body></html>"
-    } else {
-        "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html\r\n\r\n<html><body><h3>Authorization cancelled.</h3></body></html>"
-    };
-    let _ = stream.write_all(html.as_bytes());
-    let code = code.ok_or_else(|| "Google OAuth cancelled or missing code".to_owned())?;
+    let code = wait_for_oauth_callback(&listeners, "Google Calendar", Duration::from_secs(120))?;
+    drop(listeners);
+
+    let oauth_agent: Agent = Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(12)))
+        .http_status_as_error(false)
+        .build()
+        .into();
 
     let mut form = format!(
-        "code={}&client_id={}&redirect_uri={}&grant_type=authorization_code",
+        "code={}&client_id={}&redirect_uri={}&code_verifier={}&grant_type=authorization_code",
         url_encode(&code),
         url_encode(client_id),
         url_encode(&redirect_uri),
+        url_encode(&verifier),
     );
     if !client_secret.is_empty() {
         form.push_str("&client_secret=");
         form.push_str(&url_encode(client_secret));
     }
-    let mut resp = agent
+    let mut resp = oauth_agent
         .post("https://oauth2.googleapis.com/token")
         .header("Content-Type", "application/x-www-form-urlencoded")
         .send(form.as_str())
-        .map_err(|e| format!("Token exchange failed: {e}"))?;
+        .map_err(|e| format!("Google token exchange failed: {e}"))?;
+    let status = resp.status().as_u16();
     let body = resp
         .body_mut()
         .read_to_string()
-        .map_err(|e| format!("Token read failed: {e}"))?;
-    let val: serde_json::Value =
-        serde_json::from_str(&body).map_err(|_| "Invalid token JSON".to_owned())?;
-    val.get("refresh_token")
+        .map_err(|e| format!("Google token read failed: {e}"))?;
+    let val: serde_json::Value = serde_json::from_str(&body)
+        .map_err(|_| extract_oauth_error(&body, status, "Invalid Google token JSON"))?;
+    if status >= 400 {
+        return Err(extract_oauth_error(
+            &body,
+            status,
+            "Google rejected token exchange (check Client ID/Secret/Redirect URI)",
+        ));
+    }
+    let refresh_token = val
+        .get("refresh_token")
         .and_then(|v| v.as_str())
         .map(str::to_owned)
-        .ok_or_else(|| "Google did not return a refresh_token".to_owned())
+        .ok_or_else(|| {
+            "Google did not return a refresh_token — revoke prior consent at myaccount.google.com/permissions and retry".to_owned()
+        })?;
+    let email = val
+        .get("access_token")
+        .and_then(|v| v.as_str())
+        .and_then(|at| fetch_primary_calendar_email(&oauth_agent, at));
+    Ok((refresh_token, email))
+}
+
+fn fetch_primary_calendar_email(agent: &Agent, access_token: &str) -> Option<String> {
+    let mut resp = agent
+        .get("https://www.googleapis.com/calendar/v3/calendars/primary")
+        .header("Authorization", &format!("Bearer {access_token}"))
+        .call()
+        .ok()?;
+    if resp.status().as_u16() >= 400 {
+        return None;
+    }
+    let body = resp.body_mut().read_to_string().ok()?;
+    let json: serde_json::Value = serde_json::from_str(&body).ok()?;
+    json.get("id")
+        .and_then(|v| v.as_str())
+        .filter(|s| s.contains('@'))
+        .map(str::to_owned)
 }
 
 fn fetch_google_oauth_events(
-    agent: &Agent,
+    _agent: &Agent,
     cfg: &crate::config::Config,
 ) -> Result<Vec<CalendarEvent>, String> {
+    use crate::discord::{extract_oauth_error, url_encode};
+
+    let oauth_agent: Agent = Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(10)))
+        .http_status_as_error(false)
+        .build()
+        .into();
     let mut form = format!(
         "client_id={}&refresh_token={}&grant_type=refresh_token",
         url_encode(cfg.google_oauth_client_id.trim()),
@@ -552,18 +598,25 @@ fn fetch_google_oauth_events(
         form.push_str("&client_secret=");
         form.push_str(&url_encode(cfg.google_oauth_client_secret.trim()));
     }
-    let mut tok_resp = agent
+    let mut tok_resp = oauth_agent
         .post("https://oauth2.googleapis.com/token")
         .header("Content-Type", "application/x-www-form-urlencoded")
         .send(form.as_str())
         .map_err(|e| format!("Google Auth refresh failed: {e}"))?;
+    let tok_status = tok_resp.status().as_u16();
     let tok_body = tok_resp.body_mut().read_to_string().unwrap_or_default();
-    let tok_json: serde_json::Value =
-        serde_json::from_str(&tok_body).map_err(|_| "Invalid Google token response".to_owned())?;
+    let tok_json: serde_json::Value = serde_json::from_str(&tok_body)
+        .map_err(|_| extract_oauth_error(&tok_body, tok_status, "Invalid Google token response"))?;
     let access_token = tok_json
         .get("access_token")
         .and_then(|v| v.as_str())
-        .ok_or_else(|| "Google Auth expired — please sign in again".to_owned())?;
+        .ok_or_else(|| {
+            extract_oauth_error(
+                &tok_body,
+                tok_status,
+                "Google Auth expired — please sign in again",
+            )
+        })?;
 
     let now = chrono::Utc::now();
     let time_min = (now - chrono::Duration::days(1)).to_rfc3339();
@@ -573,12 +626,20 @@ fn fetch_google_oauth_events(
         url_encode(&time_min),
         url_encode(&time_max),
     );
-    let mut ev_resp = agent
+    let mut ev_resp = oauth_agent
         .get(&api_url)
         .header("Authorization", &format!("Bearer {access_token}"))
         .call()
         .map_err(|e| format!("Google Calendar API failed: {e}"))?;
+    let ev_status = ev_resp.status().as_u16();
     let body = ev_resp.body_mut().read_to_string().unwrap_or_default();
+    if ev_status >= 400 {
+        return Err(extract_oauth_error(
+            &body,
+            ev_status,
+            "Google Calendar API failed",
+        ));
+    }
     Ok(parse_google_calendar_events_json(&body))
 }
 
@@ -631,38 +692,6 @@ pub fn parse_google_calendar_events_json(raw: &str) -> Vec<CalendarEvent> {
     }
     out.sort_by_key(|e| e.start_utc);
     out
-}
-
-fn url_encode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
-}
-
-fn url_decode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let Ok(v) =
-                u8::from_str_radix(std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or(""), 16)
-        {
-            out.push(v);
-            i += 3;
-            continue;
-        }
-        out.push(if bytes[i] == b'+' { b' ' } else { bytes[i] });
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 fn fetch_ics(agent: &Agent, url: &str) -> Result<Vec<CalendarEvent>, String> {
