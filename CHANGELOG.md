@@ -5,7 +5,9 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
-## [0.3.9] - 2026-12-02
+## [0.4.0] - 2026-12-02
+
+*(Public release combining all v0.3.9 features, memory reductions & fixes plus the Windows CI `clippy::dead_code` fix.)*
 
 ### Added
 - **8 Lyric Card Layouts & Pure-Black Lyrics Background (`src/config.rs`, `src/ui/settings.rs`, `src/ui/mod.rs`):** Added `LyricLayout` with 8 selectable presets (`Default`, `Mirrored`, `StackedHero`, `CenteredStage`, `CinemaWide`, `MinimalFocus`, `VinylDeck` with animated turntable platter + UV-rotated circular album art, and `CompactCard`) featuring a 2×4 wireframe selector in Settings → Lyrics, alongside a **`Black lyrics background`** (`lyrics_black_background`) toggle that renders `#000000` behind the lyrics pane with high-contrast white lyrics even under Light themes.
@@ -17,11 +19,16 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ### Changed
 - **Idle Memory & Binary Size Optimization (`Cargo.toml`, `src/platform/light.rs`, `src/ui/mod.rs`):** Dropped `chrono-tz`, `kakasi`, and unused `bmp`/`gif` codecs from `image`, deferred `Emoji`/`Symbols`/`Thai` fallback fonts into lazy `extra_fallback_fonts_for(ExtraScript)`, resized/evicted idle blur cover textures (`blur_album_cover_rgba`) with `trim_heap()`, and ensured CJK fallback fonts load lazily when lyrics are rendered.
-- **Release Metadata & Packaging:** Version bumped **`0.3.8 -> 0.3.9`** across `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, and `README.md`.
+- **Release Metadata & Packaging:** Version bumped via semver carry-over **`0.3.8 -> 0.3.9 -> 0.4.0`** across `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, and `README.md`.
 
 ### Fixed
+- **Windows CI `clippy::dead_code` Gate (`src/sysmon.rs`):** Added `#[cfg_attr(windows, allow(dead_code))]` on `FpsTracker::record_frame_dt` (used by Linux `LinuxDamageWatcher` while Windows calls `record_sampled`) which blocked the unpublished `v0.3.9` Windows CI run.
 - **Side-Nav Contrast on Dark/Black Lyrics Backdrop & Compact Card Layout (`src/ui/mod.rs`):** Aligned `lyrics_backdrop_zone` margins cleanly inside expanded chrome gutters, kept `<`/`>` side-nav controls legible over pure-black lyrics regions under Light themes, and ensured single-line crisp action buttons on the compact two-column Tasks panel.
 - **Unix Discord IPC Frame Peeking & Windows Cross-Compile Safety (`src/discord.rs`, `src/platform/{light,linux,windows}.rs`, `src/sysmon.rs`):** Replaced unstable `UnixStream::peek` with `libc::recv(..., MSG_PEEK | MSG_DONTWAIT)`, fixed `x11rb` reply error mapping, and fixed Rust `let...else` precedence around `unsafe { OpenProcess(...) }` on Windows.
+
+### Measured
+- `cargo fmt --all -- --check`, `cargo test` **119 passed**, and `cargo clippy --all-targets -- -D warnings` clean.
+- Release binary shrunk from `15.27 MB -> 11.86 MB` (AppImage `6.5M -> 5.5M`, Linux tarball `6.2M -> 5.0M`). Wayland `--release` (`/proc/<pid>/smaps_rollup`, `wayland-1`): overlay `--demo` `20,212 kB` RSS / `14,198 kB` PSS (`4,832 kB` `Pss_Anon` vs `12,060 kB` on running `v0.3.8` AppImage), Settings `--settings` `21,348 kB` RSS / `13,822 kB` PSS (`2,660 kB` `Pss_Anon`, down `49%` vs `5,220 kB` on `v0.3.8`) — total `< 10 MB` PSS/RSS remains unmet due to `Pss_File` binary page mappings and is tracked as technical debt.
 
 ## [0.3.8] - 2026-12-02
 

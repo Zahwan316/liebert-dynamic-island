@@ -34,8 +34,8 @@ liebert-dynamic-island/
 ├── installer/windows/
 │   └── installer.nsi            # Installer NSIS Windows (per-user, Start Menu, ikon ICO & uninstaller)
 ├── packaging/aur/
-│   ├── PKGBUILD                 # Paket AUR: build dari tag v0.3.9 via cargo --locked
-│   └── .SRCINFO                 # Metadata AUR dengan tag v0.3.9
+│   ├── PKGBUILD                 # Paket AUR: build dari tag v0.4.0 via cargo --locked
+│   └── .SRCINFO                 # Metadata AUR dengan tag v0.4.0
 ├── scripts/
 │   ├── build-appimage.sh        # Packaging AppImage Linux (x86_64)
 │   └── build-linux-release.sh   # Build binary + AppImage + tar.gz Linux

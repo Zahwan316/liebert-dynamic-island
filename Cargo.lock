@@ -1486,7 +1486,7 @@ dependencies = [
 
 [[package]]
 name = "liebert-dynamic-island"
-version = "0.3.9"
+version = "0.4.0"
 dependencies = [
  "any_ascii",
  "calloop 0.13.0",

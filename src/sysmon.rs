@@ -56,6 +56,7 @@ impl FpsTracker {
         self.samples.clear();
     }
 
+    #[cfg_attr(windows, allow(dead_code))]
     pub fn record_frame_dt(&mut self, at: Instant, dt_secs: f32) {
         if !(0.001..=0.5).contains(&dt_secs) || !dt_secs.is_finite() {
             return;

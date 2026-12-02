@@ -277,6 +277,13 @@ Log *Architecture Decision Records (ADR)* untuk proyek [[00 - Dashboard Proyek]]
   4. **Glassmorphism, Keterbacaan Kaca, About & Alur Rilis (`src/config.rs`, `src/ui/{mod,settings}.rs`, `AGENTS.md`, `CHANGELOG.md`):** Menambah `BackgroundMaterial::Glassmorphism`, menaikkan opacity scrim kaca + kecerahan teks/muted saat mode kaca aktif, memasukkan `Zahwan316` & `Gjenius20` (sesuai GitHub contributors API) di About, memperbarui `AGENTS.md` §6 dengan semver carry-over `>= 10` menuju **`v0.2.0`** serta kewajiban setelah aman di `dev-main`: pindah ke `main`, merge, generate `CHANGELOG.md`, dan unggah seluruh artefak rilis (`AppImage`, `tar.gz`, Windows `.zip`, NSIS `setup.exe`, dan bundel AUR `.tar.gz`) ke GitHub Releases.
 - **Konsekuensi:** `cargo fmt --all -- --check`, `cargo test --offline` **80 passed**, `cargo clippy --offline --all-targets -- -D warnings`, dan `cargo clippy --target x86_64-pc-windows-gnu` (Docker) bersih; AppImage/tar.gz Linux, `.zip`/installer NSIS Windows, serta `liebert-dynamic-island-aur-0.2.0.tar.gz` terbangun dan dirilis ke branch `main` + GitHub Releases `v0.2.0`. Pengukuran Wayland `--settings` **`18,21 MB` RSS (`13,47 MB` PSS; `3,33 MB` anon)** dan `--demo` **`20,01 MB` RSS (`16,25 MB` PSS; `5,08 MB` anon)** — target `< 10 MB` total masih tertahan `RssFile` halaman kode binary monolitik. Lihat [[01 - Arsitektur & Spesifikasi]], [[02 - Daftar Tugas & Backlog]], dan [[04 - Changelog & Dev Log]].
 
+## ADR-047: Fix Gate CI Clippy Windows (`FpsTracker::record_frame_dt`) & Carry-Over `v0.4.0`
+- **Tanggal:** 2026-12-02
+- **Status:** Accepted
+- **Konteks:** Run GitHub Actions `release.yml` pada tag `v0.3.9` (`#46803268427`) meloloskan seluruh 105 test Windows, namun job `Build Windows` gagal pada `cargo clippy --all-targets -- -D warnings` karena `FpsTracker::record_frame_dt` di `src/sysmon.rs` hanya dipanggil di Linux (`LinuxDamageWatcher`) sedangkan Windows memanggil `FpsTracker::record_sampled`.
+- **Keputusan:** Menambahkan `#[cfg_attr(windows, allow(dead_code))]` pada `FpsTracker::record_frame_dt` (`src/sysmon.rs`) dan menaikkan versi rilis sesuai aturan semver carry-over `AGENTS.md §6` (`0.3.9 -> 0.4.0`).
+- **Konsekuensi:** `v0.4.0` mewarisi seluruh fitur & pengurangan memori `v0.3.9` serta membangun artefak Windows + Linux yang lolos CI Release Gate.
+
 ## ADR-046: 8 Layout Lirik + Bg Hitam, Pill System/FPS & Exclusions, Tasks 2-Kolom, Discord OAuth/Auto-Link, Grouped Notifications & Pemangkasan Memori (`v0.3.9`)
 - **Tanggal:** 2026-12-02
 - **Status:** Accepted (dengan utang teknis RAM total `< 10 MB` pada `Pss_File`)
