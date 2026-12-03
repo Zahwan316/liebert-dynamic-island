@@ -761,11 +761,7 @@ pub fn spawn_lyrics_worker(
         .name("lyrics-worker".to_owned())
         .stack_size(256 * 1024)
         .spawn(move || {
-            let config = Agent::config_builder()
-                .timeout_connect(Some(Duration::from_secs(3)))
-                .timeout_global(Some(Duration::from_secs(5)))
-                .build();
-            let agent: Agent = config.into();
+            let agent = crate::net::http_agent();
             type RawCacheKey = (String, String, Option<u64>);
             type EnrichedCacheKey = (String, String, Option<u64>, Option<String>, bool);
             let mut raw_cache: BoundedCache<RawCacheKey, LyricsData> =
@@ -798,8 +794,7 @@ pub fn spawn_lyrics_worker(
                 } else if let Some(raw) = raw_cache.get(&track_key) {
                     (raw.clone(), false)
                 } else {
-                    let fetched =
-                        fetch_lyrics(&agent, &req.artist, &req.title, req.duration_secs);
+                    let fetched = fetch_lyrics(agent, &req.artist, &req.title, req.duration_secs);
                     if !matches!(fetched, LyricsData::NotFound) {
                         raw_cache.insert(track_key, fetched.clone());
                     }
@@ -827,7 +822,7 @@ pub fn spawn_lyrics_worker(
                     && (req.translate_lang.is_some() || req.need_romaji)
                 {
                     let (enriched, tr_failed) = enrich_lyrics_data(
-                        &agent,
+                        agent,
                         base,
                         req.translate_lang.as_deref(),
                         req.need_romaji,
@@ -1228,7 +1223,7 @@ fn fetch_lyrics(
 }
 
 const LRCLIB_USER_AGENT: &str =
-    "LiebertDynamicIsland/0.4.3 (https://github.com/Zahwan316/liebert-dynamic-island)";
+    "LiebertDynamicIsland/0.4.4 (https://github.com/Zahwan316/liebert-dynamic-island)";
 
 fn query_lrclib_get(
     agent: &Agent,

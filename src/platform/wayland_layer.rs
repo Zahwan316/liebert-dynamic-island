@@ -5,10 +5,10 @@ use std::process::{Child, Command};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use calloop::EventLoop;
 use calloop::ping::make_ping;
+use calloop::{EventLoop, LoopHandle};
 use calloop_wayland_source::WaylandSource;
-use egui::{self, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
+use egui::{self, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, Region};
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
@@ -75,10 +75,23 @@ struct WaylandState {
     logical_height: u32,
     pointer_inside: bool,
     last_pointer_pos: Pos2,
+    modifiers: Modifiers,
+    loop_handle: LoopHandle<'static, Self>,
     pending_events: Vec<Event>,
 }
 
 impl WaylandState {
+    fn push_key_event(&mut self, event: KeyEvent, pressed: bool, repeat: bool) {
+        if super::wayland_settings::push_wayland_key_event(
+            &mut self.pending_events,
+            self.modifiers,
+            event,
+            pressed,
+            repeat,
+        ) {
+            self.needs_redraw = true;
+        }
+    }
     fn create_layer_surface(
         &mut self,
         qh: &QueueHandle<Self>,
@@ -292,11 +305,19 @@ impl SeatHandler for WaylandState {
         {
             self.pointer = Some(pointer);
         }
-        if capability == Capability::Keyboard
-            && self.keyboard.is_none()
-            && let Ok(keyboard) = self.seat_state.get_keyboard(qh, &seat, None)
-        {
-            self.keyboard = Some(keyboard);
+        if capability == Capability::Keyboard && self.keyboard.is_none() {
+            let lh = self.loop_handle.clone();
+            if let Ok(keyboard) = self.seat_state.get_keyboard_with_repeat(
+                qh,
+                &seat,
+                None,
+                lh,
+                Box::new(|state, _kbd, event| {
+                    state.push_key_event(event, true, true);
+                }),
+            ) {
+                self.keyboard = Some(keyboard);
+            }
         }
     }
 
@@ -333,6 +354,8 @@ impl KeyboardHandler for WaylandState {
         _raw: &[u32],
         _keysyms: &[Keysym],
     ) {
+        self.pending_events.push(Event::WindowFocused(true));
+        self.needs_redraw = true;
     }
 
     fn leave(
@@ -343,6 +366,9 @@ impl KeyboardHandler for WaylandState {
         _surface: &wl_surface::WlSurface,
         _serial: u32,
     ) {
+        self.modifiers = Modifiers::NONE;
+        self.pending_events.push(Event::WindowFocused(false));
+        self.needs_redraw = true;
     }
 
     fn press_key(
@@ -353,26 +379,7 @@ impl KeyboardHandler for WaylandState {
         _serial: u32,
         event: KeyEvent,
     ) {
-        let key = match event.keysym {
-            Keysym::Left => Key::ArrowLeft,
-            Keysym::Right => Key::ArrowRight,
-            _ => return,
-        };
-        self.pending_events.push(Event::Key {
-            key,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: Modifiers::NONE,
-        });
-        self.pending_events.push(Event::Key {
-            key,
-            physical_key: None,
-            pressed: false,
-            repeat: false,
-            modifiers: Modifiers::NONE,
-        });
-        self.needs_redraw = true;
+        self.push_key_event(event, true, false);
     }
 
     fn release_key(
@@ -381,8 +388,9 @@ impl KeyboardHandler for WaylandState {
         _qh: &QueueHandle<Self>,
         _keyboard: &wl_keyboard::WlKeyboard,
         _serial: u32,
-        _event: KeyEvent,
+        event: KeyEvent,
     ) {
+        self.push_key_event(event, false, false);
     }
 
     fn update_modifiers(
@@ -391,9 +399,16 @@ impl KeyboardHandler for WaylandState {
         _qh: &QueueHandle<Self>,
         _keyboard: &wl_keyboard::WlKeyboard,
         _serial: u32,
-        _modifiers: KeyboardModifiers,
+        modifiers: KeyboardModifiers,
         _layout: u32,
     ) {
+        self.modifiers = Modifiers {
+            alt: modifiers.alt,
+            ctrl: modifiers.ctrl,
+            shift: modifiers.shift,
+            mac_cmd: false,
+            command: modifiers.ctrl,
+        };
     }
 }
 
@@ -624,6 +639,10 @@ pub fn try_run_layer_shell(
     let init_margin_top = initial_y.round() as i32;
     let empty_region = Region::new(&compositor).ok();
 
+    let mut event_loop: EventLoop<WaylandState> =
+        EventLoop::try_new().map_err(|e| format!("calloop init failed: {e}"))?;
+    let loop_handle = event_loop.handle();
+
     let mut wl_state = WaylandState {
         registry_state: RegistryState::new(&globals),
         compositor,
@@ -645,6 +664,8 @@ pub fn try_run_layer_shell(
         logical_height: init_h,
         pointer_inside: false,
         last_pointer_pos: Pos2::ZERO,
+        modifiers: Modifiers::NONE,
+        loop_handle: loop_handle.clone(),
         pending_events: Vec::new(),
     };
     wl_state.create_layer_surface(
@@ -681,10 +702,6 @@ pub fn try_run_layer_shell(
     let egui_ctx = egui::Context::default();
     ui::apply_configured_fonts_light(&egui_ctx, &config.font_name);
 
-    let mut event_loop: EventLoop<WaylandState> =
-        EventLoop::try_new().map_err(|e| format!("calloop init failed: {e}"))?;
-    let loop_handle = event_loop.handle();
-
     WaylandSource::new(conn.clone(), event_queue)
         .insert(loop_handle.clone())
         .map_err(|e| format!("WaylandSource insert failed: {e}"))?;
@@ -717,7 +734,8 @@ pub fn try_run_layer_shell(
     );
     crate::sysmon::spawn_sysmon_worker(
         sysmon_cmd_rx,
-        config.taskbar_monitor_enabled,
+        config.taskbar_monitor_enabled
+            || config.idle_display == crate::config::IdleDisplayMode::System,
         config.taskbar_interval_ms,
         config.taskbar_show_disk,
         config.taskbar_show_network,
@@ -972,6 +990,11 @@ pub fn try_run_layer_shell(
         let mut full_output = egui_ctx.run_ui(raw_input, |ui| {
             app.render_island_ui(ui, false);
         });
+        for cmd in &full_output.platform_output.commands {
+            if let egui::OutputCommand::CopyText(text) = cmd {
+                super::wayland_settings::copy_to_wayland_clipboard(text);
+            }
+        }
 
         let clipped_primitives = egui_ctx.tessellate(full_output.shapes, ppp);
         soft_canvas.update_textures_before_paint(&mut full_output.textures_delta);

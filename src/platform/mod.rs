@@ -230,6 +230,96 @@ pub fn snapshot_foreground() -> FullscreenState {
         .unwrap_or_default()
 }
 
+const NON_GAME_APPS: &[&str] = &[
+    "firefox",
+    "chrome",
+    "chromium",
+    "brave",
+    "msedge",
+    "edge",
+    "opera",
+    "vivaldi",
+    "zen-browser",
+    "zenbrowser",
+    "vlc",
+    "mpv",
+    "celluloid",
+    "totem",
+    "obs",
+    "obs64",
+    "obs32",
+    "discord",
+    "slack",
+    "telegram",
+    "whatsapp",
+    "teams",
+    "ms-teams",
+    "zoom",
+    "code",
+    "cursor",
+    "zed",
+    "devenv",
+    "rider64",
+    "idea64",
+    "clion64",
+    "kitty",
+    "alacritty",
+    "wezterm",
+    "wezterm-gui",
+    "foot",
+    "konsole",
+    "gnome-terminal",
+    "windowsterminal",
+    "explorer",
+    "dolphin",
+    "nautilus",
+    "thunar",
+    "libreoffice",
+    "soffice",
+    "winword",
+    "excel",
+    "powerpnt",
+    "notepad",
+    "notepad++",
+    "gimp",
+    "blender",
+    "inkscape",
+    "resolve",
+    "premiere",
+    "spotify",
+    "dwm",
+    "taskmgr",
+    "mmc",
+    "searchhost",
+    "shellexperiencehost",
+    "startmenuexperiencehost",
+    "applicationframehost",
+    "systemsettings",
+    "steamwebhelper",
+    "epicwebhelper",
+    "riotclientux",
+    "rtss",
+    "msiafterburner",
+    "liebert-dynamic-island",
+];
+
+/// Returns whether `app_name` (process image name or WM_CLASS) is a known desktop/non-game utility.
+pub fn is_known_non_game_app(app_name: &str) -> bool {
+    let app_lc = app_name.trim().to_ascii_lowercase();
+    if app_lc.is_empty() {
+        return false;
+    }
+    let stem = app_lc.strip_suffix(".exe").unwrap_or(&app_lc);
+    // Avoid substring false positives like "zen" matching "ZenlessZoneZero.exe" or
+    // "foot" matching "eFootball.exe"; match whole stem or delimited prefixes only.
+    NON_GAME_APPS.iter().any(|&ng| {
+        stem == ng
+            || stem.starts_with(&format!("{ng}-"))
+            || stem.starts_with(&format!("{ng}_"))
+            || stem.starts_with(&format!("{ng} "))
+    }) || matches!(app_lc.as_str(), "zen" | "zen.exe")
+}
+
 pub fn is_game_process(
     app_name: &str,
     exe_or_cmdline: &str,
@@ -237,6 +327,9 @@ pub fn is_game_process(
     exclusive: bool,
     d3d_fullscreen: bool,
 ) -> bool {
+    if is_known_non_game_app(app_name) {
+        return false;
+    }
     if d3d_fullscreen {
         return true;
     }
@@ -244,64 +337,27 @@ pub fn is_game_process(
     let cmd_lc = exe_or_cmdline.to_ascii_lowercase();
     let title_lc = title.to_ascii_lowercase();
 
-    const NON_GAMES: &[&str] = &[
-        "firefox",
-        "chrome",
-        "chromium",
-        "brave",
-        "msedge",
-        "edge",
-        "opera",
-        "vivaldi",
-        "zen",
-        "vlc",
-        "mpv",
-        "celluloid",
-        "totem",
-        "obs",
-        "discord",
-        "slack",
-        "telegram",
-        "whatsapp",
-        "code",
-        "cursor",
-        "zed",
-        "kitty",
-        "alacritty",
-        "wezterm",
-        "foot",
-        "konsole",
-        "gnome-terminal",
-        "windowsterminal",
-        "explorer",
-        "dolphin",
-        "nautilus",
-        "thunar",
-        "libreoffice",
-        "soffice",
-        "gimp",
-        "blender",
-        "inkscape",
-        "resolve",
-        "premiere",
-        "spotify",
-        "liebert-dynamic-island",
-    ];
-    let looks_non_game = NON_GAMES
-        .iter()
-        .any(|&ng| app_lc == ng || app_lc.starts_with(&format!("{ng}.")) || app_lc.contains(ng));
-    if looks_non_game {
-        return false;
-    }
-
     const GAME_MARKERS: &[&str] = &[
         "steam_app_",
         "steamapps\\common",
         "steamapps/common",
         "epic games",
         "riot games",
+        "hoyoverse",
+        "mihoyo",
         "gog galaxy",
+        "gog games",
         "xboxgames",
+        "ea games",
+        "ubisoft",
+        "rockstar games",
+        "battle.net",
+        "games\\",
+        "\\games\\",
+        "/games/",
+        "\\game\\",
+        "-win64-shipping",
+        "-win32-shipping",
         "proton",
         "wine",
         "gamescope",
@@ -321,11 +377,16 @@ pub fn is_game_process(
         "dota2",
         "valorant",
         "eldenring",
+        "sekiro",
+        "darksouls",
         "cyberpunk",
         "genshin",
+        "yuanshen",
         "starrail",
+        "honkai",
         "zenless",
         "wuthering",
+        "client-win64",
         "fortnite",
         "overwatch",
         "r5apex",
@@ -344,6 +405,30 @@ pub fn is_game_process(
         "pubg",
         "gta5",
         "rdr2",
+        "fivem",
+        "naraka",
+        "marvelrivals",
+        "thefinals",
+        "deltaforce",
+        "pathofexile",
+        "diablo",
+        "warframe",
+        "destiny2",
+        "rustclient",
+        "escapefromtarkov",
+        "beamng",
+        "forza",
+        "efootball",
+        "fc24",
+        "fc25",
+        "balatro",
+        "phasmophobia",
+        "lethal company",
+        "monsterhunter",
+        "mhwilds",
+        "hl2",
+        "left4dead",
+        "portal2",
     ];
     if GAME_MARKERS
         .iter()
@@ -839,6 +924,36 @@ mod tests {
             true,
             &[],
             &game_fs,
+            false
+        ));
+
+        assert!(is_game_process(
+            "ZenlessZoneZero.exe",
+            r"C:\Games\HoYoverse\ZenlessZoneZero.exe",
+            "Zenless Zone Zero",
+            false,
+            false
+        ));
+        assert!(is_game_process(
+            "eFootball.exe",
+            r"D:\SteamLibrary\steamapps\common\eFootball\eFootball.exe",
+            "eFootball",
+            false,
+            false
+        ));
+        assert!(is_game_process(
+            "MyCustom-Win64-Shipping.exe",
+            r"C:\Temp\MyCustom-Win64-Shipping.exe",
+            "MyCustom",
+            false,
+            false
+        ));
+        assert!(is_game_process("", "", "VALORANT  ", false, false));
+        assert!(!is_game_process(
+            "Code.exe",
+            r"C:\Users\u\AppData\Local\Programs\Microsoft VS Code\Code.exe",
+            "project - Visual Studio Code",
+            true,
             false
         ));
     }

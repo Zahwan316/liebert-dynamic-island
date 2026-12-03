@@ -27,10 +27,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GWLP_USERDATA, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, HWND_TOPMOST,
     IDC_ARROW, KillTimer, LoadCursorW, MSG, PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage,
     RegisterClassW, SM_CXSCREEN, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SetProcessDPIAware, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage,
-    ULW_ALPHA, UpdateLayeredWindow, WHEEL_DELTA, WM_APP, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
-    WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
+    SetForegroundWindow, SetProcessDPIAware, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    TranslateMessage, ULW_ALPHA, UpdateLayeredWindow, WHEEL_DELTA, WM_APP, WM_CHAR, WM_CLOSE,
+    WM_DESTROY, WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::{HSTRING, PCWSTR};
@@ -66,6 +67,7 @@ struct OverlayWndState {
     pending_events: Vec<Event>,
     urgent_redraw: bool,
     pointer_dirty: bool,
+    allow_focus_activation: bool,
     quit: bool,
 }
 
@@ -106,6 +108,11 @@ unsafe extern "system" fn layered_wnd_proc(
                 return LRESULT(0);
             }
             WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
+                if msg == WM_LBUTTONDOWN && state.allow_focus_activation {
+                    unsafe {
+                        let _ = SetForegroundWindow(hwnd);
+                    }
+                }
                 let btn = match msg {
                     WM_LBUTTONDOWN => PointerButton::Primary,
                     WM_RBUTTONDOWN => PointerButton::Secondary,
@@ -170,6 +177,36 @@ unsafe extern "system" fn layered_wnd_proc(
                     repeat: false,
                     modifiers: Modifiers::NONE,
                 });
+                state.urgent_redraw = true;
+                return LRESULT(0);
+            }
+            WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP => {
+                let pressed = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+                let repeat = pressed && ((lparam.0 >> 30) & 1) == 1;
+                if super::windows_settings::push_win32_key_event(
+                    hwnd,
+                    &mut state.pending_events,
+                    wparam.0 as u16,
+                    pressed,
+                    repeat,
+                ) {
+                    state.urgent_redraw = true;
+                }
+                return LRESULT(0);
+            }
+            WM_CHAR => {
+                if super::windows_settings::push_win32_char_event(
+                    &mut state.pending_events,
+                    wparam.0 as u32,
+                ) {
+                    state.urgent_redraw = true;
+                }
+                return LRESULT(0);
+            }
+            WM_KILLFOCUS => {
+                state.allow_focus_activation = false;
+                set_window_noactivate(hwnd, true);
+                state.pending_events.push(Event::WindowFocused(false));
                 state.urgent_redraw = true;
                 return LRESULT(0);
             }
@@ -242,7 +279,8 @@ impl LayeredDib {
         let should_shrink = allow_shrink
             && has_valid
             && !too_small
-            && (u64::from(self.width) * u64::from(self.height)) > (u64::from(w) * u64::from(h) * 2);
+            && (u64::from(self.width) * u64::from(self.height))
+                > (u64::from(w) * u64::from(h) * 3 / 2);
 
         if !has_valid || too_small || should_shrink {
             let (alloc_w, alloc_h) = if should_shrink {
@@ -368,18 +406,22 @@ fn measure_system_ppp() -> f32 {
     }
 }
 
-fn set_window_passthrough(hwnd: HWND, passthrough: bool) {
+fn set_window_ex_style_flag(hwnd: HWND, flag: isize, enabled: bool) {
     let ex = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
-    let desired = if passthrough {
-        ex | (WS_EX_TRANSPARENT.0 as isize)
-    } else {
-        ex & !(WS_EX_TRANSPARENT.0 as isize)
-    };
+    let desired = if enabled { ex | flag } else { ex & !flag };
     if desired != ex {
         unsafe {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired);
         }
     }
+}
+
+fn set_window_passthrough(hwnd: HWND, passthrough: bool) {
+    set_window_ex_style_flag(hwnd, WS_EX_TRANSPARENT.0 as isize, passthrough);
+}
+
+fn set_window_noactivate(hwnd: HWND, no_activate: bool) {
+    set_window_ex_style_flag(hwnd, WS_EX_NOACTIVATE.0 as isize, no_activate);
 }
 
 fn spawn_settings_tcp_listener(
@@ -470,7 +512,8 @@ pub fn try_run_layered_direct(
     );
     sysmon::spawn_sysmon_worker(
         sysmon_cmd_rx,
-        config.taskbar_monitor_enabled,
+        config.taskbar_monitor_enabled
+            || config.idle_display == crate::config::IdleDisplayMode::System,
         config.taskbar_interval_ms,
         config.taskbar_show_disk,
         config.taskbar_show_network,
@@ -570,6 +613,7 @@ fn run_layered_loop(
         pending_events: Vec::new(),
         urgent_redraw: true,
         pointer_dirty: false,
+        allow_focus_activation: false,
         quit: false,
     });
     let state_ptr = Box::into_raw(state_box);
@@ -619,6 +663,7 @@ fn run_layered_loop(
     let mut shown_window = false;
     let mut active_timer_ms = 0u32;
     let mut arrow_hotkeys_registered = false;
+    let mut text_focus_active = false;
     let mut last_hovered = false;
 
     loop {
@@ -666,11 +711,17 @@ fn run_layered_loop(
         }
 
         let step = app.step_logic(&egui_ctx, OverlayBackendMode::WindowsLayered, false);
-        // Plain Left/Right hotkeys are registered only while the island is visible, so arrow
-        // navigation works without activating the layered window (and stops when it hides).
-        if step.visible != arrow_hotkeys_registered {
+        if !step.visible && text_focus_active {
+            text_focus_active = false;
+            wnd_state.allow_focus_activation = false;
+            set_window_noactivate(hwnd, true);
+        }
+        // Plain Left/Right hotkeys are registered only while the island is visible and no text
+        // input owns focus, so arrow navigation works without blocking text cursor movement.
+        let want_arrow_hotkeys = step.visible && !text_focus_active;
+        if want_arrow_hotkeys != arrow_hotkeys_registered {
             unsafe {
-                if step.visible {
+                if want_arrow_hotkeys {
                     let _ = RegisterHotKey(Some(hwnd), 1, MOD_NOREPEAT, VK_LEFT.0 as u32);
                     let _ = RegisterHotKey(Some(hwnd), 2, MOD_NOREPEAT, VK_RIGHT.0 as u32);
                 } else {
@@ -678,7 +729,7 @@ fn run_layered_loop(
                     let _ = UnregisterHotKey(Some(hwnd), 2);
                 }
             }
-            arrow_hotkeys_registered = step.visible;
+            arrow_hotkeys_registered = want_arrow_hotkeys;
         }
         if step.want_exit {
             break;
@@ -804,6 +855,22 @@ fn run_layered_loop(
                 let mut full_output = egui_ctx.run_ui(raw_input, |ui| {
                     app.render_island_ui(ui, false);
                 });
+                for cmd in &full_output.platform_output.commands {
+                    if let egui::OutputCommand::CopyText(text) = cmd {
+                        unsafe { super::windows_settings::set_win32_clipboard(hwnd, text) };
+                    }
+                }
+                let focused_text = egui_ctx.memory(|m| m.focused().is_some());
+                if focused_text != text_focus_active {
+                    text_focus_active = focused_text;
+                    wnd_state.allow_focus_activation = focused_text;
+                    set_window_noactivate(hwnd, !focused_text);
+                    if focused_text {
+                        unsafe {
+                            let _ = SetForegroundWindow(hwnd);
+                        }
+                    }
+                }
                 let clipped_primitives = egui_ctx.tessellate(full_output.shapes, ppp);
                 soft_canvas.update_textures_before_paint(&mut full_output.textures_delta);
 
@@ -1053,7 +1120,7 @@ impl TaskbarLayeredWindow {
                 return;
             };
             let ctx = egui::Context::default();
-            ui::apply_configured_fonts_light(&ctx, &config.font_name);
+            ui::apply_taskbar_fonts_light(&ctx, &config.font_name);
             self.hwnd = Some(hwnd);
             self.dib = Some(dib);
             self.canvas = Some(SoftCanvas::new());

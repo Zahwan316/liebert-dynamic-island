@@ -5,6 +5,8 @@ mod settings;
 pub mod settings_eframe;
 #[cfg(test)]
 pub use fonts::apply_configured_fonts;
+#[cfg(windows)]
+pub use fonts::apply_taskbar_fonts_light;
 pub use fonts::{
     apply_configured_fonts_light, find_bold_sibling_font, load_font_blob, load_font_spec,
     lyrics_bold_family, lyrics_bold_font, ui_bold_font,
@@ -42,6 +44,12 @@ use crate::config::{
     SliderShape, TextAlign, ThemeMode,
 };
 use crate::controls::{ControlsCommand, SystemControlsSnapshot};
+use crate::game_guide::{
+    GENSHIN_MARKER_CHIPS, GENSHIN_REGIONS, GameGuideGame, VALORANT_AGENTS, VALORANT_MAPS,
+    ValorantGuideResult, ValorantSearchOutcome, ValorantSearchSource, build_genshin_map_url,
+    build_valorant_fallback_url, open_embedded_app_window, open_external_url,
+    spawn_valorant_search,
+};
 use crate::ipc::{DaemonSnapshot, UiToDaemon};
 use crate::lyrics::{LyricsData, LyricsRequest, active_karaoke};
 use crate::platform::{
@@ -123,6 +131,7 @@ enum IslandTab {
     Pomodoro,
     Controls,
     Screenshot,
+    GameGuide,
     Discord,
     System,
     Battery,
@@ -139,6 +148,7 @@ impl IslandTab {
             Self::Pomodoro => "TIMER",
             Self::Controls => "CONTROLS",
             Self::Screenshot => "SCREENSHOT",
+            Self::GameGuide => "GAME GUIDE",
             Self::Discord => "DISCORD",
             Self::System => "SYSTEM",
             Self::Battery => "BATTERY",
@@ -155,9 +165,30 @@ impl IslandTab {
             Self::Pomodoro => IconKind::Timer,
             Self::Controls => IconKind::Controls,
             Self::Screenshot => IconKind::Screenshot,
+            Self::GameGuide => IconKind::Gamepad,
             Self::Discord => IconKind::Discord,
             Self::System => IconKind::Cpu,
             Self::Battery => IconKind::Battery,
+        }
+    }
+
+    /// Idle pill mode synchronized to the tab the user currently opened.
+    /// `Overview` (`HOME`) preserves the configured `config.idle_display`, while tabs
+    /// without a dedicated idle widget default to `IdleDisplayMode::Clock`.
+    fn idle_mode_override(self) -> Option<IdleDisplayMode> {
+        match self {
+            Self::Overview => None,
+            Self::Music => Some(IdleDisplayMode::Lyrics),
+            Self::Calendar => Some(IdleDisplayMode::NextEvent),
+            Self::Pomodoro => Some(IdleDisplayMode::Pomodoro),
+            Self::System => Some(IdleDisplayMode::System),
+            Self::Battery => Some(IdleDisplayMode::Battery),
+            Self::Notifications
+            | Self::Controls
+            | Self::Screenshot
+            | Self::Todo
+            | Self::GameGuide
+            | Self::Discord => Some(IdleDisplayMode::Clock),
         }
     }
 }
@@ -179,6 +210,9 @@ fn visible_tabs(config: &Config) -> Vec<IslandTab> {
     }
     tabs.push(IslandTab::Controls);
     tabs.push(IslandTab::Screenshot);
+    if config.show_game_guide {
+        tabs.push(IslandTab::GameGuide);
+    }
     if config.show_discord_tab {
         tabs.push(IslandTab::Discord);
     }
@@ -208,7 +242,7 @@ pub fn permanent_canvas_size(config: &Config) -> Vec2 {
     let max_card_w = config.expanded_width.max(468.0);
     Vec2::new(
         (max_card_w * s + ear_pad).ceil(),
-        (340.0 * s + config.top_offset_px.max(12.0)).ceil(),
+        (376.0 * s + config.top_offset_px.max(12.0)).ceil(),
     )
 }
 
@@ -406,6 +440,40 @@ pub struct IslandApp {
     controls: SystemControlsSnapshot,
     controls_polling_active: bool,
     last_visual_state: IslandVisualState,
+    sys_storage_expanded: bool,
+    last_config_idle_display: IdleDisplayMode,
+    last_sysmon_enabled: Option<bool>,
+    guide_game: GameGuideGame,
+    guide_genshin_region: usize,
+    guide_genshin_marker_query: String,
+    guide_genshin_status: Option<String>,
+    guide_val_source: ValorantSearchSource,
+    guide_val_agent: String,
+    guide_val_map: String,
+    guide_val_picker: Option<ValorantFilterPicker>,
+    guide_val_query: String,
+    guide_val_results: Vec<ValorantGuideResult>,
+    guide_val_loading: bool,
+    guide_val_error: Option<String>,
+    guide_val_fallback_url: Option<String>,
+    guide_val_query_id: u64,
+    guide_val_tx: mpsc::Sender<ValorantSearchOutcome>,
+    guide_val_rx: mpsc::Receiver<ValorantSearchOutcome>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ValorantFilterPicker {
+    Agent,
+    Map,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct GuideThemeStyle {
+    accent: Color32,
+    text_col: Color32,
+    muted: Color32,
+    is_light: bool,
+    s: f32,
 }
 
 impl IslandApp {
@@ -457,7 +525,9 @@ impl IslandApp {
             config.pomodoro_long_break_mins,
         );
         let applied_font_name = config.font_name.clone();
+        let last_config_idle_display = config.idle_display;
         let (update_tx, update_rx) = mpsc::channel();
+        let (guide_val_tx, guide_val_rx) = mpsc::channel();
 
         Self {
             config,
@@ -573,6 +643,25 @@ impl IslandApp {
             discord_snap: crate::discord::DiscordSnapshot::default(),
             discord_config: None,
             last_visual_state: IslandVisualState::Idle,
+            sys_storage_expanded: false,
+            last_config_idle_display,
+            last_sysmon_enabled: None,
+            guide_game: GameGuideGame::default(),
+            guide_genshin_region: 0,
+            guide_genshin_marker_query: String::new(),
+            guide_genshin_status: None,
+            guide_val_source: ValorantSearchSource::default(),
+            guide_val_agent: VALORANT_AGENTS[0].to_owned(),
+            guide_val_map: VALORANT_MAPS[0].to_owned(),
+            guide_val_picker: None,
+            guide_val_query: String::new(),
+            guide_val_results: Vec::new(),
+            guide_val_loading: false,
+            guide_val_error: None,
+            guide_val_fallback_url: None,
+            guide_val_query_id: 0,
+            guide_val_tx,
+            guide_val_rx,
         }
     }
 
@@ -625,6 +714,9 @@ impl IslandApp {
     }
 
     fn effective_idle_mode(&self) -> IdleDisplayMode {
+        if let Some(tab_mode) = self.active_tab.idle_mode_override() {
+            return tab_mode;
+        }
         if self.config.system_pill_show_fps_in_games && self.system_metrics.game_active {
             return IdleDisplayMode::System;
         }
@@ -813,6 +905,23 @@ impl IslandApp {
         )
     }
 
+    fn should_hide_active_fullscreen(&self, fs: &FullscreenState) -> bool {
+        if self.active_tab != IslandTab::Overview {
+            return false;
+        }
+        Self::should_hide_for_fullscreen(&self.config, fs, self.controls.recording)
+    }
+
+    fn clock_pill_target_size(&self, s: f32) -> Vec2 {
+        let with_mascot = self.config.show_idle_mascot && !self.state.paused;
+        let h = if with_mascot { 34.0 } else { 30.0 };
+        let w = self.clock_auto_width.unwrap_or_else(|| {
+            let (time_str, tz_opt) = clock_display_parts(&self.config);
+            estimate_clock_pill_width(&time_str, tz_opt.as_deref(), s, with_mascot)
+        });
+        Vec2::new(w, h * s)
+    }
+
     fn current_fullscreen_state(&self) -> FullscreenState {
         FullscreenState {
             exclusive: self.last_fullscreen_exclusive,
@@ -865,31 +974,20 @@ impl IslandApp {
                             };
                             Vec2::new(w, h * s)
                         }
+                        IdleDisplayMode::Lyrics => self.clock_pill_target_size(s),
                         IdleDisplayMode::NextEvent if self.config.show_calendar => {
                             let now_utc = chrono::Utc::now().timestamp();
                             if upcoming_events(&self.calendar_events, now_utc, 1).is_empty() {
-                                Vec2::new(self.config.idle_width * s, 30.0 * s)
+                                self.clock_pill_target_size(s)
                             } else {
                                 Vec2::new(self.config.idle_width.max(220.0) * s, 30.0 * s)
                             }
                         }
+                        IdleDisplayMode::NextEvent => self.clock_pill_target_size(s),
                         IdleDisplayMode::Mascot => {
                             Vec2::new(self.config.idle_width.clamp(92.0, 128.0) * s, 38.0 * s)
                         }
-                        IdleDisplayMode::Clock => {
-                            let with_mascot = self.config.show_idle_mascot && !self.state.paused;
-                            let h = if with_mascot { 34.0 } else { 30.0 };
-                            let w = self.clock_auto_width.unwrap_or_else(|| {
-                                let (time_str, tz_opt) = clock_display_parts(&self.config);
-                                estimate_clock_pill_width(
-                                    &time_str,
-                                    tz_opt.as_deref(),
-                                    s,
-                                    with_mascot,
-                                )
-                            });
-                            Vec2::new(w, h * s)
-                        }
+                        IdleDisplayMode::Clock => self.clock_pill_target_size(s),
                         IdleDisplayMode::Minimal => {
                             let h = if self.config.show_idle_mascot && !self.state.paused {
                                 34.0
@@ -923,7 +1021,13 @@ impl IslandApp {
                 } else if self.active_tab == IslandTab::Overview {
                     230.0
                 } else if self.active_tab == IslandTab::System {
-                    244.0
+                    if self.sys_storage_expanded {
+                        356.0
+                    } else {
+                        244.0
+                    }
+                } else if self.active_tab == IslandTab::GameGuide {
+                    276.0
                 } else if self.active_tab == IslandTab::Todo
                     || self.active_tab == IslandTab::Notifications
                 {
@@ -1270,6 +1374,7 @@ impl IslandApp {
                     status_changed = true;
                 }
                 PlatformEvent::Fullscreen(fs_state) => {
+                    platform::update_foreground_cache(fs_state.clone());
                     self.last_fullscreen_exclusive = fs_state.exclusive;
                     self.last_fullscreen_windowed = fs_state.windowed;
                     self.last_fullscreen_app = fs_state.app_name;
@@ -1570,6 +1675,14 @@ impl IslandApp {
                 }
             }
         }
+        while let Ok(outcome) = self.guide_val_rx.try_recv() {
+            if outcome.query_id == self.guide_val_query_id {
+                self.guide_val_loading = false;
+                self.guide_val_fallback_url = Some(outcome.fallback_url);
+                self.guide_val_error = outcome.error;
+                self.guide_val_results = outcome.results;
+            }
+        }
         (want_exit, open_settings_req)
     }
 
@@ -1626,6 +1739,7 @@ impl IslandApp {
         }
         self.calendar_events = snap.calendar_events;
         self.calendar_status = snap.calendar_status;
+        platform::update_foreground_cache(snap.fullscreen.clone());
         self.last_fullscreen_exclusive = snap.fullscreen.exclusive;
         self.last_fullscreen_windowed = snap.fullscreen.windowed;
         self.last_fullscreen_app = snap.fullscreen.app_name;
@@ -1855,9 +1969,27 @@ impl IslandApp {
 
     fn sysmon_should_poll(&self) -> bool {
         self.config.taskbar_monitor_enabled
-            || self.config.idle_display == IdleDisplayMode::System
+            || self.effective_idle_mode() == IdleDisplayMode::System
+            || (self.config.system_pill_show_fps_in_games
+                && (self.system_metrics.game_active || self.last_fullscreen_is_game))
             || (self.state.visual == IslandVisualState::Expanded
                 && matches!(self.active_tab, IslandTab::System | IslandTab::Battery))
+    }
+
+    fn push_sysmon_config_if_needed(&mut self, force: bool) {
+        let enabled = self.sysmon_should_poll();
+        if !force && self.last_sysmon_enabled == Some(enabled) {
+            return;
+        }
+        self.last_sysmon_enabled = Some(enabled);
+        if let Some(tx) = &self.channels.sysmon_cmd_tx {
+            let _ = tx.send(SysmonCommand::SetConfig {
+                enabled,
+                interval_ms: self.config.taskbar_interval_ms,
+                collect_disk: self.config.taskbar_show_disk,
+                collect_net: self.config.taskbar_show_network,
+            });
+        }
     }
 
     fn sync_discord_worker(&mut self, ctx: &egui::Context) {
@@ -1942,14 +2074,14 @@ impl IslandApp {
         prev_lyric_opts: (bool, bool, KaraokeLyricMode, bool, String),
         now: Instant,
     ) {
-        if let Some(tx) = &self.channels.sysmon_cmd_tx {
-            let _ = tx.send(SysmonCommand::SetConfig {
-                enabled: self.sysmon_should_poll(),
-                interval_ms: self.config.taskbar_interval_ms,
-                collect_disk: self.config.taskbar_show_disk,
-                collect_net: self.config.taskbar_show_network,
-            });
+        if !visible_tabs(&self.config).contains(&self.active_tab) {
+            self.active_tab = IslandTab::Overview;
         }
+        if self.config.idle_display != self.last_config_idle_display {
+            self.last_config_idle_display = self.config.idle_display;
+            self.active_tab = IslandTab::Overview;
+        }
+        self.push_sysmon_config_if_needed(true);
         if self.lyric_fetch_opts() != prev_lyric_opts {
             self.request_lyrics_for_current();
         }
@@ -1976,11 +2108,7 @@ impl IslandApp {
             .set_hide_in_fullscreen(self.config.hide_in_fullscreen);
         let fs_state = self.current_fullscreen_state();
         self.state
-            .set_fullscreen_active(Self::should_hide_for_fullscreen(
-                &self.config,
-                &fs_state,
-                self.controls.recording,
-            ));
+            .set_fullscreen_active(self.should_hide_active_fullscreen(&fs_state));
         self.state
             .set_collapse_timeout(Duration::from_secs(self.config.collapse_timeout_secs));
         if let Some(tray) = &self.tray {
@@ -2157,7 +2285,7 @@ impl IslandApp {
             (target_morph - self.notch_morph).abs() >= 0.002 || self.notch_morph_vel.abs() >= 0.02;
 
         let fs_state = self.current_fullscreen_state();
-        let fs = Self::should_hide_for_fullscreen(&self.config, &fs_state, self.controls.recording);
+        let fs = self.should_hide_active_fullscreen(&fs_state);
         let fs_changed = self.state.set_fullscreen_active(fs);
         self.sync_discord_worker(ctx);
 
@@ -2268,6 +2396,7 @@ impl IslandApp {
         let hover_changed = self.state.set_hovered(hovered, now);
 
         self.state.tick(now);
+        self.push_sysmon_config_if_needed(false);
 
         if self.state.visual != self.last_visual_state {
             let prev_v = self.last_visual_state;
@@ -2276,6 +2405,8 @@ impl IslandApp {
             {
                 self.lyric_height_cache = None;
                 self.pending_tab_switch = None;
+                self.guide_val_picker = None;
+                ctx.forget_all_images();
                 platform::trim_heap();
             }
         }
@@ -3014,14 +3145,7 @@ impl IslandApp {
         }
         if config_dirty {
             self.sync_runtime_config(&ctx, prev_lyric_opts, now);
-            if let Some(tx) = &self.channels.sysmon_cmd_tx {
-                let _ = tx.send(SysmonCommand::SetConfig {
-                    enabled: self.sysmon_should_poll(),
-                    interval_ms: self.config.taskbar_interval_ms,
-                    collect_disk: self.config.taskbar_show_disk,
-                    collect_net: self.config.taskbar_show_network,
-                });
-            }
+            self.push_sysmon_config_if_needed(true);
             if let Some(tx) = &self.channels.daemon_tx {
                 let _ = tx.send(UiToDaemon::ConfigSaved(self.config.clone()));
             } else {
@@ -3382,6 +3506,10 @@ impl IslandApp {
                     return;
                 }
             }
+            IdleDisplayMode::Lyrics => {
+                self.render_idle_clock_pill(ui, accent, text_col, muted, s, now);
+                return;
+            }
             IdleDisplayMode::Mascot => {
                 let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
                 let m_sz = (rect.height() * 0.88).clamp(16.0 * s, 28.0 * s);
@@ -3414,34 +3542,7 @@ impl IslandApp {
                 return;
             }
             IdleDisplayMode::Clock => {
-                let (time_str, tz_opt) = clock_display_parts(&self.config);
-                let dot_color = if self.state.paused {
-                    Color32::from_gray(140)
-                } else {
-                    accent
-                };
-                let job = build_clock_layout_job(&time_str, tz_opt.as_deref(), text_col, muted, s);
-                if self.config.show_idle_mascot && !self.state.paused {
-                    let play_secs = self.play_elapsed_secs(now);
-                    let music = self
-                        .media
-                        .as_ref()
-                        .is_some_and(|m| m.is_playing)
-                        .then(|| mascot_music_motion(play_secs));
-                    render_mascot_label(
-                        ui,
-                        20.0 * s,
-                        self.mascot_eye_offset,
-                        self.mascot_eye_open,
-                        music.is_some().then(|| mascot_glow_color(accent, text_col)),
-                        text_col,
-                        music,
-                        job,
-                        egui::Align::Center,
-                    );
-                } else {
-                    render_dot_label(ui, dot_color, 4.2 * s, job, egui::Align::Center);
-                }
+                self.render_idle_clock_pill(ui, accent, text_col, muted, s, now);
                 return;
             }
             IdleDisplayMode::NextEvent if self.config.show_calendar => {
@@ -3494,8 +3595,14 @@ impl IslandApp {
                         galley,
                         Color32::TRANSPARENT,
                     );
-                    return;
+                } else {
+                    self.render_idle_clock_pill(ui, accent, text_col, muted, s, now);
                 }
+                return;
+            }
+            IdleDisplayMode::NextEvent => {
+                self.render_idle_clock_pill(ui, accent, text_col, muted, s, now);
+                return;
             }
             IdleDisplayMode::Pomodoro if self.config.show_pomodoro => {
                 let phase_col = match self.pomodoro.phase {
@@ -3639,7 +3746,7 @@ impl IslandApp {
                             m.game_name.as_str()
                         };
                         job.append(
-                            gname,
+                            &format!("{gname}  FPS --"),
                             0.0,
                             TextFormat {
                                 font_id: ui_bold_font(10.2 * s),
@@ -3720,6 +3827,45 @@ impl IslandApp {
             render_mascot_label(
                 ui,
                 19.0 * s,
+                self.mascot_eye_offset,
+                self.mascot_eye_open,
+                music.is_some().then(|| mascot_glow_color(accent, text_col)),
+                text_col,
+                music,
+                job,
+                egui::Align::Center,
+            );
+        } else {
+            render_dot_label(ui, dot_color, 4.2 * s, job, egui::Align::Center);
+        }
+    }
+
+    fn render_idle_clock_pill(
+        &self,
+        ui: &mut egui::Ui,
+        accent: Color32,
+        text_col: Color32,
+        muted: Color32,
+        s: f32,
+        now: Instant,
+    ) {
+        let (time_str, tz_opt) = clock_display_parts(&self.config);
+        let dot_color = if self.state.paused {
+            Color32::from_gray(140)
+        } else {
+            accent
+        };
+        let job = build_clock_layout_job(&time_str, tz_opt.as_deref(), text_col, muted, s);
+        if self.config.show_idle_mascot && !self.state.paused {
+            let play_secs = self.play_elapsed_secs(now);
+            let music = self
+                .media
+                .as_ref()
+                .is_some_and(|m| m.is_playing)
+                .then(|| mascot_music_motion(play_secs));
+            render_mascot_label(
+                ui,
+                20.0 * s,
                 self.mascot_eye_offset,
                 self.mascot_eye_open,
                 music.is_some().then(|| mascot_glow_color(accent, text_col)),
@@ -4396,6 +4542,7 @@ impl IslandApp {
                     IslandTab::Pomodoro => self.render_pomodoro_tab(ui, now),
                     IslandTab::Controls => self.render_controls_tab(ui),
                     IslandTab::Screenshot => self.render_screenshot_tab(ui),
+                    IslandTab::GameGuide => self.render_game_guide_tab(ui, ctx),
                     IslandTab::Discord => self.render_discord_tab(ui, ctx),
                     IslandTab::System => self.render_system_tab(ui, ctx),
                     IslandTab::Battery => self.render_battery_tab(ui, ctx),
@@ -8562,6 +8709,11 @@ impl IslandApp {
         let gpu_pct = m.gpu_pct.unwrap_or(0.0);
         let disk_pct = m.disk_used_pct.or(m.disk_activity_pct).unwrap_or(0.0);
         let bat_pct = m.battery.map_or(0.0, |b| b.percent as f32);
+        let storage_lbl = if self.sys_storage_expanded {
+            "Storage ▾"
+        } else {
+            "Storage ▸"
+        };
 
         let cards = [
             (
@@ -8588,7 +8740,7 @@ impl IslandApp {
             ),
             (
                 IconKind::Disk,
-                "Storage",
+                storage_lbl,
                 format!("{disk_pct:.0}%"),
                 (disk_pct / 100.0).clamp(0.0, 1.0),
                 Color32::from_rgb(228, 178, 92),
@@ -8613,7 +8765,21 @@ impl IslandApp {
                 let (rect, resp) =
                     ui.allocate_exact_size(Vec2::new(card_w, card_h), Sense::click());
                 let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+                let resp = if idx == 3 {
+                    resp.on_hover_text("Click to expand all system disks")
+                } else {
+                    resp
+                };
                 if resp.clicked() {
+                    if idx == 3 {
+                        self.sys_storage_expanded = if self.sys_selected_metric == 3 {
+                            !self.sys_storage_expanded
+                        } else {
+                            true
+                        };
+                    } else {
+                        self.sys_storage_expanded = false;
+                    }
                     self.sys_selected_metric = idx;
                 }
                 let selected = self.sys_selected_metric == idx;
@@ -8724,6 +8890,156 @@ impl IslandApp {
         });
         ui.add_space(4.0 * s);
 
+        let mut collapse_storage = false;
+        if self.sys_storage_expanded {
+            let storage_col = Color32::from_rgb(228, 178, 92);
+            let m = &self.system_metrics;
+            let (all_used, all_total) = if !m.disks.is_empty() {
+                m.disks.iter().fold((0.0_f32, 0.0_f32), |(u, t), d| {
+                    (u + d.used_gb, t + d.total_gb)
+                })
+            } else {
+                (
+                    m.disk_used_gb.unwrap_or(0.0),
+                    m.disk_total_gb.unwrap_or(0.0),
+                )
+            };
+            let all_free = (all_total - all_used).max(0.0);
+            let all_pct = if all_total > 0.0 {
+                (all_used / all_total) * 100.0
+            } else {
+                m.disk_used_pct.unwrap_or(0.0)
+            };
+            egui::Frame::NONE
+                .fill(surface_tint(is_light, 12))
+                .corner_radius(CornerRadius::same((8.0 * s).round() as u8))
+                .inner_margin(egui::Margin::symmetric(
+                    (8.0 * s).round() as i8,
+                    (6.0 * s).round() as i8,
+                ))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("All System Disks")
+                                .font(ui_bold_font(10.0 * s))
+                                .color(storage_col),
+                        );
+                        if !m.disks.is_empty() {
+                            ui.label(
+                                RichText::new(format!("{} drives", m.disks.len()))
+                                    .font(FontId::monospace(8.5 * s))
+                                    .color(muted),
+                            );
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("Hide").size(8.5 * s).color(muted),
+                                    )
+                                    .fill(surface_tint(is_light, 16))
+                                    .corner_radius(CornerRadius::same(4))
+                                    .min_size(Vec2::new(28.0 * s, 14.0 * s)),
+                                )
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                collapse_storage = true;
+                            }
+                            if all_total > 0.0 {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{all_used:.1}/{all_total:.1} GB ({all_pct:.0}%) · {all_free:.1} free"
+                                    ))
+                                    .font(FontId::monospace(9.0 * s))
+                                    .color(text_col),
+                                );
+                            }
+                        });
+                    });
+                    ui.add_space(3.0 * s);
+                    if m.disks.is_empty() {
+                        ui.label(
+                            RichText::new("Scanning mounted disks...")
+                                .size(9.0 * s)
+                                .color(muted),
+                        );
+                    } else {
+                        egui::ScrollArea::vertical()
+                            .id_salt("sys_all_disks_scroll")
+                            .max_height(82.0 * s)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                for disk in &m.disks {
+                                    let title = disk.name.as_str();
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new(title)
+                                                .font(ui_bold_font(9.2 * s))
+                                                .color(text_col),
+                                        );
+                                        if !disk.mount.is_empty() && disk.mount != disk.name {
+                                            ui.label(
+                                                RichText::new(&disk.mount)
+                                                    .font(FontId::monospace(8.2 * s))
+                                                    .color(muted),
+                                            );
+                                        }
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "{:.1}/{:.1} GB · {:.1} free ({:.0}%)",
+                                                        disk.used_gb,
+                                                        disk.total_gb,
+                                                        disk.free_gb,
+                                                        disk.used_pct
+                                                    ))
+                                                    .font(FontId::monospace(8.6 * s))
+                                                    .color(muted),
+                                                );
+                                            },
+                                        );
+                                    });
+                                    let bar_w = ui.available_width().max(24.0);
+                                    let (bar_rect, _) = ui.allocate_exact_size(
+                                        Vec2::new(bar_w, 3.5 * s),
+                                        Sense::hover(),
+                                    );
+                                    ui.painter().rect_filled(
+                                        bar_rect,
+                                        CornerRadius::same(2),
+                                        surface_tint(is_light, 24),
+                                    );
+                                    let frac = (disk.used_pct / 100.0).clamp(0.0, 1.0);
+                                    if frac > 0.01 {
+                                        let bar_col = if disk.used_pct >= 90.0 {
+                                            Color32::from_rgb(226, 102, 108)
+                                        } else {
+                                            storage_col
+                                        };
+                                        ui.painter().rect_filled(
+                                            Rect::from_min_size(
+                                                bar_rect.min,
+                                                Vec2::new((bar_rect.width() * frac).max(3.0 * s), bar_rect.height()),
+                                            ),
+                                            CornerRadius::same(2),
+                                            bar_col,
+                                        );
+                                    }
+                                    ui.add_space(3.0 * s);
+                                }
+                            });
+                    }
+                });
+            ui.add_space(4.0 * s);
+        }
+        if collapse_storage {
+            self.sys_storage_expanded = false;
+        }
+
+        let m = &self.system_metrics;
         let info_rows = [
             (
                 IconKind::Monitor,
@@ -8772,6 +9088,864 @@ impl IslandApp {
                 );
                 ui.label(RichText::new(val).size(10.0 * s).color(text_col));
             });
+        }
+    }
+
+    fn trigger_valorant_search(&mut self, ctx: &egui::Context) {
+        self.guide_val_query_id = self.guide_val_query_id.wrapping_add(1);
+        let qid = self.guide_val_query_id;
+        let source = self.guide_val_source;
+        let agent = self.guide_val_agent.clone();
+        let map = self.guide_val_map.clone();
+        let query = self.guide_val_query.clone();
+        self.guide_val_picker = None;
+        self.guide_val_loading = true;
+        self.guide_val_error = None;
+        self.guide_val_fallback_url =
+            Some(build_valorant_fallback_url(source, &agent, &map, &query));
+        let wake_ctx = ctx.clone();
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || wake_ctx.request_repaint());
+        spawn_valorant_search(
+            qid,
+            source,
+            agent,
+            map,
+            query,
+            self.guide_val_tx.clone(),
+            wake,
+        );
+    }
+
+    fn paint_genshin_teyvat_minimap(
+        &mut self,
+        ui: &mut egui::Ui,
+        size: Vec2,
+        is_light: bool,
+        accent: Color32,
+        s: f32,
+    ) -> Option<String> {
+        let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+        let resp = resp
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text("Click a Teyvat region · Double-click to open interactive map");
+        let p = ui.painter().with_clip_rect(rect);
+        let rad = CornerRadius::same((9.0 * s).round() as u8);
+        let ocean_bg = if is_light {
+            Color32::from_rgb(206, 224, 240)
+        } else {
+            Color32::from_rgb(16, 28, 44)
+        };
+        let land_col = if is_light {
+            Color32::from_rgba_unmultiplied(128, 174, 152, 160)
+        } else {
+            Color32::from_rgba_unmultiplied(44, 78, 76, 175)
+        };
+        let grid_col = if is_light {
+            Color32::from_rgba_unmultiplied(80, 120, 160, 40)
+        } else {
+            Color32::from_rgba_unmultiplied(110, 168, 220, 26)
+        };
+        p.rect_filled(rect, rad, ocean_bg);
+
+        let pt = |nx: f32, ny: f32| {
+            Pos2::new(
+                rect.left() + nx * rect.width(),
+                rect.top() + ny * rect.height(),
+            )
+        };
+
+        // Subtle tactical map grid lines.
+        for step in [0.25_f32, 0.5, 0.75] {
+            p.line_segment([pt(step, 0.04), pt(step, 0.96)], Stroke::new(1.0, grid_col));
+            p.line_segment([pt(0.04, step), pt(0.96, step)], Stroke::new(1.0, grid_col));
+        }
+
+        // Stylized Teyvat continent landmasses (zero bitmap memory).
+        let west_mainland = vec![
+            pt(0.09, 0.48),
+            pt(0.24, 0.27),
+            pt(0.45, 0.24),
+            pt(0.49, 0.44),
+            pt(0.47, 0.70),
+            pt(0.28, 0.72),
+            pt(0.11, 0.64),
+        ];
+        let east_mainland = vec![
+            pt(0.46, 0.30),
+            pt(0.68, 0.14),
+            pt(0.87, 0.18),
+            pt(0.84, 0.46),
+            pt(0.68, 0.69),
+            pt(0.49, 0.73),
+        ];
+        let inazuma_archipelago = vec![
+            pt(0.76, 0.73),
+            pt(0.91, 0.71),
+            pt(0.94, 0.91),
+            pt(0.80, 0.93),
+        ];
+        for poly in [west_mainland, east_mainland, inazuma_archipelago] {
+            p.add(Shape::convex_polygon(poly, land_col, Stroke::NONE));
+        }
+
+        let hover_pos = resp.hover_pos();
+        let click_pos = resp.interact_pointer_pos();
+        let mut clicked_idx: Option<usize> = None;
+        let mut best_click_d2 = f32::MAX;
+        for (idx, region) in GENSHIN_REGIONS.iter().enumerate() {
+            if idx == 0 {
+                continue;
+            }
+            let center = pt(region.map_pos.0, region.map_pos.1);
+            let selected = self.guide_genshin_region == idx;
+            let hovered = hover_pos.is_some_and(|hp| hp.distance_sq(center) <= (14.0 * s).powi(2));
+            let col = Color32::from_rgb(region.rgb[0], region.rgb[1], region.rgb[2]);
+
+            if selected {
+                p.circle_stroke(center, 9.5 * s, Stroke::new(1.5 * s, col));
+            } else if hovered {
+                p.circle_stroke(center, 7.5 * s, Stroke::new(1.0, Color32::WHITE));
+            }
+            p.circle_filled(center, if selected { 4.2 * s } else { 3.0 * s }, col);
+
+            if selected || hovered {
+                let lbl_pos = Pos2::new(
+                    center
+                        .x
+                        .clamp(rect.left() + 28.0 * s, rect.right() - 28.0 * s),
+                    (center.y - 12.0 * s).max(rect.top() + 8.0 * s),
+                );
+                p.text(
+                    lbl_pos,
+                    Align2::CENTER_CENTER,
+                    region.label,
+                    ui_bold_font(8.5 * s),
+                    if is_light {
+                        Color32::from_gray(24)
+                    } else {
+                        Color32::WHITE
+                    },
+                );
+            }
+
+            if resp.clicked()
+                && let Some(cp) = click_pos
+            {
+                let d2 = cp.distance_sq(center);
+                if d2 <= (18.0 * s).powi(2) && d2 < best_click_d2 {
+                    best_click_d2 = d2;
+                    clicked_idx = Some(idx);
+                }
+            }
+        }
+
+        // Top-left "All Teyvat" reset pill on the map canvas.
+        let all_rect = Rect::from_min_size(
+            Pos2::new(rect.left() + 6.0 * s, rect.top() + 5.0 * s),
+            Vec2::new(42.0 * s, 15.0 * s),
+        );
+        let all_selected = self.guide_genshin_region == 0;
+        p.rect_filled(
+            all_rect,
+            CornerRadius::same(4),
+            if all_selected {
+                accent
+            } else {
+                Color32::from_rgba_unmultiplied(15, 22, 34, 180)
+            },
+        );
+        p.text(
+            all_rect.center(),
+            Align2::CENTER_CENTER,
+            "Teyvat",
+            ui_bold_font(8.0 * s),
+            if all_selected {
+                contrast_fg(accent)
+            } else {
+                Color32::from_gray(230)
+            },
+        );
+
+        if resp.clicked() {
+            if let Some(cp) = click_pos
+                && all_rect.expand(4.0 * s).contains(cp)
+            {
+                self.guide_genshin_region = 0;
+                self.guide_genshin_status = None;
+            } else if let Some(idx) = clicked_idx {
+                self.guide_genshin_region = idx;
+                self.guide_genshin_status = None;
+            }
+        }
+        p.rect_stroke(
+            rect,
+            rad,
+            Stroke::new(1.0, surface_tint(is_light, 28)),
+            egui::StrokeKind::Inside,
+        );
+
+        if resp.double_clicked() {
+            Some(build_genshin_map_url(
+                self.guide_genshin_region,
+                &self.guide_genshin_marker_query,
+            ))
+        } else {
+            None
+        }
+    }
+
+    fn render_genshin_guide_tab(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        style: GuideThemeStyle,
+    ) {
+        let GuideThemeStyle {
+            accent,
+            text_col,
+            muted,
+            is_light,
+            s,
+        } = style;
+        let mut launch_embedded: Option<String> = None;
+        let mut launch_browser: Option<String> = None;
+        let mut copy_url: Option<String> = None;
+
+        let total_w = ui.available_width();
+        let map_w = (total_w * 0.37).clamp(146.0 * s, 174.0 * s);
+        let map_h = 148.0 * s;
+
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0 * s;
+            if let Some(url) =
+                self.paint_genshin_teyvat_minimap(ui, Vec2::new(map_w, map_h), is_light, accent, s)
+            {
+                launch_embedded = Some(url);
+            }
+
+            let right_w = ui.available_width().max(160.0 * s);
+            ui.allocate_ui_with_layout(
+                Vec2::new(right_w, map_h),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    let region =
+                        &GENSHIN_REGIONS[self.guide_genshin_region.min(GENSHIN_REGIONS.len() - 1)];
+                    let region_col = Color32::from_rgb(region.rgb[0], region.rgb[1], region.rgb[2]);
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(region.label)
+                                .font(ui_bold_font(11.0 * s))
+                                .color(region_col),
+                        );
+                        ui.label(
+                            RichText::new("Interactive Map")
+                                .font(FontId::proportional(9.5 * s))
+                                .color(muted),
+                        );
+                    });
+
+                    ui.add_space(3.0 * s);
+                    let te_resp = ui.add(
+                        egui::TextEdit::singleline(&mut self.guide_genshin_marker_query)
+                            .desired_width(right_w - 6.0 * s)
+                            .hint_text("Marker filter (Anemoculus, Chest...)"),
+                    );
+                    if (te_resp.has_focus() || te_resp.lost_focus())
+                        && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                    {
+                        launch_embedded = Some(build_genshin_map_url(
+                            self.guide_genshin_region,
+                            &self.guide_genshin_marker_query,
+                        ));
+                    }
+
+                    ui.add_space(4.0 * s);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(4.0 * s, 4.0 * s);
+                        for &(chip_lbl, chip_names) in GENSHIN_MARKER_CHIPS {
+                            let active = self.guide_genshin_marker_query.trim() == chip_names
+                                && !(chip_names.is_empty() && self.guide_genshin_region != 0);
+                            if ui
+                                .add(
+                                    egui::Button::new(RichText::new(chip_lbl).size(8.8 * s).color(
+                                        if active {
+                                            contrast_fg(accent)
+                                        } else {
+                                            text_col
+                                        },
+                                    ))
+                                    .fill(if active {
+                                        accent
+                                    } else {
+                                        surface_tint(is_light, 16)
+                                    })
+                                    .corner_radius(CornerRadius::same(6))
+                                    .min_size(Vec2::new(0.0, 17.0 * s)),
+                                )
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                self.guide_genshin_marker_query = chip_names.to_owned();
+                                self.guide_genshin_status = None;
+                            }
+                        }
+                    });
+
+                    let current_url = build_genshin_map_url(
+                        self.guide_genshin_region,
+                        &self.guide_genshin_marker_query,
+                    );
+                    ui.add_space(5.0 * s);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&current_url)
+                                .font(FontId::monospace(8.2 * s))
+                                .color(muted),
+                        )
+                        .truncate(),
+                    );
+
+                    ui.add_space(5.0 * s);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0 * s;
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("Open Embedded Map")
+                                        .font(ui_bold_font(9.5 * s))
+                                        .color(contrast_fg(accent)),
+                                )
+                                .fill(accent)
+                                .corner_radius(CornerRadius::same(7))
+                                .min_size(Vec2::new(110.0 * s, 22.0 * s)),
+                            )
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .on_hover_text(
+                                "Open interactive AppSample map in a dedicated overlay window",
+                            )
+                            .clicked()
+                        {
+                            launch_embedded = Some(current_url.clone());
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("Browser").size(9.0 * s).color(text_col),
+                                )
+                                .fill(surface_tint(is_light, 18))
+                                .corner_radius(CornerRadius::same(7))
+                                .min_size(Vec2::new(52.0 * s, 22.0 * s)),
+                            )
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            launch_browser = Some(current_url.clone());
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new(RichText::new("Copy").size(9.0 * s).color(muted))
+                                    .fill(surface_tint(is_light, 14))
+                                    .corner_radius(CornerRadius::same(7))
+                                    .min_size(Vec2::new(38.0 * s, 22.0 * s)),
+                            )
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            copy_url = Some(current_url);
+                        }
+                    });
+
+                    if let Some(status) = &self.guide_genshin_status {
+                        ui.add_space(2.0 * s);
+                        ui.label(RichText::new(status).size(8.5 * s).color(accent));
+                    }
+                },
+            );
+        });
+
+        if let Some(url) = launch_embedded {
+            open_embedded_app_window(&url);
+            self.guide_genshin_status = Some("Opened AppSample map window".to_owned());
+        } else if let Some(url) = launch_browser {
+            open_external_url(&url);
+            self.guide_genshin_status = Some("Opened in browser".to_owned());
+        } else if let Some(url) = copy_url {
+            ctx.copy_text(url);
+            self.guide_genshin_status = Some("URL copied to clipboard".to_owned());
+        }
+    }
+
+    fn render_valorant_guide_tab(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        style: GuideThemeStyle,
+    ) {
+        let GuideThemeStyle {
+            accent,
+            text_col,
+            muted,
+            is_light,
+            s,
+        } = style;
+        let mut trigger_search = false;
+        let mut open_app_url: Option<String> = None;
+        let mut open_ext_url: Option<String> = None;
+
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0 * s;
+            for src in [ValorantSearchSource::YouTube, ValorantSearchSource::Web] {
+                let active = self.guide_val_source == src;
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new(src.label())
+                                .font(ui_bold_font(9.2 * s))
+                                .color(if active {
+                                    contrast_fg(accent)
+                                } else {
+                                    text_col
+                                }),
+                        )
+                        .fill(if active {
+                            accent
+                        } else {
+                            surface_tint(is_light, 16)
+                        })
+                        .corner_radius(CornerRadius::same(6))
+                        .min_size(Vec2::new(56.0 * s, 19.0 * s)),
+                    )
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .clicked()
+                    && self.guide_val_source != src
+                {
+                    self.guide_val_source = src;
+                    if !self.guide_val_results.is_empty()
+                        || !self.guide_val_query.trim().is_empty()
+                        || self.guide_val_agent != VALORANT_AGENTS[0]
+                        || self.guide_val_map != VALORANT_MAPS[0]
+                    {
+                        trigger_search = true;
+                    }
+                }
+            }
+
+            ui.add_space(4.0 * s);
+            let agent_active = self.guide_val_picker == Some(ValorantFilterPicker::Agent);
+            if ui
+                .add(
+                    egui::Button::new(
+                        RichText::new(format!("{} ▾", self.guide_val_agent))
+                            .size(9.0 * s)
+                            .color(if agent_active {
+                                contrast_fg(accent)
+                            } else {
+                                text_col
+                            }),
+                    )
+                    .fill(if agent_active {
+                        accent
+                    } else {
+                        surface_tint(is_light, 16)
+                    })
+                    .corner_radius(CornerRadius::same(6))
+                    .min_size(Vec2::new(0.0, 19.0 * s)),
+                )
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .clicked()
+            {
+                self.guide_val_picker = (!agent_active).then_some(ValorantFilterPicker::Agent);
+            }
+
+            let map_active = self.guide_val_picker == Some(ValorantFilterPicker::Map);
+            if ui
+                .add(
+                    egui::Button::new(
+                        RichText::new(format!("{} ▾", self.guide_val_map))
+                            .size(9.0 * s)
+                            .color(if map_active {
+                                contrast_fg(accent)
+                            } else {
+                                text_col
+                            }),
+                    )
+                    .fill(if map_active {
+                        accent
+                    } else {
+                        surface_tint(is_light, 16)
+                    })
+                    .corner_radius(CornerRadius::same(6))
+                    .min_size(Vec2::new(0.0, 19.0 * s)),
+                )
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .clicked()
+            {
+                self.guide_val_picker = (!map_active).then_some(ValorantFilterPicker::Map);
+            }
+        });
+
+        ui.add_space(4.0 * s);
+        let avail_w = ui.available_width();
+        let search_btn_w = 54.0 * s;
+        let open_btn_w = 46.0 * s;
+        let input_w = (avail_w - search_btn_w - open_btn_w - 10.0 * s).max(120.0 * s);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 5.0 * s;
+            let te_resp = ui.add(
+                egui::TextEdit::singleline(&mut self.guide_val_query)
+                    .desired_width(input_w)
+                    .hint_text("Search lineup (e.g. A site post plant dart)..."),
+            );
+            if (te_resp.has_focus() || te_resp.lost_focus())
+                && ui.input(|i| i.key_pressed(egui::Key::Enter))
+            {
+                trigger_search = true;
+            }
+            if ui
+                .add(
+                    egui::Button::new(
+                        RichText::new("Search")
+                            .font(ui_bold_font(9.2 * s))
+                            .color(contrast_fg(accent)),
+                    )
+                    .fill(accent)
+                    .corner_radius(CornerRadius::same(7))
+                    .min_size(Vec2::new(search_btn_w, 21.0 * s)),
+                )
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .clicked()
+            {
+                trigger_search = true;
+            }
+            let direct_url = build_valorant_fallback_url(
+                self.guide_val_source,
+                &self.guide_val_agent,
+                &self.guide_val_map,
+                &self.guide_val_query,
+            );
+            if ui
+                .add(
+                    egui::Button::new(RichText::new("Web").size(9.0 * s).color(text_col))
+                        .fill(surface_tint(is_light, 16))
+                        .corner_radius(CornerRadius::same(7))
+                        .min_size(Vec2::new(open_btn_w, 21.0 * s)),
+                )
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text("Open search page in embedded window")
+                .clicked()
+            {
+                open_app_url = Some(direct_url);
+            }
+        });
+
+        ui.add_space(5.0 * s);
+        let body_h = 114.0 * s;
+        if let Some(picker) = self.guide_val_picker {
+            let options = match picker {
+                ValorantFilterPicker::Agent => VALORANT_AGENTS,
+                ValorantFilterPicker::Map => VALORANT_MAPS,
+            };
+            egui::Frame::NONE
+                .fill(surface_tint(is_light, 11))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(egui::Margin::same((6.0 * s).round() as i8))
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("val_picker_scroll")
+                        .max_height(body_h - 12.0 * s)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = Vec2::new(4.0 * s, 4.0 * s);
+                                for &opt in options {
+                                    let selected = match picker {
+                                        ValorantFilterPicker::Agent => self.guide_val_agent == opt,
+                                        ValorantFilterPicker::Map => self.guide_val_map == opt,
+                                    };
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                RichText::new(opt).size(9.0 * s).color(
+                                                    if selected {
+                                                        contrast_fg(accent)
+                                                    } else {
+                                                        text_col
+                                                    },
+                                                ),
+                                            )
+                                            .fill(if selected {
+                                                accent
+                                            } else {
+                                                surface_tint(is_light, 18)
+                                            })
+                                            .corner_radius(CornerRadius::same(6))
+                                            .min_size(Vec2::new(0.0, 18.0 * s)),
+                                        )
+                                        .on_hover_cursor(CursorIcon::PointingHand)
+                                        .clicked()
+                                    {
+                                        match picker {
+                                            ValorantFilterPicker::Agent => {
+                                                self.guide_val_agent = opt.to_owned();
+                                            }
+                                            ValorantFilterPicker::Map => {
+                                                self.guide_val_map = opt.to_owned();
+                                            }
+                                        }
+                                        self.guide_val_picker = None;
+                                        trigger_search = true;
+                                    }
+                                }
+                            });
+                        });
+                });
+        } else if self.guide_val_loading {
+            ui.allocate_ui_with_layout(
+                Vec2::new(avail_w, body_h),
+                egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                |ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "Searching {} lineups...",
+                            self.guide_val_source.label()
+                        ))
+                        .size(10.0 * s)
+                        .color(muted),
+                    );
+                },
+            );
+        } else if self.guide_val_results.is_empty() {
+            ui.allocate_ui_with_layout(
+                Vec2::new(avail_w, body_h),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    if let Some(err) = &self.guide_val_error {
+                        ui.label(
+                            RichText::new(err)
+                                .size(9.5 * s)
+                                .color(Color32::from_rgb(232, 132, 128)),
+                        );
+                        ui.add_space(4.0 * s);
+                    } else {
+                        ui.label(
+                            RichText::new(
+                                "Pick an Agent, Map, or type keywords to find YouTube or Web lineup guides.",
+                            )
+                            .size(9.5 * s)
+                            .color(muted),
+                        );
+                        ui.add_space(6.0 * s);
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(5.0 * s, 5.0 * s);
+                        for (label, agent, map, query) in [
+                            ("Sova · Ascent A", "Sova", "Ascent", "A site recon"),
+                            ("Viper · Bind Post-Plant", "Viper", "Bind", "post plant snake bite"),
+                            ("Killjoy · Haven C", "Killjoy", "Haven", "C site setup"),
+                        ] {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new(label).size(9.0 * s).color(text_col),
+                                    )
+                                    .fill(surface_tint(is_light, 16))
+                                    .corner_radius(CornerRadius::same(6))
+                                    .min_size(Vec2::new(0.0, 20.0 * s)),
+                                )
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                self.guide_val_agent = agent.to_owned();
+                                self.guide_val_map = map.to_owned();
+                                self.guide_val_query = query.to_owned();
+                                trigger_search = true;
+                            }
+                        }
+                    });
+                    if let Some(fallback) = self.guide_val_fallback_url.clone() {
+                        ui.add_space(6.0 * s);
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(format!(
+                                        "Open {} Search Directly",
+                                        self.guide_val_source.label()
+                                    ))
+                                    .size(9.2 * s)
+                                    .color(accent),
+                                )
+                                .fill(surface_tint(is_light, 14))
+                                .corner_radius(CornerRadius::same(6)),
+                            )
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            open_app_url = Some(fallback);
+                        }
+                    }
+                },
+            );
+        } else {
+            egui::ScrollArea::vertical()
+                .id_salt("val_guide_results_scroll")
+                .max_height(body_h)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for item in &self.guide_val_results {
+                        egui::Frame::NONE
+                            .fill(surface_tint(is_light, 11))
+                            .corner_radius(CornerRadius::same(7))
+                            .inner_margin(egui::Margin::symmetric(
+                                (7.0 * s).round() as i8,
+                                (4.0 * s).round() as i8,
+                            ))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    let text_w = (ui.available_width() - 78.0 * s).max(120.0 * s);
+                                    ui.allocate_ui_with_layout(
+                                        Vec2::new(text_w, 26.0 * s),
+                                        egui::Layout::top_down(egui::Align::Min),
+                                        |ui| {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&item.title)
+                                                        .font(ui_bold_font(9.5 * s))
+                                                        .color(text_col),
+                                                )
+                                                .truncate(),
+                                            );
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(format!(
+                                                        "{} · {}",
+                                                        item.source_label, item.subtitle
+                                                    ))
+                                                    .size(8.4 * s)
+                                                    .color(muted),
+                                                )
+                                                .truncate(),
+                                            );
+                                        },
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if ui
+                                                .add(
+                                                    egui::Button::new(
+                                                        RichText::new("↗")
+                                                            .size(9.0 * s)
+                                                            .color(muted),
+                                                    )
+                                                    .fill(surface_tint(is_light, 16))
+                                                    .corner_radius(CornerRadius::same(5))
+                                                    .min_size(Vec2::new(20.0 * s, 20.0 * s)),
+                                                )
+                                                .on_hover_cursor(CursorIcon::PointingHand)
+                                                .on_hover_text("Open in browser")
+                                                .clicked()
+                                            {
+                                                open_ext_url = Some(item.url.clone());
+                                            }
+                                            if ui
+                                                .add(
+                                                    egui::Button::new(
+                                                        RichText::new("Open")
+                                                            .font(ui_bold_font(8.8 * s))
+                                                            .color(contrast_fg(accent)),
+                                                    )
+                                                    .fill(accent)
+                                                    .corner_radius(CornerRadius::same(5))
+                                                    .min_size(Vec2::new(40.0 * s, 20.0 * s)),
+                                                )
+                                                .on_hover_cursor(CursorIcon::PointingHand)
+                                                .clicked()
+                                            {
+                                                open_app_url = Some(item.url.clone());
+                                            }
+                                        },
+                                    );
+                                });
+                            });
+                        ui.add_space(3.0 * s);
+                    }
+                });
+        }
+
+        if trigger_search {
+            self.trigger_valorant_search(ctx);
+        }
+        if let Some(url) = open_app_url {
+            open_embedded_app_window(&url);
+        } else if let Some(url) = open_ext_url {
+            open_external_url(&url);
+        }
+    }
+
+    fn render_game_guide_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let accent = self.effective_accent();
+        let text_col = self.text_color32();
+        let muted = self.muted_color32();
+        let is_light = self.is_light_surface();
+        let s = self.config.scale;
+
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 5.0 * s;
+            for game in GameGuideGame::ALL {
+                let active = self.guide_game == game;
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new(game.label())
+                                .font(ui_bold_font(9.8 * s))
+                                .color(if active {
+                                    contrast_fg(accent)
+                                } else {
+                                    text_col
+                                }),
+                        )
+                        .fill(if active {
+                            accent
+                        } else {
+                            surface_tint(is_light, 16)
+                        })
+                        .corner_radius(CornerRadius::same(7))
+                        .min_size(Vec2::new(0.0, 21.0 * s)),
+                    )
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    self.guide_game = game;
+                    self.guide_val_picker = None;
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(self.guide_game.subtitle())
+                            .size(8.8 * s)
+                            .color(muted),
+                    )
+                    .truncate(),
+                );
+            });
+        });
+
+        let style = GuideThemeStyle {
+            accent,
+            text_col,
+            muted,
+            is_light,
+            s,
+        };
+        ui.add_space(5.0 * s);
+        match self.guide_game {
+            GameGuideGame::GenshinImpact => {
+                self.render_genshin_guide_tab(ui, ctx, style);
+            }
+            GameGuideGame::Valorant => {
+                self.render_valorant_guide_tab(ui, ctx, style);
+            }
         }
     }
 
@@ -14742,5 +15916,88 @@ mod tests {
         );
         assert!(out.shapes.len() > 10, "expected lyric + translation shapes");
         out.textures_delta.clear();
+    }
+
+    #[test]
+    fn tab_selection_syncs_idle_mode_and_fullscreen_visibility() {
+        let cfg = Config {
+            idle_display: IdleDisplayMode::Mascot,
+            hide_in_fullscreen: true,
+            show_game_guide: true,
+            ..Config::default()
+        };
+
+        assert!(visible_tabs(&cfg).contains(&IslandTab::GameGuide));
+        assert_eq!(IslandTab::Overview.idle_mode_override(), None);
+        assert_eq!(
+            IslandTab::Music.idle_mode_override(),
+            Some(IdleDisplayMode::Lyrics)
+        );
+        assert_eq!(
+            IslandTab::Calendar.idle_mode_override(),
+            Some(IdleDisplayMode::NextEvent)
+        );
+        assert_eq!(
+            IslandTab::Pomodoro.idle_mode_override(),
+            Some(IdleDisplayMode::Pomodoro)
+        );
+        assert_eq!(
+            IslandTab::System.idle_mode_override(),
+            Some(IdleDisplayMode::System)
+        );
+        assert_eq!(
+            IslandTab::Battery.idle_mode_override(),
+            Some(IdleDisplayMode::Battery)
+        );
+        for clock_tab in [
+            IslandTab::Notifications,
+            IslandTab::Controls,
+            IslandTab::Screenshot,
+            IslandTab::Todo,
+            IslandTab::Discord,
+            IslandTab::GameGuide,
+        ] {
+            assert_eq!(clock_tab.idle_mode_override(), Some(IdleDisplayMode::Clock));
+        }
+
+        let (_tx, rx) = mpsc::channel();
+        let (l_tx, _l_rx) = mpsc::channel();
+        let (m_tx, _m_rx) = mpsc::channel();
+        let (c_tx, _c_rx) = mpsc::channel();
+        let mut app = IslandApp::new(
+            cfg,
+            AppChannels {
+                event_rx: rx,
+                lyrics_req_tx: l_tx,
+                media_cmd_tx: m_tx,
+                calendar_cmd_tx: c_tx,
+                ui_ctrl_rx: None,
+                daemon_tx: None,
+                sysmon_cmd_tx: None,
+                controls_cmd_tx: None,
+                controls_snap_rx: None,
+            },
+            None,
+            false,
+        );
+        let video_fs = FullscreenState {
+            exclusive: true,
+            windowed: false,
+            app_name: "mpv".into(),
+            pid: None,
+            is_game: false,
+            xwayland: false,
+            x11_window_id: None,
+        };
+        assert_eq!(app.effective_idle_mode(), IdleDisplayMode::Mascot);
+        assert!(app.should_hide_active_fullscreen(&video_fs));
+
+        app.active_tab = IslandTab::Music;
+        assert_eq!(app.effective_idle_mode(), IdleDisplayMode::Lyrics);
+        assert!(!app.should_hide_active_fullscreen(&video_fs));
+
+        app.active_tab = IslandTab::Notifications;
+        assert_eq!(app.effective_idle_mode(), IdleDisplayMode::Clock);
+        assert!(!app.should_hide_active_fullscreen(&video_fs));
     }
 }

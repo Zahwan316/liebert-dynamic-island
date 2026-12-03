@@ -92,6 +92,43 @@ pub fn apply_configured_fonts_light(ctx: &egui::Context, font_name: &str) {
     apply_configured_fonts_with_options(ctx, font_name, false);
 }
 
+/// Lightweight single-font setup for auxiliary widgets such as the Windows taskbar monitor,
+/// skipping bold and secondary fallback passes that duplicate font table state.
+#[allow(dead_code)]
+pub fn apply_taskbar_fonts_light(ctx: &egui::Context, font_name: &str) {
+    let mut defs = egui::FontDefinitions::empty();
+    defs.families
+        .insert(egui::FontFamily::Proportional, Vec::new());
+    let trimmed = font_name.trim();
+    if !trimmed.is_empty()
+        && let Some(found) = platform_light::list_installed_fonts()
+            .into_iter()
+            .find(|f| f.name.eq_ignore_ascii_case(trimmed))
+        && let Some(blob) = load_font_blob(&found.path)
+    {
+        insert_font_file_into_family(
+            &mut defs,
+            &egui::FontFamily::Proportional,
+            true,
+            "taskbar_font".to_owned(),
+            blob,
+            0u32,
+        );
+    } else if let Some(spec) = platform_light::base_fallback_fonts().into_iter().next()
+        && let Some(blob) = load_font_blob(&spec.path)
+    {
+        insert_font_file_into_family(
+            &mut defs,
+            &egui::FontFamily::Proportional,
+            true,
+            spec.name,
+            blob,
+            spec.face_indices.first().copied().unwrap_or(0),
+        );
+    }
+    ctx.set_fonts(defs);
+}
+
 fn apply_configured_fonts_with_options(
     ctx: &egui::Context,
     font_name: &str,
@@ -174,10 +211,42 @@ fn apply_configured_fonts_with_options(
         fam.push(key);
     }
 
+    for spec in platform_light::base_fallback_fonts() {
+        let Some(blob) = load_font_blob(&spec.path) else {
+            continue;
+        };
+        let target_families: &[egui::FontFamily] = match spec.family {
+            FontFamilyTarget::Proportional | FontFamilyTarget::All => &[
+                egui::FontFamily::Proportional,
+                egui::FontFamily::Monospace,
+                lyrics_bold_family(),
+            ],
+            FontFamilyTarget::Monospace => &[egui::FontFamily::Monospace],
+            FontFamilyTarget::Both => {
+                &[egui::FontFamily::Proportional, egui::FontFamily::Monospace]
+            }
+            FontFamilyTarget::Bold => &[lyrics_bold_family()],
+        };
+        for &face_index in spec.face_indices {
+            let name = if spec.face_indices.len() == 1 && face_index == 0 {
+                spec.name.clone()
+            } else {
+                format!("{}_{}", spec.name, face_index)
+            };
+            let font_data = egui::FontData::from_blob(blob.clone(), face_index);
+            defs.font_data.insert(name.clone(), Arc::new(font_data));
+            for fam_key in target_families {
+                if let Some(fam) = defs.families.get_mut(fam_key) {
+                    fam.push(name.clone());
+                }
+            }
+        }
+    }
+
     ctx.set_fonts(defs);
-    install_base_fallback_fonts(ctx);
 }
 
+#[allow(dead_code)]
 pub fn install_base_fallback_fonts(ctx: &egui::Context) {
     for mut spec in platform_light::base_fallback_fonts() {
         if spec.family == FontFamilyTarget::Proportional {

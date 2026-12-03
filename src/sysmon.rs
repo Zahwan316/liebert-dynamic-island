@@ -26,6 +26,16 @@ pub fn clean_cpu_brand(raw: &str) -> String {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
+pub struct DiskPartitionInfo {
+    pub name: String,
+    pub mount: String,
+    pub used_gb: f32,
+    pub total_gb: f32,
+    pub free_gb: f32,
+    pub used_pct: f32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct SystemMetrics {
     pub cpu_pct: f32,
     pub cpu_temp_c: Option<f32>,
@@ -39,6 +49,7 @@ pub struct SystemMetrics {
     pub disk_used_pct: Option<f32>,
     pub disk_used_gb: Option<f32>,
     pub disk_total_gb: Option<f32>,
+    pub disks: Vec<DiskPartitionInfo>,
     pub disk_activity_pct: Option<f32>,
     pub net_down_bps: u64,
     pub net_up_bps: u64,
@@ -315,21 +326,25 @@ mod imp {
         (mem.dwMemoryLoad as f32, used as f32, total as f32)
     }
 
-    fn read_total_storage_usage() -> Option<(f32, f32, f32)> {
-        use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
+    fn read_all_storage_usage() -> Option<(f32, f32, f32, Vec<super::DiskPartitionInfo>)> {
+        use windows::Win32::Storage::FileSystem::{
+            GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
+        };
         const DRIVE_FIXED: u32 = 3;
+        const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
         let mask = unsafe { GetLogicalDrives() };
         if mask == 0 {
             return None;
         }
         let mut total_bytes_sum = 0u64;
         let mut total_free_sum = 0u64;
+        let mut disks = Vec::new();
         for i in 0..26u32 {
             if (mask & (1 << i)) == 0 {
                 continue;
             }
-            let letter = (b'A' + i as u8) as u16;
-            let root: [u16; 4] = [letter, b':' as u16, b'\\' as u16, 0];
+            let letter_byte = b'A' + i as u8;
+            let root: [u16; 4] = [letter_byte as u16, b':' as u16, b'\\' as u16, 0];
             let pcw = windows::core::PCWSTR(root.as_ptr());
             if unsafe { GetDriveTypeW(pcw) } != DRIVE_FIXED {
                 continue;
@@ -348,6 +363,41 @@ mod imp {
             .is_ok()
                 && total_bytes > 0
             {
+                let mut vol_buf = [0u16; 128];
+                let label = if unsafe {
+                    GetVolumeInformationW(pcw, Some(&mut vol_buf), None, None, None, None)
+                }
+                .is_ok()
+                {
+                    let end = vol_buf
+                        .iter()
+                        .position(|&c| c == 0)
+                        .unwrap_or(vol_buf.len());
+                    String::from_utf16_lossy(&vol_buf[..end]).trim().to_owned()
+                } else {
+                    String::new()
+                };
+                let letter_char = letter_byte as char;
+                let mount = format!("{letter_char}:\\");
+                let name = if label.is_empty() {
+                    mount.clone()
+                } else {
+                    format!("{letter_char}: ({label})")
+                };
+                let used = total_bytes.saturating_sub(total_free);
+                let total_gb = (total_bytes as f64 / GIB) as f32;
+                let used_gb = (used as f64 / GIB) as f32;
+                let free_gb = (total_free as f64 / GIB) as f32;
+                let used_pct =
+                    ((used as f64 / total_bytes as f64) * 100.0).clamp(0.0, 100.0) as f32;
+                disks.push(super::DiskPartitionInfo {
+                    name,
+                    mount,
+                    used_gb,
+                    total_gb,
+                    free_gb,
+                    used_pct,
+                });
                 total_bytes_sum = total_bytes_sum.saturating_add(total_bytes);
                 total_free_sum = total_free_sum.saturating_add(total_free);
             }
@@ -355,13 +405,13 @@ mod imp {
         if total_bytes_sum == 0 {
             return None;
         }
-        const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
         let used = total_bytes_sum.saturating_sub(total_free_sum);
         let pct = ((used as f64 / total_bytes_sum as f64) * 100.0).clamp(0.0, 100.0) as f32;
         Some((
             pct,
             (used as f64 / GIB) as f32,
             (total_bytes_sum as f64 / GIB) as f32,
+            disks,
         ))
     }
 
@@ -399,9 +449,8 @@ mod imp {
         };
 
         let mut needed = 0u32;
-        let _ = unsafe {
-            GetLogicalProcessorInformationEx(RelationProcessorCore, None, &mut needed)
-        };
+        let _ =
+            unsafe { GetLogicalProcessorInformationEx(RelationProcessorCore, None, &mut needed) };
         let mut cores = 0u16;
         if needed > 0 {
             let mut raw_buf = vec![0u8; needed as usize];
@@ -642,28 +691,43 @@ mod imp {
         "default"
     }
 
+    fn extract_pid_from_gpu_instance(instance_name: &str) -> Option<u32> {
+        let rest = instance_name.strip_prefix("pid_")?;
+        let end = rest.find('_')?;
+        rest[..end].parse::<u32>().ok()
+    }
+
+    #[derive(Debug, Clone, Copy, Default)]
+    struct DwmTimingSample {
+        frames_displayed: u64,
+        dx_presents: u64,
+        frames_complete: u64,
+    }
+
     pub struct Sampler {
         prev_cpu: Option<(u64, u64, u64)>,
         prev_net: Option<(u64, u64, Instant)>,
-        last_disk_cap: Option<((f32, f32, f32), Instant)>,
+        last_disk_cap: Option<((f32, f32, f32, Vec<super::DiskPartitionInfo>), Instant)>,
         pdh_disk: Option<PdhCounter>,
         pdh_gpu_util: Option<PdhCounter>,
+        pdh_gpu_refresh_ticks: u8,
         pdh_gpu_vram: Option<PdhCounter>,
         pdh_thermal: Option<PdhCounter>,
         dxgi_vram_total_mb: Option<f32>,
         nvidia_cache: Option<(GpuSample, Instant)>,
         fps_tracker: super::FpsTracker,
         last_game_pid: Option<u32>,
-        prev_dwm_sample: Option<(u64, Instant)>,
+        prev_dwm_sample: Option<(DwmTimingSample, Instant)>,
         cpu_brand: String,
         cpu_cores: u16,
         cpu_threads: u16,
     }
 
-    fn read_rtss_sample(target_pid: Option<u32>) -> Option<(f32, f32)> {
+    fn read_rtss_sample(target_pid: Option<u32>, target_app: &str) -> Option<(f32, f32, u32)> {
         use windows::Win32::Foundation::CloseHandle;
         use windows::Win32::System::Memory::{
-            FILE_MAP_READ, MapViewOfFile, OpenFileMappingW, UnmapViewOfFile,
+            FILE_MAP_READ, MEMORY_BASIC_INFORMATION, MapViewOfFile, OpenFileMappingW,
+            UnmapViewOfFile, VirtualQuery,
         };
         let handle =
             unsafe { OpenFileMappingW(FILE_MAP_READ.0, false, w!("RTSSSharedMemoryV2")) }.ok()?;
@@ -672,59 +736,93 @@ mod imp {
             let _ = unsafe { CloseHandle(handle) };
             return None;
         }
-        let base = view.Value as *const u8;
-        let read_u32 = |off: usize| -> u32 {
-            let ptr = unsafe { base.add(off) as *const [u8; 4] };
-            u32::from_le_bytes(unsafe { *ptr })
+        let mut mbi = MEMORY_BASIC_INFORMATION::default();
+        let region_bytes = if unsafe {
+            VirtualQuery(
+                Some(view.Value),
+                &mut mbi,
+                std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+            )
+        } >= std::mem::size_of::<MEMORY_BASIC_INFORMATION>()
+        {
+            mbi.RegionSize
+        } else {
+            0
         };
-        let sig = read_u32(0);
-        let ver = read_u32(4);
-        let entry_sz = read_u32(8) as usize;
-        let arr_off = read_u32(12) as usize;
-        let arr_len = (read_u32(16) as usize).min(256);
-        let mut best: Option<(f32, f32)> = None;
-        // 'RTSS' ASCII signature 0x52545353 and version >= 2.0.
-        if sig == 0x5254_5353 && ver >= 0x0002_0000 && entry_sz >= 288 && arr_off > 0 {
-            for i in 0..arr_len {
-                let off = arr_off + i * entry_sz;
-                let pid = read_u32(off);
-                if pid == 0 {
-                    continue;
-                }
-                if let Some(want) = target_pid
-                    && pid != want
-                {
-                    continue;
-                }
-                let t0 = read_u32(off + 268);
-                let t1 = read_u32(off + 272);
-                let frames = read_u32(off + 276);
-                let frametime_us = read_u32(off + 280);
-                let dt_ms = t1.saturating_sub(t0);
-                let fps = if dt_ms > 0 && frames > 0 {
-                    (frames as f32 * 1000.0) / dt_ms as f32
-                } else if frametime_us > 0 {
-                    1_000_000.0 / frametime_us as f32
-                } else {
-                    0.0
-                };
-                if (1.0..=999.0).contains(&fps) {
+        let mut best: Option<(u8, f32, f32, u32)> = None;
+        if region_bytes >= 20 {
+            let base = view.Value as *const u8;
+            let read_u32 = |off: usize| -> u32 {
+                let ptr = unsafe { base.add(off) as *const [u8; 4] };
+                u32::from_le_bytes(unsafe { *ptr })
+            };
+            let sig = read_u32(0);
+            let ver = read_u32(4);
+            let entry_sz = read_u32(8) as usize;
+            let arr_off = read_u32(12) as usize;
+            let arr_len = (read_u32(16) as usize).min(256);
+            let target_lc = target_app.trim().to_ascii_lowercase();
+            // 'RTSS' ASCII signature 0x52545353 and version >= 2.0.
+            if sig == 0x5254_5353 && ver >= 0x0002_0000 && entry_sz >= 288 && arr_off > 0 {
+                for i in 0..arr_len {
+                    let off = arr_off.saturating_add(i.saturating_mul(entry_sz));
+                    if off.saturating_add(284) > region_bytes {
+                        break;
+                    }
+                    let pid = read_u32(off);
+                    if pid == 0 {
+                        continue;
+                    }
+                    let t0 = read_u32(off + 268);
+                    let t1 = read_u32(off + 272);
+                    let frames = read_u32(off + 276);
+                    let frametime_us = read_u32(off + 280);
+                    let dt_ms = t1.wrapping_sub(t0);
+                    let fps = if dt_ms > 0 && dt_ms < 10_000 && frames > 0 {
+                        (frames as f32 * 1000.0) / dt_ms as f32
+                    } else if frametime_us > 0 {
+                        1_000_000.0 / frametime_us as f32
+                    } else {
+                        0.0
+                    };
+                    if !(1.0..=999.0).contains(&fps) {
+                        continue;
+                    }
                     let ft_ms = if frametime_us > 0 {
                         frametime_us as f32 / 1000.0
                     } else {
                         1000.0 / fps
                     };
-                    best = Some((fps, ft_ms));
-                    break;
+                    let prio = if target_pid == Some(pid) {
+                        3
+                    } else if !target_lc.is_empty() {
+                        let name_bytes =
+                            unsafe { std::slice::from_raw_parts(base.add(off + 4), 260) };
+                        let nul = name_bytes
+                            .iter()
+                            .position(|&b| b == 0)
+                            .unwrap_or(name_bytes.len());
+                        let name_lc =
+                            String::from_utf8_lossy(&name_bytes[..nul]).to_ascii_lowercase();
+                        if name_lc.contains(&target_lc) { 2 } else { 1 }
+                    } else {
+                        1
+                    };
+                    if best.is_none_or(|(bp, ..)| prio > bp) {
+                        best = Some((prio, fps, ft_ms, pid));
+                        if prio == 3 {
+                            break;
+                        }
+                    }
                 }
             }
         }
         let _ = unsafe { UnmapViewOfFile(view) };
         let _ = unsafe { CloseHandle(handle) };
-        best
+        best.map(|(_, fps, ft, pid)| (fps, ft, pid))
     }
 
-    fn read_dwm_frames_displayed() -> Option<u64> {
+    fn read_dwm_timing_sample() -> Option<DwmTimingSample> {
         use windows::Win32::Foundation::HWND;
         use windows::Win32::Graphics::Dwm::{DWM_TIMING_INFO, DwmGetCompositionTimingInfo};
         let mut info = DWM_TIMING_INFO {
@@ -732,7 +830,11 @@ mod imp {
             ..Default::default()
         };
         unsafe { DwmGetCompositionTimingInfo(HWND::default(), &mut info) }.ok()?;
-        Some(info.cFramesDisplayed)
+        Some(DwmTimingSample {
+            frames_displayed: info.cFramesDisplayed,
+            dx_presents: u64::from(info.cDXPresent),
+            frames_complete: info.cFramesComplete,
+        })
     }
 
     impl Sampler {
@@ -746,6 +848,7 @@ mod imp {
                 pdh_gpu_util: PdhCounter::new(w!(
                     "\\GPU Engine(*engtype_3D)\\Utilization Percentage"
                 )),
+                pdh_gpu_refresh_ticks: 0,
                 pdh_gpu_vram: PdhCounter::new(w!("\\GPU Adapter Memory(*)\\Dedicated Usage")),
                 pdh_thermal: PdhCounter::new(w!(
                     "\\Thermal Zone Information(*)\\High Precision Temperature"
@@ -777,19 +880,21 @@ mod imp {
             let (ram_pct, ram_used_gb, ram_total_gb) = read_ram();
 
             let now = Instant::now();
-            let disk_cap = match self.last_disk_cap {
-                Some((v, at)) if now.duration_since(at) < Duration::from_secs(10) => Some(v),
+            let disk_cap = match &self.last_disk_cap {
+                Some((v, at)) if now.duration_since(*at) < Duration::from_secs(10) => {
+                    Some(v.clone())
+                }
                 _ => {
-                    let v = read_total_storage_usage();
-                    if let Some(cap) = v {
-                        self.last_disk_cap = Some((cap, now));
+                    let v = read_all_storage_usage();
+                    if let Some(cap) = v.as_ref() {
+                        self.last_disk_cap = Some((cap.clone(), now));
                     }
                     v
                 }
             };
-            let (disk_used_pct, disk_used_gb, disk_total_gb) = match disk_cap {
-                Some((p, u, t)) => (Some(p), Some(u), Some(t)),
-                None => (None, None, None),
+            let (disk_used_pct, disk_used_gb, disk_total_gb, disks) = match disk_cap {
+                Some((p, u, t, list)) => (Some(p), Some(u), Some(t), list),
+                None => (None, None, None, Vec::new()),
             };
 
             let disk_activity_pct = if collect_disk {
@@ -845,15 +950,27 @@ mod imp {
                 cpu_temp_c = best_temp;
             }
 
+            let fg = crate::platform::snapshot_foreground();
             let mut gpu_pct: Option<f32> = None;
+            let mut fg_pid_gpu_pct: Option<f32> = None;
+            let mut saw_gpu_sample = false;
             if let Some(gpu_counter) = self.pdh_gpu_util.as_mut() {
                 let mut by_luid: HashMap<String, f64> = HashMap::new();
+                let mut pid_sum = 0.0f64;
+                let mut pid_seen = false;
                 if gpu_counter.sample_array(PDH_FMT_DOUBLE, |name, val| {
                     let v = unsafe { val.Anonymous.doubleValue };
                     if v.is_finite() && v >= 0.0 {
+                        saw_gpu_sample = true;
                         *by_luid
                             .entry(extract_luid_key(name).to_owned())
                             .or_default() += v;
+                        if let Some(target_pid) = fg.pid
+                            && extract_pid_from_gpu_instance(name) == Some(target_pid)
+                        {
+                            pid_sum += v;
+                            pid_seen = true;
+                        }
                     }
                 }) {
                     gpu_pct = by_luid
@@ -862,7 +979,24 @@ mod imp {
                             Some(acc.map_or(v, |prev| prev.max(v)))
                         })
                         .map(|v| (v as f32).clamp(0.0, 100.0));
+                    if pid_seen {
+                        fg_pid_gpu_pct = Some((pid_sum as f32).clamp(0.0, 100.0));
+                    }
                 }
+            }
+            // Refresh wildcard PDH GPU Engine query periodically if a newly launched .exe game
+            // isn't appearing in the existing counter instance snapshot.
+            if (!saw_gpu_sample || (fg.pid.is_some() && fg_pid_gpu_pct.is_none()))
+                && !crate::platform::is_known_non_game_app(&fg.app_name)
+            {
+                self.pdh_gpu_refresh_ticks = self.pdh_gpu_refresh_ticks.saturating_add(1);
+                if self.pdh_gpu_refresh_ticks >= 12 {
+                    self.pdh_gpu_refresh_ticks = 0;
+                    self.pdh_gpu_util =
+                        PdhCounter::new(w!("\\GPU Engine(*engtype_3D)\\Utilization Percentage"));
+                }
+            } else {
+                self.pdh_gpu_refresh_ticks = 0;
             }
 
             let mut gpu_vram_used_mb: Option<f32> = None;
@@ -882,7 +1016,7 @@ mod imp {
             let mut gpu_temp_c: Option<f32> = None;
 
             let nv = match self.nvidia_cache {
-                Some((cached, at)) if now.duration_since(at) < Duration::from_secs(2) => {
+                Some((cached, at)) if now.duration_since(at) < Duration::from_secs(3) => {
                     Some(cached)
                 }
                 _ => {
@@ -895,14 +1029,27 @@ mod imp {
             };
             if let Some(nv) = nv {
                 gpu_temp_c = nv.temp_c.or(gpu_temp_c);
-                gpu_pct = nv.util_pct.or(gpu_pct);
+                // Keep the higher active GPU utilization so an idle discrete/integrated GPU at 0%
+                // never masks the GPU actually rendering the game.
+                gpu_pct = match (nv.util_pct, gpu_pct) {
+                    (Some(a), Some(b)) => Some(a.max(b)),
+                    (a, b) => a.or(b),
+                };
                 gpu_vram_used_mb = nv.vram_used_mb.or(gpu_vram_used_mb);
                 gpu_vram_total_mb = nv.vram_total_mb.or(gpu_vram_total_mb);
             }
 
-            let fg = crate::platform::snapshot_foreground();
-            let game_active =
-                fg.is_game || ((fg.exclusive || fg.windowed) && gpu_pct.is_some_and(|g| g >= 12.0));
+            let rtss_sample = read_rtss_sample(fg.pid, &fg.app_name);
+            let non_game = crate::platform::is_known_non_game_app(&fg.app_name);
+            let rtss_matched = rtss_sample.is_some_and(|(_, _, rpid)| {
+                fg.pid == Some(rpid) || (!non_game && (fg.exclusive || fg.windowed))
+            });
+            let exe_rendering_3d = !non_game
+                && (fg_pid_gpu_pct.is_some_and(|g| g >= 3.0)
+                    || ((fg.exclusive || fg.windowed) && gpu_pct.is_some_and(|g| g >= 8.0))
+                    || (fg.app_name.to_ascii_lowercase().ends_with(".exe")
+                        && gpu_pct.is_some_and(|g| g >= 10.0)));
+            let game_active = fg.is_game || rtss_matched || exe_rendering_3d;
             let mut game_name = String::new();
             let mut fps = None;
             let mut fps_avg = None;
@@ -918,14 +1065,22 @@ mod imp {
                     self.fps_tracker.reset();
                     self.prev_dwm_sample = None;
                 }
-                if let Some((rtss_fps, rtss_ft)) = read_rtss_sample(fg.pid) {
+                if let Some((rtss_fps, rtss_ft, _)) = rtss_sample {
                     self.fps_tracker.record_sampled(now, rtss_fps, rtss_ft);
                     fps_source = "RTSS".to_owned();
-                } else if let Some(curr_frames) = read_dwm_frames_displayed() {
-                    if let Some((prev_frames, prev_at)) = self.prev_dwm_sample {
+                } else if let Some(curr_dwm) = read_dwm_timing_sample() {
+                    if let Some((prev_dwm, prev_at)) = self.prev_dwm_sample {
                         let dt = now.duration_since(prev_at).as_secs_f32();
-                        let df = curr_frames.saturating_sub(prev_frames);
-                        if dt >= 0.15 && df > 0 {
+                        let df = if curr_dwm.frames_displayed > prev_dwm.frames_displayed {
+                            curr_dwm.frames_displayed - prev_dwm.frames_displayed
+                        } else if curr_dwm.dx_presents > prev_dwm.dx_presents {
+                            curr_dwm.dx_presents - prev_dwm.dx_presents
+                        } else {
+                            curr_dwm
+                                .frames_complete
+                                .saturating_sub(prev_dwm.frames_complete)
+                        };
+                        if dt >= 0.12 && df > 0 {
                             let sampled_fps = df as f32 / dt;
                             if sampled_fps >= 1.5 {
                                 self.fps_tracker.record_sampled(
@@ -936,7 +1091,7 @@ mod imp {
                             }
                         }
                     }
-                    self.prev_dwm_sample = Some((curr_frames, now));
+                    self.prev_dwm_sample = Some((curr_dwm, now));
                     if fps_source.is_empty() {
                         fps_source = "DWM".to_owned();
                     }
@@ -967,6 +1122,7 @@ mod imp {
                 disk_used_pct,
                 disk_used_gb,
                 disk_total_gb,
+                disks,
                 disk_activity_pct,
                 net_down_bps,
                 net_up_bps,
@@ -1089,7 +1245,7 @@ mod imp {
         prev_cpu: Option<(u64, u64, u64)>,
         prev_disk: Option<(u64, u64, Instant)>,
         prev_net: Option<(u64, u64, Instant)>,
-        disk_capacity: Option<(Instant, f32, f32, f32)>,
+        disk_capacity: Option<(Instant, f32, f32, f32, Vec<super::DiskPartitionInfo>)>,
         cpu_temp_sensor: Option<(Instant, Option<PathBuf>)>,
         gpu_cache: Option<(Instant, GpuSample)>,
         damage_watcher: Option<LinuxDamageWatcher>,
@@ -1207,14 +1363,16 @@ mod imp {
             // even when taskbar_show_disk is false.
             let recently_cached = self
                 .disk_capacity
+                .as_ref()
                 .is_some_and(|(at, ..)| at.elapsed() < Duration::from_secs(10));
-            if !recently_cached && let Some((pct, used_gb, total_gb)) = disk_capacity() {
-                self.disk_capacity = Some((Instant::now(), pct, used_gb, total_gb));
+            if !recently_cached && let Some((pct, used_gb, total_gb, disks)) = disk_capacity() {
+                self.disk_capacity = Some((Instant::now(), pct, used_gb, total_gb, disks));
             }
-            if let Some((_, pct, used_gb, total_gb)) = self.disk_capacity {
-                out.disk_used_pct = Some(pct);
-                out.disk_used_gb = Some(used_gb);
-                out.disk_total_gb = Some(total_gb);
+            if let Some((_, pct, used_gb, total_gb, disks)) = &self.disk_capacity {
+                out.disk_used_pct = Some(*pct);
+                out.disk_used_gb = Some(*used_gb);
+                out.disk_total_gb = Some(*total_gb);
+                out.disks = disks.clone();
             }
 
             if collect_disk {
@@ -1618,7 +1776,7 @@ mod imp {
         map
     }
 
-    fn statvfs_root() -> Option<(f32, f32, f32)> {
+    fn statvfs_root() -> Option<(f32, f32, f32, Vec<super::DiskPartitionInfo>)> {
         let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
         let rc = unsafe { libc::statvfs(c"/".as_ptr(), &mut st) };
         if rc != 0 || st.f_blocks == 0 || st.f_frsize == 0 {
@@ -1632,17 +1790,24 @@ mod imp {
         let denom = used_b.saturating_add(avail_b).max(1);
         let pct = ((used_b as f64 / denom as f64) * 100.0).clamp(0.0, 100.0) as f32;
         const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
-        Some((
-            pct,
-            (used_b as f64 / GIB) as f32,
-            (total_b as f64 / GIB) as f32,
-        ))
+        let used_gb = (used_b as f64 / GIB) as f32;
+        let total_gb = (total_b as f64 / GIB) as f32;
+        let free_gb = (avail_b as f64 / GIB) as f32;
+        let disks = vec![super::DiskPartitionInfo {
+            name: "/".to_owned(),
+            mount: "/".to_owned(),
+            used_gb,
+            total_gb,
+            free_gb,
+            used_pct: pct,
+        }];
+        Some((pct, used_gb, total_gb, disks))
     }
 
     /// Aggregate unique backing filesystems via POSIX `df -P -k` + `/proc/mounts` fstype filtering,
     /// deduplicating Btrfs/bind subvolumes and excluding pseudo/loop/AppImage mounts, with a direct
     /// `statvfs("/")` fallback when `df` cannot inspect `/` (e.g. sandboxed environments).
-    fn disk_capacity() -> Option<(f32, f32, f32)> {
+    fn disk_capacity() -> Option<(f32, f32, f32, Vec<super::DiskPartitionInfo>)> {
         let mounts_raw = fs::read_to_string("/proc/mounts").unwrap_or_default();
         let fstypes = parse_proc_mounts_fstypes(&mounts_raw);
         let out = std::process::Command::new("df")
@@ -1664,7 +1829,7 @@ mod imp {
     pub(crate) fn parse_df_capacity_with_fs(
         text: &str,
         fstypes: &HashMap<String, String>,
-    ) -> Option<(f32, f32, f32)> {
+    ) -> Option<(f32, f32, f32, Vec<super::DiskPartitionInfo>)> {
         const PSEUDO_FS: &[&str] = &[
             "tmpfs",
             "devtmpfs",
@@ -1698,6 +1863,7 @@ mod imp {
         let mut total_kb = 0_u64;
         let mut used_kb = 0_u64;
         let mut seen_devs: HashSet<&str> = HashSet::new();
+        let mut disks = Vec::new();
         let mut found = false;
 
         for line in text.lines().skip(1) {
@@ -1728,6 +1894,10 @@ mod imp {
             let Some(used) = cols[2].parse::<u64>().ok() else {
                 continue;
             };
+            let avail_kb = cols[3]
+                .parse::<u64>()
+                .ok()
+                .unwrap_or_else(|| total.saturating_sub(used));
             if total == 0 {
                 continue;
             }
@@ -1735,6 +1905,24 @@ mod imp {
                 // Btrfs subvolumes (@, @home, @var) or bind mounts share one partition; count once.
                 continue;
             }
+            let dev_short = fs.rsplit('/').next().unwrap_or(fs);
+            let name = if mount == "/" {
+                format!("/ ({dev_short})")
+            } else {
+                format!("{mount} ({dev_short})")
+            };
+            let d_total_gb = (total as f64 / 1_048_576.0) as f32;
+            let d_used_gb = (used as f64 / 1_048_576.0) as f32;
+            let d_free_gb = (avail_kb as f64 / 1_048_576.0) as f32;
+            let d_pct = (used as f64 / total as f64 * 100.0).clamp(0.0, 100.0) as f32;
+            disks.push(super::DiskPartitionInfo {
+                name,
+                mount,
+                used_gb: d_used_gb,
+                total_gb: d_total_gb,
+                free_gb: d_free_gb,
+                used_pct: d_pct,
+            });
             total_kb = total_kb.saturating_add(total);
             used_kb = used_kb.saturating_add(used);
             found = true;
@@ -1747,12 +1935,13 @@ mod imp {
             pct,
             (used_kb as f64 / 1_048_576.0) as f32,
             (total_kb as f64 / 1_048_576.0) as f32,
+            disks,
         ))
     }
 
     #[cfg(test)]
-    pub(crate) fn parse_df_capacity(text: &str) -> Option<f32> {
-        parse_df_capacity_with_fs(text, &HashMap::new()).map(|(pct, _, _)| pct)
+    pub(crate) fn parse_df_capacity(text: &str) -> Option<(f32, Vec<super::DiskPartitionInfo>)> {
+        parse_df_capacity_with_fs(text, &HashMap::new()).map(|(pct, _, _, disks)| (pct, disks))
     }
 
     fn disk_io_ticks() -> Option<(u64, u64)> {
@@ -1845,8 +2034,11 @@ mod imp {
                         tmpfs 10000 8000 2000 80% /dev/shm\n\
                         Liebert_Dynamic_Island-0.2.0-x86_64.AppImage 5632 5632 0 100% /tmp/.mount_Lieber\n\
                         /dev/sdb1 200000 100000 100000 50% /home\n";
-            let pct = super::parse_df_capacity(text).expect("capacity");
+            let (pct, disks) = super::parse_df_capacity(text).expect("capacity");
             assert!((pct - 46.666_668).abs() < 0.01, "unexpected {pct}");
+            assert_eq!(disks.len(), 2);
+            assert_eq!(disks[0].mount, "/");
+            assert_eq!(disks[1].mount, "/home");
         }
 
         #[test]
@@ -1930,7 +2122,7 @@ pub fn spawn_sysmon_worker(
                 on_wake();
 
                 let wait = if is_gaming {
-                    Duration::from_millis(interval_ms.min(500))
+                    Duration::from_millis(interval_ms.min(250))
                 } else if enabled {
                     Duration::from_millis(interval_ms)
                 } else {

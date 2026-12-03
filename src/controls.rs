@@ -369,10 +369,7 @@ fn app_bin_dir() -> std::path::PathBuf {
 fn download_ffmpeg_backend() -> Result<String, String> {
     let bin_dir = app_bin_dir();
     std::fs::create_dir_all(&bin_dir).map_err(|e| format!("create bin dir: {e}"))?;
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(180)))
-        .build()
-        .into();
+    let agent = crate::net::http_agent();
 
     #[cfg(windows)]
     {
@@ -388,6 +385,9 @@ fn download_ffmpeg_backend() -> Result<String, String> {
                 "User-Agent",
                 concat!("LiebertDynamicIsland/", env!("CARGO_PKG_VERSION")),
             )
+            .config()
+            .timeout_global(Some(Duration::from_secs(180)))
+            .build()
             .call()
             .map_err(|e| format!("GET ffmpeg: {e}"))?;
         let mut reader = resp.body_mut().as_reader();
@@ -431,6 +431,9 @@ fn download_ffmpeg_backend() -> Result<String, String> {
                 "User-Agent",
                 concat!("LiebertDynamicIsland/", env!("CARGO_PKG_VERSION")),
             )
+            .config()
+            .timeout_global(Some(Duration::from_secs(180)))
+            .build()
             .call()
             .map_err(|e| format!("GET ffmpeg: {e}"))?;
         let mut reader = resp.body_mut().as_reader();

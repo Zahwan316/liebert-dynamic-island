@@ -333,7 +333,8 @@ pub fn run_daemon(demo_mode: bool) -> ExitCode {
                     let fs = crate::platform::should_hide_for_fullscreen_state(
                         daemon.config.hide_in_fullscreen,
                         daemon.config.hide_in_windowed_fullscreen,
-                        daemon.config.fullscreen_keep_visible_in_games,
+                        daemon.config.fullscreen_keep_visible_in_games
+                            || daemon.config.system_pill_show_fps_in_games,
                         &daemon.config.fullscreen_excluded_apps,
                         &fs_state,
                         false,

@@ -195,6 +195,7 @@ pub enum IconKind {
     Discord,
     Headphones,
     Refresh,
+    Gamepad,
 }
 
 pub fn icon_button(
@@ -1526,6 +1527,31 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, kind: IconKind, color: Co
                 tip + Vec2::new(-s * 0.12, s * 0.14),
             ];
             painter.add(egui::Shape::convex_polygon(arrow, color, Stroke::NONE));
+        }
+        IconKind::Gamepad => {
+            let body = Rect::from_center_size(c, Vec2::new(s * 0.82, s * 0.50));
+            painter.rect_stroke(
+                body,
+                CornerRadius::same((s * 0.22).round().max(3.0) as u8),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            // Left D-pad cross.
+            let dcx = c.x - s * 0.19;
+            let dcy = c.y;
+            let arm = s * 0.11;
+            painter.line_segment(
+                [Pos2::new(dcx - arm, dcy), Pos2::new(dcx + arm, dcy)],
+                stroke,
+            );
+            painter.line_segment(
+                [Pos2::new(dcx, dcy - arm), Pos2::new(dcx, dcy + arm)],
+                stroke,
+            );
+            // Right face buttons.
+            let dot_r = (s * 0.055).max(1.2);
+            painter.circle_filled(Pos2::new(c.x + s * 0.15, c.y - s * 0.06), dot_r, color);
+            painter.circle_filled(Pos2::new(c.x + s * 0.25, c.y + s * 0.05), dot_r, color);
         }
     }
 }
