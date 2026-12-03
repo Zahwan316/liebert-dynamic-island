@@ -19,6 +19,7 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 ### Fixed
 - **Windows `.exe` Game FPS Detection (`src/platform/mod.rs`, `src/platform/windows.rs`, `src/sysmon.rs`, `src/ui/mod.rs`):** Expanded `is_game_process()`/`NON_GAME_APPS`, captured foreground window title/class (ignoring the app's own `LiebertDynamicIslandLayered` window), matched RTSS/DWM FPS sources for windowed and borderless `.exe` games, and kept the `System` idle pill polling at game cadence so FPS/AVG/MIN-MAX/Frametime appear instead of only CPU/RAM.
 - **Clipboard & Text Input Across Overlay Backends (`src/platform/windows_overlay.rs`, `src/platform/windows_settings.rs`, `src/platform/wayland_layer.rs`, `src/platform/wayland_settings.rs`):** Routed Win32/Wayland key, char, focus, and `CopyText` events through shared helpers, added no-activate focus release on Windows, and wired `wl-copy`/Win32 clipboard writes so guide links and settings text copy reliably.
+- **Windows Release Clippy Gate (`src/sysmon.rs`):** Introduced the `DiskUsageSnapshot` type alias for the aggregate storage tuple so `clippy::type_complexity` stays clean under `-D warnings` on the Windows release runner.
 
 ### Measured
 - `cargo fmt --all -- --check`, `cargo test` **130 passed**, and `cargo clippy --offline --all-targets -- -D warnings` clean. Linux `--release` binary size `12,035,216 B` (`11.48 MiB`). Windows-target clippy could not run locally because `x86_64-w64-mingw32-gcc` is absent on this Linux host; `.github/workflows/release.yml` remains the Windows gate.

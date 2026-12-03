@@ -25,6 +25,7 @@ tags:
 
 - `src/platform/mod.rs`, `src/platform/windows.rs`, `src/sysmon.rs`, `src/ui/mod.rs`: **Deteksi FPS game `.exe` Windows** — perluasan `is_game_process()`/`NON_GAME_APPS`, pembacaan judul/kelas window foreground (mengabaikan window overlay sendiri), pemilihan sumber RTSS/DWM untuk game windowed/borderless, dan polling System pill pada kadensi game agar FPS/AVG/MIN-MAX/Frametime tampil, bukan hanya CPU/RAM.
 - `src/platform/windows_overlay.rs`, `src/platform/windows_settings.rs`, `src/platform/wayland_layer.rs`, `src/platform/wayland_settings.rs`: **Clipboard & input lintas backend** — routing key/char/focus/`CopyText` lewat helper bersama, pelepasan fokus no-activate di Windows, serta penulisan clipboard via Win32/`wl-copy` untuk tautan guide dan teks Settings.
+- `src/sysmon.rs`: **Gate clippy Windows** — menambah alias `DiskUsageSnapshot` untuk tuple agregat storage agar `clippy::type_complexity` tetap bersih di runner Windows (`-D warnings`).
 
 ### Measured (v0.4.4)
 

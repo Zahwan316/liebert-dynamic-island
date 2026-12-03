@@ -35,6 +35,9 @@ pub struct DiskPartitionInfo {
     pub used_pct: f32,
 }
 
+/// Aggregate `(used_pct, used_gb, total_gb, per-disk details)` storage snapshot.
+pub type DiskUsageSnapshot = (f32, f32, f32, Vec<DiskPartitionInfo>);
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SystemMetrics {
     pub cpu_pct: f32,
@@ -326,7 +329,7 @@ mod imp {
         (mem.dwMemoryLoad as f32, used as f32, total as f32)
     }
 
-    fn read_all_storage_usage() -> Option<(f32, f32, f32, Vec<super::DiskPartitionInfo>)> {
+    fn read_all_storage_usage() -> Option<super::DiskUsageSnapshot> {
         use windows::Win32::Storage::FileSystem::{
             GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
         };
@@ -707,7 +710,7 @@ mod imp {
     pub struct Sampler {
         prev_cpu: Option<(u64, u64, u64)>,
         prev_net: Option<(u64, u64, Instant)>,
-        last_disk_cap: Option<((f32, f32, f32, Vec<super::DiskPartitionInfo>), Instant)>,
+        last_disk_cap: Option<(super::DiskUsageSnapshot, Instant)>,
         pdh_disk: Option<PdhCounter>,
         pdh_gpu_util: Option<PdhCounter>,
         pdh_gpu_refresh_ticks: u8,
@@ -1245,7 +1248,7 @@ mod imp {
         prev_cpu: Option<(u64, u64, u64)>,
         prev_disk: Option<(u64, u64, Instant)>,
         prev_net: Option<(u64, u64, Instant)>,
-        disk_capacity: Option<(Instant, f32, f32, f32, Vec<super::DiskPartitionInfo>)>,
+        disk_capacity: Option<(Instant, super::DiskUsageSnapshot)>,
         cpu_temp_sensor: Option<(Instant, Option<PathBuf>)>,
         gpu_cache: Option<(Instant, GpuSample)>,
         damage_watcher: Option<LinuxDamageWatcher>,
@@ -1365,10 +1368,10 @@ mod imp {
                 .disk_capacity
                 .as_ref()
                 .is_some_and(|(at, ..)| at.elapsed() < Duration::from_secs(10));
-            if !recently_cached && let Some((pct, used_gb, total_gb, disks)) = disk_capacity() {
-                self.disk_capacity = Some((Instant::now(), pct, used_gb, total_gb, disks));
+            if !recently_cached && let Some(snapshot) = disk_capacity() {
+                self.disk_capacity = Some((Instant::now(), snapshot));
             }
-            if let Some((_, pct, used_gb, total_gb, disks)) = &self.disk_capacity {
+            if let Some((_, (pct, used_gb, total_gb, disks))) = &self.disk_capacity {
                 out.disk_used_pct = Some(*pct);
                 out.disk_used_gb = Some(*used_gb);
                 out.disk_total_gb = Some(*total_gb);
@@ -1776,7 +1779,7 @@ mod imp {
         map
     }
 
-    fn statvfs_root() -> Option<(f32, f32, f32, Vec<super::DiskPartitionInfo>)> {
+    fn statvfs_root() -> Option<super::DiskUsageSnapshot> {
         let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
         let rc = unsafe { libc::statvfs(c"/".as_ptr(), &mut st) };
         if rc != 0 || st.f_blocks == 0 || st.f_frsize == 0 {
@@ -1807,7 +1810,7 @@ mod imp {
     /// Aggregate unique backing filesystems via POSIX `df -P -k` + `/proc/mounts` fstype filtering,
     /// deduplicating Btrfs/bind subvolumes and excluding pseudo/loop/AppImage mounts, with a direct
     /// `statvfs("/")` fallback when `df` cannot inspect `/` (e.g. sandboxed environments).
-    fn disk_capacity() -> Option<(f32, f32, f32, Vec<super::DiskPartitionInfo>)> {
+    fn disk_capacity() -> Option<super::DiskUsageSnapshot> {
         let mounts_raw = fs::read_to_string("/proc/mounts").unwrap_or_default();
         let fstypes = parse_proc_mounts_fstypes(&mounts_raw);
         let out = std::process::Command::new("df")
@@ -1829,7 +1832,7 @@ mod imp {
     pub(crate) fn parse_df_capacity_with_fs(
         text: &str,
         fstypes: &HashMap<String, String>,
-    ) -> Option<(f32, f32, f32, Vec<super::DiskPartitionInfo>)> {
+    ) -> Option<super::DiskUsageSnapshot> {
         const PSEUDO_FS: &[&str] = &[
             "tmpfs",
             "devtmpfs",
