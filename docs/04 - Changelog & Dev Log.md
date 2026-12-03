@@ -8,6 +8,29 @@ tags:
 
 # 04 - Changelog & Dev Log
 
+## 2026-12-03
+
+### Added (v0.4.4)
+
+- `src/game_guide.rs`, `src/net.rs`, `src/ui/mod.rs`, `src/ui/icons.rs`, `src/config.rs`, `src/ui/settings.rs`: **Tab `Game Guide` lintas Windows/Linux** — menambah tab baru dengan toggle **`Game Guide tab`** berbadge `NEW`, peta mini Teyvat Genshin Impact dengan filter region/marker, URL peta interaktif AppSample `https://genshin-impact-map.appsample.com/`, aksi buka jendela app/browser dan salin URL, serta pencarian lineup Valorant via YouTube/Web dengan filter agent/map dan fallback. Helper `http_agent()`/`url_encode()` dipakai bersama oleh kalender, Discord, lirik, controls, updater, dan fetch cover Linux. Lihat [[01 - Arsitektur & Spesifikasi]] dan [[03 - Catatan Rapat & Keputusan]] (ADR-050).
+- `src/sysmon.rs`, `src/ui/mod.rs`: **Ekspansi Storage seluruh disk** — klik metrik `Storage` pada tab System kini membuka daftar drive per mount (nama, used/total/free, persentase, bar pemakaian) plus agregat `All System Disks`, bukan hanya satu root drive.
+
+### Changed (v0.4.4)
+
+- `src/ui/mod.rs`: **Idle mengikuti tab aktif termasuk fullscreen** — `IslandTab::idle_mode_override()` memetakan `Music→Lyrics`, `Calendar→NextEvent`, `Timer→Pomodoro`, `System→System`, `Battery→Battery`; `Notifications`, `Controls`, `Screenshot`, `Todo`, `Game Guide`, dan `Discord` jatuh ke `Clock`. Auto-hide fullscreen hanya berlaku dari `Overview`, sehingga tab yang dibuka user tetap mempertahankan mode idle-nya saat game/video fullscreen.
+- `src/net.rs`, `src/calendar.rs`, `src/controls.rs`, `src/discord.rs`, `src/lyrics.rs`, `src/updater.rs`, `src/platform/{linux,wayland_layer,wayland_settings}.rs`, `src/ui/fonts.rs`, `src/ui/soft_render.rs`: **Optimasi RAM lanjutan** — agent HTTP bersama, `trim_heap()` setelah kerja jaringan/decode sementara, inisialisasi font taskbar ringan, representasi tekstur alpha8/RGBA lebih ramping, serta penyesuaian `SlotPool`/repaint Wayland.
+- `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`, `CHANGELOG.md`: Menaikkan versi rilis **`0.4.3 → 0.4.4`** dan menyiapkan Release Notes dari bagian versi terkait.
+
+### Fixed (v0.4.4)
+
+- `src/platform/mod.rs`, `src/platform/windows.rs`, `src/sysmon.rs`, `src/ui/mod.rs`: **Deteksi FPS game `.exe` Windows** — perluasan `is_game_process()`/`NON_GAME_APPS`, pembacaan judul/kelas window foreground (mengabaikan window overlay sendiri), pemilihan sumber RTSS/DWM untuk game windowed/borderless, dan polling System pill pada kadensi game agar FPS/AVG/MIN-MAX/Frametime tampil, bukan hanya CPU/RAM.
+- `src/platform/windows_overlay.rs`, `src/platform/windows_settings.rs`, `src/platform/wayland_layer.rs`, `src/platform/wayland_settings.rs`: **Clipboard & input lintas backend** — routing key/char/focus/`CopyText` lewat helper bersama, pelepasan fokus no-activate di Windows, serta penulisan clipboard via Win32/`wl-copy` untuk tautan guide dan teks Settings.
+
+### Measured (v0.4.4)
+
+- `cargo fmt --all -- --check`, `cargo test` **130 passed**, dan `cargo clippy --offline --all-targets -- -D warnings` bersih. Biner `--release` Linux `12,035,216 B` (`11,48 MiB`). Clippy target Windows tidak dapat dijalankan lokal karena `x86_64-w64-mingw32-gcc` tidak terpasang; gate Windows tetap di `.github/workflows/release.yml`.
+- Wayland `--release` (`/proc/<pid>/smaps_rollup`, `wayland-1`, 20–25s settled + sampel berulang): overlay `--demo` **`17,888–17,900 kB` RSS / `13,722–13,735 kB` PSS** (`4,312–4,324 kB` `Pss_Anon`, `9,224–9,225 kB` `Pss_File`) dan Settings `--settings` **`20,680 kB` RSS / `13,861–13,862 kB` PSS** (`2,436 kB` `Pss_Anon`, `3,722 kB` `Pss_Shmem`, `7,703–7,704 kB` `Pss_File`). Sampel warm-up bervariasi `15,240 kB` RSS / `11,735 kB` PSS hingga `21,884 kB` / `15,858 kB` saat font/tekstur lazy dan buffer compositor terisi. Target total `< 10 MB` **belum tercapai** karena halaman biner/file dan shm Wayland masih dominan; RSS Windows tidak terukur dari host Linux. Lihat [[02 - Daftar Tugas & Backlog]] dan [[03 - Catatan Rapat & Keputusan]] (ADR-050).
+
 ## 2026-12-02
 
 ### Fixed

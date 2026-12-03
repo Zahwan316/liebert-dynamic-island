@@ -302,6 +302,7 @@ pub struct Config {
     pub show_calendar: bool,
     pub show_pomodoro: bool,
     pub show_battery: bool,
+    pub show_game_guide: bool,
     pub start_with_os: bool,
     pub pomodoro_focus_mins: u64,
     pub pomodoro_short_break_mins: u64,
@@ -404,6 +405,7 @@ impl Default for Config {
             show_calendar: true,
             show_pomodoro: true,
             show_battery: true,
+            show_game_guide: true,
             start_with_os: false,
             pomodoro_focus_mins: 25,
             pomodoro_short_break_mins: 5,
@@ -1117,6 +1119,7 @@ mod tests {
         assert_eq!(cfg.background_material, BackgroundMaterial::Solid);
         assert_eq!(cfg.clock_timezone, "Local");
         assert!(cfg.show_notifications && cfg.show_lyrics && cfg.show_todo && cfg.show_calendar);
+        assert!(cfg.show_game_guide);
         assert!(cfg.notification_sound && cfg.auto_update);
         assert_eq!(cfg.hover_delay_ms, 200);
         assert_eq!(cfg.tab_switch_delay_ms, 120);

@@ -5,6 +5,27 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.4.4] - 2026-12-03
+
+### Added
+- **`Game Guide` Tab with Genshin Map & Valorant Search (`src/game_guide.rs`, `src/net.rs`, `src/ui/mod.rs`, `src/ui/icons.rs`, `src/config.rs`, `src/ui/settings.rs`):** Added a new user-toggleable tab (`show_game_guide`, default on, with a borderless `NEW` badge) featuring a Genshin Impact Teyvat minimap with region/marker filters, a generated AppSample interactive-map URL (`https://genshin-impact-map.appsample.com/`), embedded-app/browser/copy actions, plus a Valorant source toggle (YouTube/Web), agent/map filters, live result parsing, and fallback search links. Windows and Linux share the new `http_agent()`/`url_encode()` helpers in `src/net.rs`.
+- **All-Disk Storage Expansion (`src/sysmon.rs`, `src/ui/mod.rs`):** Clicking `Storage` in the System tab now expands a scrollable per-drive list (name, mount, used/total/free, percentage, usage bar) and an `All System Disks` aggregate across every fixed/mounted disk on Windows and Linux, with a `Scanning mounted disks...` loading state.
+
+### Changed
+- **Idle Pill Follows the Active Tab (`src/ui/mod.rs`):** `IslandTab::idle_mode_override()` maps `Music → Lyrics`, `Calendar → NextEvent`, `Timer → Pomodoro`, `System → System`, and `Battery → Battery`; `Notifications`, `Controls`, `Screenshot`, `Tasks`, `Game Guide`, and `Discord` fall back to `Clock`. The tab-specific idle mode remains in fullscreen because `should_hide_active_fullscreen()` only auto-hides from `Overview`, so a game/video opened while a tab is active no longer resets the pill to a generic clock.
+- **Shared HTTP Agent & Heap Trims (`src/net.rs`, `src/calendar.rs`, `src/controls.rs`, `src/discord.rs`, `src/lyrics.rs`, `src/updater.rs`, `src/platform/{linux,wayland_layer,wayland_settings}.rs`):** centralized `ureq::Agent` reuse and called `trim_heap()` after transient network/decode work; added lightweight taskbar font setup (`src/ui/fonts.rs`), a leaner alpha8/RGBA texture representation (`src/ui/soft_render.rs`), and smaller Wayland `SlotPool`/repaint behavior. This reduced live RSS on Linux without changing visuals.
+- **Version Bump & Packaging (`Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`):** Incremented release version **`0.4.3 -> 0.4.4`** across metadata, scripts, User-Agents, and packaging.
+
+### Fixed
+- **Windows `.exe` Game FPS Detection (`src/platform/mod.rs`, `src/platform/windows.rs`, `src/sysmon.rs`, `src/ui/mod.rs`):** Expanded `is_game_process()`/`NON_GAME_APPS`, captured foreground window title/class (ignoring the app's own `LiebertDynamicIslandLayered` window), matched RTSS/DWM FPS sources for windowed and borderless `.exe` games, and kept the `System` idle pill polling at game cadence so FPS/AVG/MIN-MAX/Frametime appear instead of only CPU/RAM.
+- **Clipboard & Text Input Across Overlay Backends (`src/platform/windows_overlay.rs`, `src/platform/windows_settings.rs`, `src/platform/wayland_layer.rs`, `src/platform/wayland_settings.rs`):** Routed Win32/Wayland key, char, focus, and `CopyText` events through shared helpers, added no-activate focus release on Windows, and wired `wl-copy`/Win32 clipboard writes so guide links and settings text copy reliably.
+
+### Measured
+- `cargo fmt --all -- --check`, `cargo test` **130 passed**, and `cargo clippy --offline --all-targets -- -D warnings` clean. Linux `--release` binary size `12,035,216 B` (`11.48 MiB`). Windows-target clippy could not run locally because `x86_64-w64-mingw32-gcc` is absent on this Linux host; `.github/workflows/release.yml` remains the Windows gate.
+- Wayland `--release` (`/proc/<pid>/smaps_rollup`, `wayland-1`, 20–25s settled + repeated samples): overlay `--demo` **`17,888–17,900 kB` RSS / `13,722–13,735 kB` PSS** (`4,312–4,324 kB` `Pss_Anon`, `9,224–9,225 kB` `Pss_File`) and Settings `--settings` **`20,680 kB` RSS / `13,861–13,862 kB` PSS** (`2,436 kB` `Pss_Anon`, `3,722 kB` `Pss_Shmem`, `7,703–7,704 kB` `Pss_File`). Warm-up samples varied from `15,240 kB` overlay RSS / `11,735 kB` PSS to `21,884 kB` / `15,858 kB` as lazy fonts/textures and compositor buffers were populated. The `< 10 MB` total RSS/PSS target is still unmet because file-backed binary pages and Wayland shm buffers dominate; Windows RSS remains unmeasured locally.
+
+---
+
 ## [0.4.3] - 2026-12-03
 
 ### Fixed

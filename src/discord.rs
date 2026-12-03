@@ -950,11 +950,6 @@ fn exchange_code_for_token(
     redirect_uri: Option<&str>,
     code_verifier: Option<&str>,
 ) -> Result<String, String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(10)))
-        .http_status_as_error(false)
-        .build()
-        .into();
     let mut form = format!(
         "client_id={}&grant_type=authorization_code&code={}",
         url_encode(client_id.trim()),
@@ -972,13 +967,18 @@ fn exchange_code_for_token(
         form.push_str("&code_verifier=");
         form.push_str(&url_encode(ver));
     }
-    let mut resp = agent
+    let mut resp = crate::net::http_agent()
         .post("https://discord.com/api/v10/oauth2/token")
         .header("Content-Type", "application/x-www-form-urlencoded")
+        .config()
+        .timeout_global(Some(Duration::from_secs(10)))
+        .http_status_as_error(false)
+        .build()
         .send(form.as_str())
         .map_err(|e| format!("Discord OAuth token error: {e}"))?;
     let status = resp.status().as_u16();
     let body = resp.body_mut().read_to_string().unwrap_or_default();
+    crate::platform::light::trim_heap();
     let json: Value = serde_json::from_str(&body)
         .map_err(|_| extract_oauth_error(&body, status, "Invalid Discord token JSON"))?;
     json.get("access_token")
@@ -994,16 +994,16 @@ fn exchange_code_for_token(
 }
 
 fn fetch_discord_username(access_token: &str) -> Option<String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(6)))
-        .build()
-        .into();
-    let mut resp = agent
+    let mut resp = crate::net::http_agent()
         .get("https://discord.com/api/v10/users/@me")
         .header("Authorization", &format!("Bearer {access_token}"))
+        .config()
+        .timeout_global(Some(Duration::from_secs(6)))
+        .build()
         .call()
         .ok()?;
     let body = resp.body_mut().read_to_string().ok()?;
+    crate::platform::light::trim_heap();
     let json: Value = serde_json::from_str(&body).ok()?;
     json.get("global_name")
         .or_else(|| json.get("username"))
@@ -1198,7 +1198,8 @@ fn discord_worker(
                         changed = true;
                         let (tx, rx) = mpsc::channel();
                         oauth_rx = Some(rx);
-                        let (id, sec) = resolve_discord_oauth_credentials(&client_id, &client_secret);
+                        let (id, sec) =
+                            resolve_discord_oauth_credentials(&client_id, &client_secret);
                         let redir = redirect_uri.clone();
                         let wake = on_wake.clone();
                         let _ = std::thread::Builder::new()

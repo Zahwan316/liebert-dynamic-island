@@ -7,12 +7,53 @@ use egui::{
 };
 use epaint::{ImageData, Mesh, Primitive, Vertex, WHITE_UV};
 
+enum SoftTexturePixels {
+    /// Compact 1-byte/texel storage for monochrome premultiplied textures (`[a, a, a, a]`, e.g. egui font atlas).
+    Alpha8(Vec<u8>),
+    /// Premultiplied sRGBA `[r, g, b, a]` texels matching [`Color32`].
+    Rgba(Vec<Color32>),
+}
+
+impl SoftTexturePixels {
+    fn from_rgba(pixels: Vec<Color32>) -> Self {
+        if is_monochrome_alpha(&pixels) {
+            Self::Alpha8(pixels.into_iter().map(|p| p.a()).collect())
+        } else {
+            Self::Rgba(pixels)
+        }
+    }
+
+    #[inline(always)]
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::Alpha8(v) => v.is_empty(),
+            Self::Rgba(v) => v.is_empty(),
+        }
+    }
+
+    #[inline(always)]
+    fn texel(&self, idx: usize) -> [u8; 4] {
+        match self {
+            Self::Alpha8(v) => {
+                let a = v[idx];
+                [a, a, a, a]
+            }
+            Self::Rgba(v) => v[idx].to_array(),
+        }
+    }
+}
+
+fn is_monochrome_alpha(pixels: &[Color32]) -> bool {
+    pixels
+        .iter()
+        .all(|p| p.r() == p.a() && p.g() == p.a() && p.b() == p.a())
+}
+
 struct SoftTexture {
     width: usize,
     height: usize,
     options: TextureOptions,
-    /// Premultiplied sRGBA `[r, g, b, a]` texels matching [`Color32`].
-    pixels: Vec<Color32>,
+    pixels: SoftTexturePixels,
 }
 
 impl SoftTexture {
@@ -41,7 +82,7 @@ impl SoftTexture {
                 as usize;
             let iy = ((v * self.height as f32).floor() as isize).clamp(0, self.height as isize - 1)
                 as usize;
-            return self.pixels[iy * self.width + ix].to_array();
+            return self.pixels.texel(iy * self.width + ix);
         }
 
         // Fast path for 1D vertical textures (e.g. `music_bg_grad` 1xN gradient).
@@ -59,11 +100,11 @@ impl SoftTexture {
             } else {
                 wrap_index(y0 + 1, self.height, self.options.wrap_mode)
             };
-            let p0 = self.pixels[iy0].to_array();
+            let p0 = self.pixels.texel(iy0);
             if ty == 0.0 || iy0 == iy1 {
                 return p0;
             }
-            let p1 = self.pixels[iy1].to_array();
+            let p1 = self.pixels.texel(iy1);
             if p0 == p1 {
                 return p0;
             }
@@ -101,13 +142,13 @@ impl SoftTexture {
             )
         };
 
-        let p00 = self.pixels[iy0 * self.width + ix0].to_array();
+        let p00 = self.pixels.texel(iy0 * self.width + ix0);
         if tx == 0.0 && ty == 0.0 {
             return p00;
         }
-        let p10 = self.pixels[iy0 * self.width + ix1].to_array();
-        let p01 = self.pixels[iy1 * self.width + ix0].to_array();
-        let p11 = self.pixels[iy1 * self.width + ix1].to_array();
+        let p10 = self.pixels.texel(iy0 * self.width + ix1);
+        let p01 = self.pixels.texel(iy1 * self.width + ix0);
+        let p11 = self.pixels.texel(iy1 * self.width + ix1);
 
         if p00 == p10 && p00 == p01 && p00 == p11 {
             return p00;
@@ -209,6 +250,16 @@ impl SoftCanvas {
                         tex.options = d.options;
                         let px = pos[0];
                         let py = pos[1];
+                        if matches!(tex.pixels, SoftTexturePixels::Alpha8(_))
+                            && !is_monochrome_alpha(&img.pixels)
+                            && let SoftTexturePixels::Alpha8(alpha) = &tex.pixels
+                        {
+                            let promoted = alpha
+                                .iter()
+                                .map(|&a| Color32::from_rgba_premultiplied(a, a, a, a))
+                                .collect();
+                            tex.pixels = SoftTexturePixels::Rgba(promoted);
+                        }
                         for row in 0..h {
                             let dst_y = py + row;
                             if dst_y >= tex.height {
@@ -220,16 +271,28 @@ impl SoftCanvas {
                             }
                             let src_start = row * w;
                             let dst_start = dst_y * tex.width + px;
-                            tex.pixels[dst_start..dst_start + copy_w]
-                                .copy_from_slice(&img.pixels[src_start..src_start + copy_w]);
+                            match &mut tex.pixels {
+                                SoftTexturePixels::Alpha8(dst) => {
+                                    for (d_px, s_px) in dst[dst_start..dst_start + copy_w]
+                                        .iter_mut()
+                                        .zip(&img.pixels[src_start..src_start + copy_w])
+                                    {
+                                        *d_px = s_px.a();
+                                    }
+                                }
+                                SoftTexturePixels::Rgba(dst) => {
+                                    dst[dst_start..dst_start + copy_w].copy_from_slice(
+                                        &img.pixels[src_start..src_start + copy_w],
+                                    );
+                                }
+                            }
                         }
                     }
                 } else if let Some(tex) = self.textures.get_mut(id) {
                     tex.width = w;
                     tex.height = h;
                     tex.options = d.options;
-                    tex.pixels.clear();
-                    tex.pixels = take_color_pixels(img);
+                    tex.pixels = SoftTexturePixels::from_rgba(take_color_pixels(img));
                 } else {
                     self.textures.insert(
                         *id,
@@ -237,7 +300,7 @@ impl SoftCanvas {
                             width: w,
                             height: h,
                             options: d.options,
-                            pixels: take_color_pixels(img),
+                            pixels: SoftTexturePixels::from_rgba(take_color_pixels(img)),
                         },
                     );
                 }
@@ -626,8 +689,8 @@ fn rasterize_aa_quad(
             let ty = fy - y0_i as f32;
             let iy0 = y0_i.clamp(0, max_y) as usize;
             let iy1 = (y0_i + 1).clamp(0, max_y) as usize;
-            let row0 = &tex.pixels[iy0 * tex.width..(iy0 + 1) * tex.width];
-            let row1 = &tex.pixels[iy1 * tex.width..(iy1 + 1) * tex.width];
+            let row0_base = iy0 * tex.width;
+            let row1_base = iy1 * tex.width;
             let mut u = u_start;
             let row_offset = (py as usize) * stride_px;
             for px in px0..px1 {
@@ -638,10 +701,10 @@ fn rasterize_aa_quad(
                 let tx = fx - x0_i as f32;
                 let ix0 = x0_i.clamp(0, max_x) as usize;
                 let ix1 = (x0_i + 1).clamp(0, max_x) as usize;
-                let p00 = row0[ix0].to_array();
-                let p10 = row0[ix1].to_array();
-                let p01 = row1[ix0].to_array();
-                let p11 = row1[ix1].to_array();
+                let p00 = tex.pixels.texel(row0_base + ix0);
+                let p10 = tex.pixels.texel(row0_base + ix1);
+                let p01 = tex.pixels.texel(row1_base + ix0);
+                let p11 = tex.pixels.texel(row1_base + ix1);
                 let tc = if p00 == p10 && p00 == p01 && p00 == p11 {
                     p00
                 } else {
@@ -1099,10 +1162,10 @@ mod tests {
             width: 1,
             height: 2,
             options: TextureOptions::LINEAR,
-            pixels: vec![
+            pixels: SoftTexturePixels::Rgba(vec![
                 Color32::from_rgba_premultiplied(0, 0, 0, 255),
                 Color32::from_rgba_premultiplied(200, 100, 50, 255),
-            ],
+            ]),
         };
         assert_eq!(tex.sample(0.5, 0.0), [0, 0, 0, 255]);
         assert_eq!(tex.sample(0.5, 1.0), [200, 100, 50, 255]);
@@ -1202,5 +1265,65 @@ mod tests {
                 &rgba[idx..idx + 4]
             );
         }
+    }
+
+    #[test]
+    fn monochrome_font_atlas_stores_alpha8_and_promotes_on_color_patch() {
+        let mut canvas = SoftCanvas::new();
+        let tex_id = TextureId::Managed(0);
+        let mono = ColorImage {
+            size: [2, 2],
+            source_size: egui::Vec2::new(2.0, 2.0),
+            pixels: vec![
+                Color32::from_rgba_premultiplied(0, 0, 0, 0),
+                Color32::from_rgba_premultiplied(128, 128, 128, 128),
+                Color32::from_rgba_premultiplied(255, 255, 255, 255),
+                Color32::from_rgba_premultiplied(64, 64, 64, 64),
+            ],
+        };
+        let mut delta = TexturesDelta::default();
+        delta.set.insert(
+            tex_id,
+            vec![ImageDelta::full(mono, TextureOptions::NEAREST)].into(),
+        );
+        canvas.update_textures_before_paint(&mut delta);
+        canvas.free_textures_after_paint(delta);
+        assert!(matches!(
+            canvas.textures.get(&tex_id).expect("stored").pixels,
+            SoftTexturePixels::Alpha8(_)
+        ));
+        assert_eq!(
+            canvas
+                .textures
+                .get(&tex_id)
+                .expect("stored")
+                .sample(0.75, 0.25),
+            [128, 128, 128, 128]
+        );
+
+        let patch = ColorImage {
+            size: [1, 1],
+            source_size: egui::Vec2::new(1.0, 1.0),
+            pixels: vec![Color32::from_rgba_premultiplied(12, 34, 56, 200)],
+        };
+        let mut patch_delta = TexturesDelta::default();
+        patch_delta.set.insert(
+            tex_id,
+            vec![ImageDelta::partial([1, 1], patch, TextureOptions::NEAREST)].into(),
+        );
+        canvas.update_textures_before_paint(&mut patch_delta);
+        canvas.free_textures_after_paint(patch_delta);
+        assert!(matches!(
+            canvas.textures.get(&tex_id).expect("promoted").pixels,
+            SoftTexturePixels::Rgba(_)
+        ));
+        assert_eq!(
+            canvas
+                .textures
+                .get(&tex_id)
+                .expect("promoted")
+                .sample(0.75, 0.75),
+            [12, 34, 56, 200]
+        );
     }
 }

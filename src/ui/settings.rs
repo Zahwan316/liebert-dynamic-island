@@ -2821,6 +2821,13 @@ fn render_features_tab(
         changed |= setting_toggle_row(ui, &mut config.show_todo, "Tasks tab", None, accent);
         changed |= setting_toggle_row(ui, &mut config.show_calendar, "Calendar tab", None, accent);
         changed |= setting_toggle_row(ui, &mut config.show_pomodoro, "Timer tab", None, accent);
+        changed |= setting_toggle_row_new(
+            ui,
+            &mut config.show_game_guide,
+            "Game Guide tab",
+            Some("Genshin Impact interactive map & Valorant lineup search"),
+            accent,
+        );
     });
 
     ui.add_space(SP_3);
@@ -2935,9 +2942,7 @@ fn render_features_tab(
                 if config.discord_client_id.trim().is_empty()
                     && settings_button(ui, "Discord Portal", false, accent).clicked()
                 {
-                    crate::updater::open_release_url(
-                        "https://discord.com/developers/applications",
-                    );
+                    crate::updater::open_release_url("https://discord.com/developers/applications");
                 }
                 if !config.discord_access_token.is_empty()
                     && settings_button(ui, "Sign out", false, accent).clicked()

@@ -130,12 +130,7 @@ pub fn select_asset_for_target(
 }
 
 pub fn check_latest_release(current_version: &str) -> UpdateCheckOutcome {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(10)))
-        .build()
-        .into();
-
-    let mut resp = match agent
+    let mut resp = match crate::net::http_agent()
         .get(GITHUB_RELEASES_API)
         .header(
             "User-Agent",
@@ -278,20 +273,19 @@ pub fn spawn_release_listener(
             if !initial_delay.is_zero() {
                 std::thread::sleep(initial_delay);
             }
-            let agent: ureq::Agent = ureq::Agent::config_builder()
-                .timeout_global(Some(Duration::from_secs(10)))
-                .http_status_as_error(false)
-                .build()
-                .into();
             let mut etag: Option<String> = None;
             loop {
-                let mut req = agent
+                let mut req = crate::net::http_agent()
                     .get(GITHUB_RELEASES_API)
                     .header(
                         "User-Agent",
                         &format!("LiebertDynamicIsland/{current_version}"),
                     )
-                    .header("Accept", "application/vnd.github+json");
+                    .header("Accept", "application/vnd.github+json")
+                    .config()
+                    .timeout_global(Some(Duration::from_secs(10)))
+                    .http_status_as_error(false)
+                    .build();
                 if let Some(tag) = &etag {
                     req = req.header("If-None-Match", tag);
                 }
@@ -311,6 +305,7 @@ pub fn spawn_release_listener(
                             wake();
                         }
                     }
+                    crate::platform::light::trim_heap();
                 }
                 std::thread::sleep(Duration::from_secs(600));
             }
@@ -333,17 +328,15 @@ pub fn spawn_update_install(
 }
 
 fn stream_download(url: &str, dest: &Path) -> Result<u64, String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(120)))
-        .build()
-        .into();
-
-    let mut resp = agent
+    let mut resp = crate::net::http_agent()
         .get(url)
         .header(
             "User-Agent",
             concat!("LiebertDynamicIsland/", env!("CARGO_PKG_VERSION")),
         )
+        .config()
+        .timeout_global(Some(Duration::from_secs(120)))
+        .build()
         .call()
         .map_err(|e| format!("Download failed: {e}"))?;
 

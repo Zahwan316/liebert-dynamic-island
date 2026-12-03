@@ -43,12 +43,14 @@ liebert-dynamic-island/
     ├── main.rs                  # Entry point, CLI flags (--ui, --settings, --ipc-addr/--ipc-sock, --spike-notifications)
     ├── daemon.rs                  # Headless background daemon & on-demand UI spawner (fallback X11 / --ui + sinkronisasi re-fetch lirik ConfigSaved)
     ├── ipc.rs                   # Protokol IPC JSON-lines via TCP loopback (DaemonToUi incl. FullscreenState / UiToDaemon)
-    ├── config.rs                # Load/save config.toml (8 LyricLayout, IdleDisplayMode::System, fullscreen exclusions, discord_auto_link/redirect_uri/username, google_oauth_redirect_uri/email, CustomTheme, 50 presets, Dark/Light ThemeMode, 10 KaraokeAnimation, slider_shape, blur/dim)
+    ├── config.rs                # Load/save config.toml (8 LyricLayout, IdleDisplayMode::System, fullscreen exclusions, show_game_guide, discord_auto_link/redirect_uri/username, google_oauth_redirect_uri/email, CustomTheme, 50 presets, Dark/Light ThemeMode, 10 KaraokeAnimation, slider_shape, blur/dim)
     ├── state.rs                 # Island state machine (Idle, Compact, Expanded), queue, hover peek/collapse hold, countdown shrink frac, filter Brave + HTML/entitas, & auto-hide delay
     ├── sound.rs                 # Pemutar chime assets/new-notification.mp3 (Win32 MCI multimedia & Linux CLI fallback)
     ├── controls.rs              # Worker OS Quick Controls: volume/mute, brightness, radio & ConnectWifiSecured (nmcli + Win32 WLAN/Radio), audio output, Wayland/Win32 night light, screenshot/recording
     ├── discord.rs               # Worker Discord Local IPC (named pipe / Unix socket) + SHA-256 PKCE OAuth2 loopback helpers (dipakai bersama Discord & Google) & kontrol voice/speakers real-time
     ├── updater.rs               # Pengecekan & installer otomatis GitHub Releases lintas OS
+    ├── net.rs                   # Agent HTTP `ureq` bersama (`OnceLock`) + `url_encode()` untuk kalender, Discord, lirik, controls, updater, & Game Guide
+    ├── game_guide.rs            # Tab Game Guide: URL/preset Genshin Teyvat, pencarian & parser hasil lineup Valorant (YouTube/Web/Fandom), buka app/browser/copy
     ├── tz.rs                    # Pembaca biner TZif `/usr/share/zoneinfo` + fixed offset UTC pure-Rust (pengganti chrono-tz)
     ├── clock.rs                 # Jam digital & formatter zona waktu IANA (via tz.rs) untuk overlay
     ├── clock_light.rs           # Formatter jam/validasi zona ringan (via tz.rs) untuk Settings
@@ -57,18 +59,18 @@ liebert-dynamic-island/
     ├── pomodoro.rs              # PomodoroTimer (Focus/Short/Long Break, set_phase/add_minutes & siklus 4 sesi)
     ├── calendar.rs              # RFC 5545 .ics parser & Google Calendar OAuth PKCE S256 (`run_google_oauth_flow`) + sync worker
     ├── calendar_types.rs        # CalendarEvent/CalendarCommand & helper horizon tanpa memuat parser .ics ke Settings
-    ├── sysmon.rs                # Sampler CPU/RAM/disk/net, GPU/VRAM, & live Game FPS/Frametime telemetry (RTSS/DWM Win32 + XDamage Linux via FpsTracker)
+    ├── sysmon.rs                # Sampler CPU/RAM/disk/net, GPU/VRAM, daftar partisi semua disk, & live Game FPS/Frametime telemetry (RTSS/DWM Win32 + XDamage Linux via FpsTracker)
     ├── battery.rs               # Baterai Win32 GetSystemPowerStatus / sysfs power_supply
     ├── tray.rs                  # System tray menu & lifecycle control
     ├── ui/
-    │   ├── mod.rs               # Overlay pill (incl. IdleDisplayMode::System FPS pill) & Expanded Asymmetric Precision HUD (8 LyricLayout full-height bebas kotak hitam, Tasks 2-col, grouped Notifications, Discord OAuth, Controls modal, 16-shape playbars), spring physics
+    │   ├── mod.rs               # Overlay pill (idle mengikuti tab aktif + IdleDisplayMode::System FPS pill) & Expanded Asymmetric Precision HUD (8 LyricLayout full-height bebas kotak hitam, Tasks 2-col, grouped Notifications, Game Guide, Discord OAuth, Controls modal, 16-shape playbars, ekspansi Storage semua disk), spring physics
     │   ├── soft_render.rs       # Pure-Rust CPU egui ClippedPrimitive rasterizer (premultiplied BGRA/RGBA dengan evaluasi edge_fn per scanline bebas seam)
     │   ├── icons.rs             # Vector icons (curved arcs Volume/Wifi, crescent Moon mesh, U-cradle Mic, Headphones arch, Discord silhouette, Refresh), maskot idle & musik, & token NeutralRamp/SP_1..6
     │   ├── fonts.rs             # Font blob `mmap` bersama + registrasi Bold ringan tanpa default fonts
     │   ├── settings_eframe.rs   # Host X11 `--settings` berbasis eframe/Glow (hanya bukan Windows)
     │   └── settings.rs          # Dashboard Settings matte borderless responsif (rail kiri, `OAuthBrowserState` Discord & Google, badge pill `NEW` pada setting baru, 8-layout Lyrics wireframe, Fullscreen app exclusions + Scan apps, Discord OAuth/Auto-link, Updates, About Changelogs)
     └── platform/
-        ├── mod.rs               # Facade lintas OS, `FullscreenState` + game detection & app exclusion matching, & dekoder ikon notifikasi 28×28
+        ├── mod.rs               # Facade lintas OS, `FullscreenState` + game detection (judul/kelas foreground, `.exe` windowed/borderless) & app exclusion matching, & dekoder ikon notifikasi 28×28
         ├── light.rs             # Font discovery, lazy extra scripts, `list_running_apps()`, autostart, `configure_low_ram_allocator` & `trim_heap`
         ├── windows.rs           # Win32 hover/cursor/no-activate/DWM, `detect_fullscreen_state` + proses name, WinRT Notifications (+ AppDisplayInfo logo) & SMTC, HKCU Run autostart
         ├── windows_overlay.rs   # Native Win32 UpdateLayeredWindow + DIB SoftCanvas overlay runner & Settings TCP IPC (`check_update`, `install_update`)
@@ -98,7 +100,7 @@ pub struct NotificationItem {
 ```
 
 ### State Machine Overlay
-- **`Idle`:** Pill compact di top-center atau menyatu seamless dengan tepi atas monitor (`y = 0`) lewat transisi `notch_morph` (`Top Notch` ↔ `Floating Island`), menampilkan badge cover/badge musik (bisa ditukar posisinya dengan maskot via `swap_pill_mascot_cover`) + lirik karaoke **Bold** (`Original` atau `Romaji`/`Translate` sesuai `karaoke_lyric_mode`, disinkronkan via `duration` LRCLIB, `end_ms` jeda instrumental, & `lyric_offset_ms`) + 3-bar equalizer saat musik diputar, jam zona waktu dengan lebar pill adaptif otomatis yang selalu rata tengah simetris, atau jadwal terdekat; lebar pill juga mengikuti lirik bila `auto_width` aktif (rentang `180–420` logical px). Otomatis tersembunyi saat `auto_hide` atau `hide_in_fullscreen` aktif, kecuali ada rekam aktif.
+- **`Idle`:** Pill compact di top-center atau menyatu seamless dengan tepi atas monitor (`y = 0`) lewat transisi `notch_morph` (`Top Notch` ↔ `Floating Island`), menampilkan badge cover/badge musik (bisa ditukar posisinya dengan maskot via `swap_pill_mascot_cover`) + lirik karaoke **Bold** (`Original` atau `Romaji`/`Translate` sesuai `karaoke_lyric_mode`, disinkronkan via `duration` LRCLIB, `end_ms` jeda instrumental, & `lyric_offset_ms`) + 3-bar equalizer saat musik diputar, jam zona waktu dengan lebar pill adaptif otomatis yang selalu rata tengah simetris, atau jadwal terdekat (mode idle juga mengikuti tab aktif: `Music`/`Calendar`/`Timer`/`System`/`Battery`; tab tanpa default seperti `Notifications`/`Controls`/`Screenshot`/`Game Guide` menampilkan `Clock`); lebar pill juga mengikuti lirik bila `auto_width` aktif (rentang `180–420` logical px). Otomatis tersembunyi saat `auto_hide` atau `hide_in_fullscreen` aktif, kecuali ada rekam aktif.
 - **`Compact`:** Pill melebar menampilkan avatar aplikasi bersih (atau inisial netral-aksen), judul + nama aplikasi inline tanpa badge pill berwarna, preview body 2 baris rata kiri (`notif_body_color32`), indikator jumlah antrean `monospace`, serta bar timer auto-collapse satu aksen di dasar pill.
 - **`Expanded`:** Aktif saat hover pada `Compact` (menjeda timer). Saat notifikasi aktif, metadata sender/age berada di bar atas dengan `Inbox`/`Settings`, pesan langsung tampil di permukaan utama (tanpa kotak `msg_frame` bertingkat), dan tombol `Dismiss`/`Install update` tersusun di bawah. Untuk mode dashboard, konten memakai header label + tombol Settings serta tombol panah kiri/kanan `draw_side_nav`; navigasi berpindah melalui modul aktif (`Overview` asimetris hero Clock/Media/Jadwal + strip utilitas, `Notifications`, `Music` [untouched], `Todo` bersih tanpa badge `"DONE"`, `Calendar` dengan angka tabular `monospace`, `Pomodoro` [untouched], `Controls` terunifikasi satu aksen, `Screenshot`, `Discord`, `System` [untouched], `Battery` `monospace` donut). Jendela **Settings** memakai rail kiri `164 px` + konten kanan bertumpu pada komponen borderless `settings_section`, `setting_row`, `settings_switch`, slider matte kustom + readout `monospace`, dan `segmented_bar` left-to-right di atas palet `NeutralRamp` Dark/Light, tanpa badge `"NEW"` maupun blob latar dekoratif. Juga menghormati opsi `show_notifications`.
 

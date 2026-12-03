@@ -285,8 +285,8 @@ impl WaylandSettingsState {
 
         let pool = match self.pool.as_mut() {
             Some(pool) => {
-                // Reallocate down if the window shrank significantly so RAM returns to OS.
-                if pool.len() > target_pool_bytes.saturating_mul(2)
+                // Reallocate down if the window shrank significantly or surplus pool pages grew idle.
+                if pool.len() > target_pool_bytes.saturating_add(target_pool_bytes / 4)
                     && let Ok(shrunk) = SlotPool::new(target_pool_bytes, &self.shm)
                 {
                     *pool = shrunk;
@@ -329,53 +329,25 @@ impl WaylandSettingsState {
             let delay = vp.repaint_delay;
             if delay.is_zero() {
                 self.needs_redraw = true;
-            } else if delay < Duration::from_secs(30) {
-                self.schedule_repaint(delay);
+            } else {
+                if delay >= Duration::from_secs(2) {
+                    crate::platform::light::trim_heap();
+                }
+                if delay < Duration::from_secs(30) {
+                    self.schedule_repaint(delay);
+                }
             }
         }
     }
 
     fn push_key_event(&mut self, event: KeyEvent, pressed: bool, repeat: bool) {
-        if pressed && self.modifiers.ctrl {
-            if event.keysym == Keysym::c || event.keysym == Keysym::C {
-                self.egui_events.push(Event::Copy);
-                self.needs_redraw = true;
-                return;
-            }
-            if event.keysym == Keysym::x || event.keysym == Keysym::X {
-                self.egui_events.push(Event::Cut);
-                self.needs_redraw = true;
-                return;
-            }
-            if event.keysym == Keysym::v || event.keysym == Keysym::V {
-                if let Some(clip) = paste_from_wayland_clipboard() {
-                    self.egui_events.push(Event::Paste(clip));
-                    self.needs_redraw = true;
-                }
-                return;
-            }
-        }
-
-        if let Some(key) = map_keysym(event.keysym) {
-            self.egui_events.push(Event::Key {
-                key,
-                physical_key: None,
-                pressed,
-                repeat,
-                modifiers: self.modifiers,
-            });
-            self.needs_redraw = true;
-        }
-
-        if pressed
-            && !self.modifiers.ctrl
-            && !self.modifiers.alt
-            && !self.modifiers.mac_cmd
-            && let Some(text) = event.utf8
-            && !text.is_empty()
-            && text.chars().all(|c| !c.is_control())
-        {
-            self.egui_events.push(Event::Text(text));
+        if push_wayland_key_event(
+            &mut self.egui_events,
+            self.modifiers,
+            event,
+            pressed,
+            repeat,
+        ) {
             self.needs_redraw = true;
         }
     }
@@ -760,6 +732,57 @@ fn map_pointer_button(button: u32) -> Option<PointerButton> {
     }
 }
 
+pub(crate) fn push_wayland_key_event(
+    egui_events: &mut Vec<Event>,
+    modifiers: Modifiers,
+    event: KeyEvent,
+    pressed: bool,
+    repeat: bool,
+) -> bool {
+    let mut dirty = false;
+    if pressed && modifiers.ctrl {
+        if event.keysym == Keysym::c || event.keysym == Keysym::C {
+            egui_events.push(Event::Copy);
+            return true;
+        }
+        if event.keysym == Keysym::x || event.keysym == Keysym::X {
+            egui_events.push(Event::Cut);
+            return true;
+        }
+        if event.keysym == Keysym::v || event.keysym == Keysym::V {
+            if let Some(clip) = paste_from_wayland_clipboard() {
+                egui_events.push(Event::Paste(clip));
+                dirty = true;
+            }
+            return dirty;
+        }
+    }
+
+    if let Some(key) = map_keysym(event.keysym) {
+        egui_events.push(Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat,
+            modifiers,
+        });
+        dirty = true;
+    }
+
+    if pressed
+        && !modifiers.ctrl
+        && !modifiers.alt
+        && !modifiers.mac_cmd
+        && let Some(text) = event.utf8
+        && !text.is_empty()
+        && text.chars().all(|c| !c.is_control())
+    {
+        egui_events.push(Event::Text(text));
+        dirty = true;
+    }
+    dirty
+}
+
 fn map_keysym(keysym: Keysym) -> Option<Key> {
     match keysym {
         Keysym::BackSpace => Some(Key::Backspace),
@@ -786,7 +809,7 @@ fn map_keysym(keysym: Keysym) -> Option<Key> {
     }
 }
 
-fn copy_to_wayland_clipboard(text: &str) {
+pub(crate) fn copy_to_wayland_clipboard(text: &str) {
     if let Ok(mut child) = Command::new("wl-copy")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -800,7 +823,7 @@ fn copy_to_wayland_clipboard(text: &str) {
     }
 }
 
-fn paste_from_wayland_clipboard() -> Option<String> {
+pub(crate) fn paste_from_wayland_clipboard() -> Option<String> {
     let out = Command::new("wl-paste")
         .arg("--no-newline")
         .stderr(Stdio::null())

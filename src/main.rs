@@ -9,8 +9,10 @@ mod config;
 mod controls;
 mod daemon;
 mod discord;
+mod game_guide;
 mod ipc;
 mod lyrics;
+mod net;
 mod platform;
 mod pomodoro;
 mod sound;
@@ -306,7 +308,8 @@ fn run_ui_client(ipc_addr: &str, demo_mode: bool) -> ExitCode {
             Arc::new(move || platform::windows_overlay::post_wake_to_hwnd(&wake_ref));
         crate::sysmon::spawn_sysmon_worker(
             sysmon_cmd_rx,
-            sysmon_config.taskbar_monitor_enabled,
+            sysmon_config.taskbar_monitor_enabled
+                || sysmon_config.idle_display == crate::config::IdleDisplayMode::System,
             sysmon_config.taskbar_interval_ms,
             sysmon_config.taskbar_show_disk,
             sysmon_config.taskbar_show_network,

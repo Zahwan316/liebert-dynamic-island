@@ -35,13 +35,13 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, DispatchMessageW, FindWindowExW, FindWindowW, GA_ROOT, GWL_EXSTYLE, GWL_STYLE,
     GWLP_WNDPROC, GetAncestor, GetClassNameW, GetCursorPos, GetDesktopWindow, GetForegroundWindow,
-    GetShellWindow, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
-    HWND_TOPMOST, IsIconic, IsWindowVisible, IsZoomed, MONITORINFOF_PRIMARY, MSG, PM_REMOVE,
-    PeekMessageW, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos,
-    ShowWindow, TranslateMessage, WM_NCCALCSIZE, WNDPROC, WS_BORDER, WS_CAPTION, WS_DLGFRAME,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX,
-    WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+    GetShellWindow, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, GetWindowTextW,
+    GetWindowThreadProcessId, HWND_TOPMOST, IsIconic, IsWindowVisible, IsZoomed,
+    MONITORINFOF_PRIMARY, MSG, PM_REMOVE, PeekMessageW, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE,
+    SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WM_NCCALCSIZE, WNDPROC,
+    WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TRANSPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
 };
 use windows::core::HSTRING;
 
@@ -986,23 +986,45 @@ pub fn detect_fullscreen_state() -> super::FullscreenState {
 
     let mut pid = 0u32;
     unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
-    if pid == std::process::id() {
-        return super::FullscreenState::default();
-    }
 
     let mut class_buf = [0u16; 64];
     let len = unsafe { GetClassNameW(hwnd, &mut class_buf) };
-    if len > 0 {
-        let class_name = String::from_utf16_lossy(&class_buf[..len as usize]);
-        if matches!(
-            class_name.as_str(),
-            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
-        ) {
-            return super::FullscreenState::default();
+    let class_name = if len > 0 {
+        String::from_utf16_lossy(&class_buf[..len as usize])
+    } else {
+        String::new()
+    };
+    if pid == std::process::id() {
+        // Interacting with our own overlay (e.g. clicking a tab/search field) must not drop the
+        // currently running game FPS telemetry.
+        if class_name == "LiebertDynamicIslandLayered" {
+            return super::snapshot_foreground();
         }
+        return super::FullscreenState::default();
+    }
+    if matches!(
+        class_name.as_str(),
+        "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+    ) {
+        return super::FullscreenState::default();
     }
 
-    let (app_name, full_path) = foreground_process_image(pid);
+    let mut title_buf = [0u16; 256];
+    let title_len = unsafe { GetWindowTextW(hwnd, &mut title_buf) };
+    let title = if title_len > 0 {
+        String::from_utf16_lossy(&title_buf[..title_len as usize])
+            .trim()
+            .to_owned()
+    } else {
+        String::new()
+    };
+
+    let (raw_app_name, full_path) = foreground_process_image(pid);
+    let app_name = if raw_app_name.is_empty() && !title.is_empty() {
+        title.clone()
+    } else {
+        raw_app_name
+    };
 
     let hmon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY) };
     let mut info = MONITORINFO {
@@ -1012,9 +1034,11 @@ pub fn detect_fullscreen_state() -> super::FullscreenState {
     if !unsafe { GetMonitorInfoW(hmon, &mut info) }.as_bool()
         || (info.dwFlags & MONITORINFOF_PRIMARY) == 0
     {
+        let is_game = super::is_game_process(&app_name, &full_path, &title, false, false);
         return super::FullscreenState {
             app_name,
             pid: (pid != 0).then_some(pid),
+            is_game,
             ..Default::default()
         };
     }
@@ -1026,7 +1050,7 @@ pub fn detect_fullscreen_state() -> super::FullscreenState {
         )
     {
         let d3d = quns == QUNS_RUNNING_D3D_FULL_SCREEN;
-        let is_game = super::is_game_process(&app_name, &full_path, "", true, d3d);
+        let is_game = super::is_game_process(&app_name, &full_path, &title, true, d3d);
         return super::FullscreenState {
             exclusive: true,
             windowed: true,
@@ -1049,7 +1073,7 @@ pub fn detect_fullscreen_state() -> super::FullscreenState {
     }
     .is_ok();
     if !dwm_ok && unsafe { GetWindowRect(hwnd, &mut win_rect) }.is_err() {
-        let is_game = super::is_game_process(&app_name, &full_path, "", false, false);
+        let is_game = super::is_game_process(&app_name, &full_path, &title, false, false);
         return super::FullscreenState {
             exclusive: false,
             windowed: is_zoomed,
@@ -1064,7 +1088,7 @@ pub fn detect_fullscreen_state() -> super::FullscreenState {
     let has_caption = (style & WS_CAPTION.0) == WS_CAPTION.0;
     let (exclusive, windowed) =
         classify_fullscreen_rects(win_rect, info.rcMonitor, info.rcWork, has_caption);
-    let is_game = super::is_game_process(&app_name, &full_path, "", exclusive, false);
+    let is_game = super::is_game_process(&app_name, &full_path, &title, exclusive, false);
     super::FullscreenState {
         exclusive,
         windowed: windowed || is_zoomed,

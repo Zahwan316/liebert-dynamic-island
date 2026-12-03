@@ -1075,7 +1075,7 @@ impl NotificationServer {
     }
 
     fn get_server_information(&self) -> (&'static str, &'static str, &'static str, &'static str) {
-        ("liebert-dynamic-island", "Liebert", "0.4.3", "1.2")
+        ("liebert-dynamic-island", "Liebert", "0.4.4", "1.2")
     }
 }
 
@@ -1170,10 +1170,7 @@ pub fn spawn_media_listener(
             let mut cached_art: Option<ArtCacheState> = None;
             let mut active_bus: Option<String> = None;
             let mut active_track_id: Option<String> = None;
-            let art_agent: ureq::Agent = ureq::Agent::config_builder()
-                .timeout_global(Some(Duration::from_secs(6)))
-                .build()
-                .into();
+            let art_agent = crate::net::http_agent();
             let _ = zbus::block_on(async move {
                 let conn = Connection::session().await?;
                 let dbus = zbus::fdo::DBusProxy::new(&conn).await?;
@@ -1219,7 +1216,7 @@ pub fn spawn_media_listener(
                     let sample = if let Some(ref bus) = chosen_bus
                         && let Some(props) = props_proxies.get(bus)
                     {
-                        read_mpris_sample(props, &art_agent, &mut cached_art).await
+                        read_mpris_sample(props, art_agent, &mut cached_art).await
                     } else {
                         cached_art = None;
                         active_track_id = None;
@@ -1959,7 +1956,7 @@ fn load_art_from_url(agent: &ureq::Agent, url: &str) -> Option<Arc<AlbumArt>> {
                 .get(&candidate)
                 .header(
                     "User-Agent",
-                    "Mozilla/5.0 (X11; Linux x86_64) LiebertDynamicIsland/0.4.3",
+                    "Mozilla/5.0 (X11; Linux x86_64) LiebertDynamicIsland/0.4.4",
                 )
                 .header(
                     "Accept",
@@ -2127,8 +2124,8 @@ mod tests {
         ];
         let b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
         assert_eq!(decode_base64(b64).as_deref(), Some(png_bytes));
-        let agent: ureq::Agent = ureq::Agent::config_builder().build().into();
-        let art = load_art_from_url(&agent, &format!("data:image/png;base64,{b64}"))
+        let agent = crate::net::http_agent();
+        let art = load_art_from_url(agent, &format!("data:image/png;base64,{b64}"))
             .expect("decode data:image PNG");
         assert_eq!(art.width, 128);
         assert_eq!(art.height, 128);

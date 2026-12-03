@@ -398,10 +398,7 @@ pub fn spawn_calendar_worker(
         .name("calendar-worker".to_owned())
         .stack_size(128 * 1024)
         .spawn(move || {
-            let config = Agent::config_builder()
-                .timeout_global(Some(Duration::from_secs(10)))
-                .build();
-            let agent: Agent = config.into();
+            let agent = crate::net::http_agent();
             let mut url = initial_url.trim().to_owned();
             let mut oauth_cfg = crate::config::Config::load();
 
@@ -414,17 +411,18 @@ pub fn spawn_calendar_worker(
                     .0
                     .is_empty()
                 {
-                    let res = fetch_google_oauth_events(&agent, &oauth_cfg);
+                    let res = fetch_google_oauth_events(agent, &oauth_cfg);
                     let _ = event_tx.send(PlatformEvent::CalendarUpdated(res));
                     on_wake();
                 } else if !url.is_empty() {
-                    let res = fetch_ics(&agent, &url);
+                    let res = fetch_ics(agent, &url);
                     let _ = event_tx.send(PlatformEvent::CalendarUpdated(res));
                     on_wake();
                 } else {
                     let _ = event_tx.send(PlatformEvent::CalendarUpdated(Ok(Vec::new())));
                     on_wake();
                 }
+                crate::platform::light::trim_heap();
 
                 match cmd_rx.recv_timeout(Duration::from_secs(120)) {
                     Ok(CalendarCommand::SetUrl(next)) => {
@@ -549,11 +547,7 @@ pub fn run_google_oauth_flow(
     let code = wait_for_oauth_callback(&listeners, "Google Calendar", Duration::from_secs(120))?;
     drop(listeners);
 
-    let oauth_agent: Agent = Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(12)))
-        .http_status_as_error(false)
-        .build()
-        .into();
+    let oauth_agent = crate::net::http_agent();
 
     let mut form = format!(
         "code={}&client_id={}&redirect_uri={}&code_verifier={}&grant_type=authorization_code",
@@ -569,6 +563,10 @@ pub fn run_google_oauth_flow(
     let mut resp = oauth_agent
         .post("https://oauth2.googleapis.com/token")
         .header("Content-Type", "application/x-www-form-urlencoded")
+        .config()
+        .timeout_global(Some(Duration::from_secs(12)))
+        .http_status_as_error(false)
+        .build()
         .send(form.as_str())
         .map_err(|e| format!("Google token exchange failed: {e}"))?;
     let status = resp.status().as_u16();
@@ -595,7 +593,7 @@ pub fn run_google_oauth_flow(
     let email = val
         .get("access_token")
         .and_then(|v| v.as_str())
-        .and_then(|at| fetch_primary_calendar_email(&oauth_agent, at));
+        .and_then(|at| fetch_primary_calendar_email(oauth_agent, at));
     Ok((refresh_token, email))
 }
 
@@ -622,11 +620,7 @@ fn fetch_google_oauth_events(
 ) -> Result<Vec<CalendarEvent>, String> {
     use crate::discord::{extract_oauth_error, url_encode};
 
-    let oauth_agent: Agent = Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(10)))
-        .http_status_as_error(false)
-        .build()
-        .into();
+    let oauth_agent = crate::net::http_agent();
     let (cid, csec) = resolve_google_oauth_credentials(
         &cfg.google_oauth_client_id,
         &cfg.google_oauth_client_secret,
@@ -643,6 +637,10 @@ fn fetch_google_oauth_events(
     let mut tok_resp = oauth_agent
         .post("https://oauth2.googleapis.com/token")
         .header("Content-Type", "application/x-www-form-urlencoded")
+        .config()
+        .timeout_global(Some(Duration::from_secs(10)))
+        .http_status_as_error(false)
+        .build()
         .send(form.as_str())
         .map_err(|e| format!("Google Auth refresh failed: {e}"))?;
     let tok_status = tok_resp.status().as_u16();

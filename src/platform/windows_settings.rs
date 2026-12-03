@@ -911,47 +911,13 @@ unsafe extern "system" fn settings_wnd_proc(
             let pressed = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
             let repeat = pressed && ((lparam.0 >> 30) & 1) == 1;
             let vk = wparam.0 as u16;
-            let mods = current_modifiers();
-            if pressed && mods.ctrl {
-                if vk == b'C' as u16 {
-                    state.egui_events.push(Event::Copy);
-                    state.needs_paint = true;
-                    return LRESULT(0);
-                }
-                if vk == b'X' as u16 {
-                    state.egui_events.push(Event::Cut);
-                    state.needs_paint = true;
-                    return LRESULT(0);
-                }
-                if vk == b'V' as u16 {
-                    if let Some(clip) = unsafe { get_win32_clipboard(hwnd) } {
-                        state.egui_events.push(Event::Paste(clip));
-                        state.needs_paint = true;
-                    }
-                    return LRESULT(0);
-                }
-            }
-            if let Some(key) = map_vk(vk) {
-                state.egui_events.push(Event::Key {
-                    key,
-                    physical_key: None,
-                    pressed,
-                    repeat,
-                    modifiers: mods,
-                });
+            if push_win32_key_event(hwnd, &mut state.egui_events, vk, pressed, repeat) {
                 state.needs_paint = true;
             }
             LRESULT(0)
         }
         WM_CHAR => {
-            let ch_u32 = wparam.0 as u32;
-            let mods = current_modifiers();
-            if !mods.ctrl
-                && !mods.alt
-                && let Some(ch) = char::from_u32(ch_u32)
-                && !ch.is_control()
-            {
-                state.egui_events.push(Event::Text(ch.to_string()));
+            if push_win32_char_event(&mut state.egui_events, wparam.0 as u32) {
                 state.needs_paint = true;
             }
             LRESULT(0)
@@ -1003,6 +969,57 @@ fn lparam_pos(lparam: LPARAM, dpi_scale: f32) -> Pos2 {
     Pos2::new(x, y)
 }
 
+pub(crate) fn push_win32_key_event(
+    hwnd: HWND,
+    egui_events: &mut Vec<Event>,
+    vk: u16,
+    pressed: bool,
+    repeat: bool,
+) -> bool {
+    let mods = current_modifiers();
+    if pressed && mods.ctrl {
+        if vk == b'C' as u16 {
+            egui_events.push(Event::Copy);
+            return true;
+        }
+        if vk == b'X' as u16 {
+            egui_events.push(Event::Cut);
+            return true;
+        }
+        if vk == b'V' as u16 {
+            if let Some(clip) = unsafe { get_win32_clipboard(hwnd) } {
+                egui_events.push(Event::Paste(clip));
+                return true;
+            }
+            return false;
+        }
+    }
+    if let Some(key) = map_vk(vk) {
+        egui_events.push(Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat,
+            modifiers: mods,
+        });
+        return true;
+    }
+    false
+}
+
+pub(crate) fn push_win32_char_event(egui_events: &mut Vec<Event>, ch_u32: u32) -> bool {
+    let mods = current_modifiers();
+    if !mods.ctrl
+        && !mods.alt
+        && let Some(ch) = char::from_u32(ch_u32)
+        && !ch.is_control()
+    {
+        egui_events.push(Event::Text(ch.to_string()));
+        return true;
+    }
+    false
+}
+
 fn current_modifiers() -> Modifiers {
     let down = |vk: i32| -> bool { (unsafe { GetKeyState(vk) } as u16 & 0x8000) != 0 };
     let ctrl = down(VK_CONTROL.0 as i32);
@@ -1041,7 +1058,7 @@ fn map_vk(vk: u16) -> Option<Key> {
     }
 }
 
-unsafe fn set_win32_clipboard(hwnd: HWND, text: &str) {
+pub(crate) unsafe fn set_win32_clipboard(hwnd: HWND, text: &str) {
     let mut utf16: Vec<u16> = text.encode_utf16().collect();
     utf16.push(0);
     let bytes = utf16.len() * std::mem::size_of::<u16>();
