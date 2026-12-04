@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
 #[cfg(target_os = "linux")]
 use std::path::PathBuf;
@@ -43,9 +43,79 @@ pub enum UpdateInstallAction {
     DownloadedOrOpened(String),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateInstallPhase {
+    Downloading,
+    Installing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UpdateInstallProgress {
+    pub phase: UpdateInstallPhase,
+    pub downloaded: u64,
+    pub total: u64,
+}
+
+impl UpdateInstallProgress {
+    pub fn downloading(downloaded: u64, total: u64) -> Self {
+        Self {
+            phase: UpdateInstallPhase::Downloading,
+            downloaded,
+            total,
+        }
+    }
+
+    pub fn installing(total: u64) -> Self {
+        Self {
+            phase: UpdateInstallPhase::Installing,
+            downloaded: total,
+            total,
+        }
+    }
+
+    pub fn fraction(self) -> Option<f32> {
+        (self.total > 0).then(|| (self.downloaded as f32 / self.total as f32).clamp(0.0, 1.0))
+    }
+
+    pub fn percent(self) -> Option<u8> {
+        self.fraction()
+            .map(|f| (f * 100.0).round().clamp(0.0, 100.0) as u8)
+    }
+
+    pub fn status_text(self) -> String {
+        match self.phase {
+            UpdateInstallPhase::Downloading => match self.percent() {
+                Some(percent) if self.total > 0 => format!(
+                    "Downloading update {percent}% ({} / {})",
+                    format_bytes(self.downloaded),
+                    format_bytes(self.total)
+                ),
+                _ => format!("Downloading update ({})", format_bytes(self.downloaded)),
+            },
+            UpdateInstallPhase::Installing => "Download complete. Installing update...".to_owned(),
+        }
+    }
+}
+
 pub enum UpdateWorkerMsg {
     Checked(UpdateCheckOutcome),
+    InstallProgress(UpdateInstallProgress),
     InstallFinished(Result<UpdateInstallAction, String>),
+}
+
+pub fn format_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1000.0 && unit < UNITS.len() - 1 {
+        value /= 1000.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} {}", UNITS[unit])
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
 }
 
 /// Parses a semver string like `"v0.2.4"` or `"0.2.4-rc1"` into `(major, minor, patch)`.
@@ -321,13 +391,24 @@ pub fn spawn_update_install(
         .name("liebert-update-install".to_owned())
         .stack_size(256 * 1024)
         .spawn(move || {
-            let res = download_and_apply_update(&info);
+            let progress_tx = tx.clone();
+            let progress_wake = wake.clone();
+            let mut on_progress = move |progress| {
+                let _ = progress_tx.send(UpdateWorkerMsg::InstallProgress(progress));
+                progress_wake();
+            };
+            let res = download_and_apply_update(&info, &mut on_progress);
             let _ = tx.send(UpdateWorkerMsg::InstallFinished(res));
             wake();
         });
 }
 
-fn stream_download(url: &str, dest: &Path) -> Result<u64, String> {
+fn stream_download(
+    url: &str,
+    dest: &Path,
+    expected_size: u64,
+    on_progress: &mut dyn FnMut(UpdateInstallProgress),
+) -> Result<u64, String> {
     let mut resp = crate::net::http_agent()
         .get(url)
         .header(
@@ -340,11 +421,19 @@ fn stream_download(url: &str, dest: &Path) -> Result<u64, String> {
         .call()
         .map_err(|e| format!("Download failed: {e}"))?;
 
+    let total = if expected_size > 0 {
+        expected_size
+    } else {
+        resp.body().content_length().unwrap_or(0)
+    };
+    on_progress(UpdateInstallProgress::downloading(0, total));
     let mut reader = resp.body_mut().as_reader();
     let tmp = dest.with_extension("download.tmp");
     let mut file = fs::File::create(&tmp).map_err(|e| format!("Create temp file failed: {e}"))?;
-    let bytes =
-        std::io::copy(&mut reader, &mut file).map_err(|e| format!("Write download failed: {e}"))?;
+    let bytes = copy_with_progress(&mut reader, &mut file, total, &mut |downloaded, total| {
+        on_progress(UpdateInstallProgress::downloading(downloaded, total));
+    })
+    .map_err(|e| format!("Write download failed: {e}"))?;
     let _ = file.flush();
     drop(file);
     if bytes < 1024 {
@@ -353,6 +442,34 @@ fn stream_download(url: &str, dest: &Path) -> Result<u64, String> {
     }
     fs::rename(&tmp, dest).map_err(|e| format!("Finalize downloaded file failed: {e}"))?;
     Ok(bytes)
+}
+
+fn copy_with_progress(
+    reader: &mut impl Read,
+    writer: &mut impl Write,
+    total: u64,
+    on_progress: &mut dyn FnMut(u64, u64),
+) -> std::io::Result<u64> {
+    const CHUNK: usize = 64 * 1024;
+    let mut buf = vec![0u8; CHUNK];
+    let mut downloaded = 0u64;
+    let mut last_emitted = 0u64;
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        writer.write_all(&buf[..n])?;
+        downloaded += n as u64;
+        if downloaded - last_emitted >= CHUNK as u64 || (total > 0 && downloaded >= total) {
+            on_progress(downloaded, total);
+            last_emitted = downloaded;
+        }
+    }
+    if last_emitted != downloaded {
+        on_progress(downloaded, total);
+    }
+    Ok(downloaded)
 }
 
 pub fn open_release_url(url: &str) {
@@ -373,7 +490,10 @@ pub fn open_release_url(url: &str) {
     let _ = url;
 }
 
-pub fn download_and_apply_update(info: &UpdateReleaseInfo) -> Result<UpdateInstallAction, String> {
+pub fn download_and_apply_update(
+    info: &UpdateReleaseInfo,
+    on_progress: &mut dyn FnMut(UpdateInstallProgress),
+) -> Result<UpdateInstallAction, String> {
     let Some(asset) = &info.asset else {
         open_release_url(&info.html_url);
         return Ok(UpdateInstallAction::DownloadedOrOpened(format!(
@@ -395,7 +515,8 @@ pub fn download_and_apply_update(info: &UpdateReleaseInfo) -> Result<UpdateInsta
         safe_name
     });
 
-    stream_download(&asset.download_url, &dest)?;
+    let bytes = stream_download(&asset.download_url, &dest, asset.size, on_progress)?;
+    on_progress(UpdateInstallProgress::installing(bytes));
 
     #[cfg(target_os = "linux")]
     {
@@ -622,6 +743,51 @@ mod tests {
         assert!(is_newer_version("v0.2.10", "0.2.9"));
         assert!(!is_newer_version("v0.2.3", "0.2.3"));
         assert!(!is_newer_version("v0.2.2", "0.2.3"));
+    }
+
+    #[test]
+    fn copy_with_progress_reports_final_download_size() {
+        let source = vec![7u8; 150 * 1024];
+        let total = source.len() as u64;
+        let mut output = Vec::new();
+        let mut ticks = Vec::new();
+        let copied = copy_with_progress(
+            &mut source.as_slice(),
+            &mut output,
+            total,
+            &mut |downloaded, total| ticks.push((downloaded, total)),
+        )
+        .expect("copy succeeds");
+
+        assert_eq!(copied, total);
+        assert_eq!(output.len(), source.len());
+        assert_eq!(ticks.first(), Some(&(64 * 1024, total)));
+        assert_eq!(ticks.last(), Some(&(total, total)));
+        assert!(ticks.len() < 10);
+    }
+
+    #[test]
+    fn install_progress_reports_known_and_unknown_fractions() {
+        let downloading = UpdateInstallProgress::downloading(512, 1024);
+        assert_eq!(downloading.fraction(), Some(0.5));
+        assert_eq!(downloading.percent(), Some(50));
+        assert!(downloading.status_text().contains("50%"));
+
+        let unknown = UpdateInstallProgress::downloading(512, 0);
+        assert_eq!(unknown.fraction(), None);
+        assert_eq!(unknown.percent(), None);
+        assert!(unknown.status_text().contains("512 B"));
+
+        let installing = UpdateInstallProgress::installing(1024);
+        assert_eq!(installing.fraction(), Some(1.0));
+        assert_eq!(installing.percent(), Some(100));
+    }
+
+    #[test]
+    fn format_bytes_uses_compact_units() {
+        assert_eq!(format_bytes(512), "512 B");
+        assert_eq!(format_bytes(1500), "1.5 KB");
+        assert_eq!(format_bytes(5_000_000), "5.0 MB");
     }
 
     #[test]

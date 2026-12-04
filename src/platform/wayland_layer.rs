@@ -52,6 +52,7 @@ enum SettingsIpcCmd {
     CalendarRefresh,
     CheckUpdate,
     InstallUpdate,
+    QuitForUpdate,
 }
 
 struct WaylandState {
@@ -556,6 +557,7 @@ fn spawn_settings_ipc_listener(
                         "cal_refresh" => Some(SettingsIpcCmd::CalendarRefresh),
                         "check_update" => Some(SettingsIpcCmd::CheckUpdate),
                         "install_update" => Some(SettingsIpcCmd::InstallUpdate),
+                        "quit_for_update" => Some(SettingsIpcCmd::QuitForUpdate),
                         other => other
                             .strip_prefix("cal_url:")
                             .map(|url| SettingsIpcCmd::CalendarSetUrl(url.to_owned())),
@@ -778,6 +780,7 @@ pub fn try_run_layer_shell(
     let mut recreate_backoff = Duration::from_millis(120);
 
     loop {
+        let mut quit_for_update = false;
         while let Ok(cmd) = settings_rx.try_recv() {
             match cmd {
                 SettingsIpcCmd::ConfigUpdated => {
@@ -801,8 +804,14 @@ pub fn try_run_layer_shell(
                 SettingsIpcCmd::InstallUpdate => {
                     app.trigger_update_install(&egui_ctx);
                 }
+                SettingsIpcCmd::QuitForUpdate => {
+                    quit_for_update = true;
+                }
             }
             wl_state.needs_redraw = true;
+        }
+        if quit_for_update {
+            break;
         }
 
         let step = app.step_logic(

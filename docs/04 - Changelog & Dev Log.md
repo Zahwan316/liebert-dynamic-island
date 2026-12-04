@@ -10,6 +10,28 @@ tags:
 
 ## 2026-12-04
 
+### Added (v0.4.7)
+
+- `src/updater.rs`, `src/ui/settings.rs`, `src/ui/mod.rs`: **Progress instalasi update**: tab **Settings → Updates** menampilkan bar progres dengan persen dan ukuran byte saat unduhan berjalan, lalu fase `Installing` sebelum installer platform dipanggil. Worker mengirim `UpdateWorkerMsg::InstallProgress` dari potongan unduhan `64 KiB`; Settings memasang update secara lokal dan meminta overlay keluar lewat `quit_for_update`, sementara tombol `Install update` di notifikasi overlay tetap memakai jalur worker yang ada. Lihat [[01 - Arsitektur & Spesifikasi]] dan [[03 - Catatan Rapat & Keputusan]] (ADR-054).
+- `src/ui/mod.rs`: **Pill Battery/charging live**: mode idle `Battery` memakai glyph baterai vektor yang mengisi sesuai persentase, label status pendek (`Charging`, `Full`, `Plugged`, `Battery`), sapuan energi saat mengisi, pulse halus saat daya rendah, dan petir vektor saat charging. Animasi dibatasi satu glyph kecil dengan repaint `40 ms` hanya saat pill Battery terlihat dan tidak di-pause; tidak ada tekstur atau dependensi baru. Lihat [[01 - Arsitektur & Spesifikasi]] dan [[03 - Catatan Rapat & Keputusan]] (ADR-053).
+
+### Changed (v0.4.7)
+
+- `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`, `CHANGELOG.md`: Menaikkan versi rilis **`0.4.6 → 0.4.7`** dan menyiapkan Release Notes dari bagian versi terkait.
+- `Cargo.toml`: `ureq` mengaktifkan fitur `win-system-proxy` sehingga `winreg` ikut terhubung dan unduhan update dapat memakai konfigurasi proxy sistem Windows di samping penanganan proxy lingkungan yang sudah ada.
+- `src/ui/mod.rs`: `sysmon_should_poll()` kini menyalakan worker sistem saat `IdleDisplayMode::Battery` aktif, sehingga persentase/status baterai pada idle pill tetap segar tanpa harus membuka tab Battery atau mengaktifkan taskbar monitor.
+
+### Fixed (v0.4.7)
+
+- `src/updater.rs`, `Cargo.toml`: **Error host auto-update Windows**: konfigurasi `ureq` default tidak menyertakan pencarian proxy sistem Windows, sehingga permintaan aset GitHub dapat gagal dengan bentuk error `host \"` saat host hanya terjangkau lewat proxy. Aktivasi `win-system-proxy` menutup jalur tersebut tanpa mengubah env proxy yang sudah didukung.
+- `src/platform/windows_overlay.rs`, `src/ui/mod.rs`: **Swipe tab touchpad Windows**: `layered_wnd_proc` kini menerjemahkan `WM_MOUSEHWHEEL` menjadi `Event::MouseWheel` dengan `delta.x` ter-inversi seperti winit/egui, sehingga geser dua jari horizontal pada precision touchpad Windows sampai ke `smooth_scroll_delta` dan memicu swipe tab yang sudah ada. Sebelumnya hanya `WM_MOUSEWHEEL` vertikal yang diteruskan.
+
+### Measured (v0.4.7)
+
+- `cargo fmt --all`, `cargo test` **137 passed**, `cargo clippy --all-targets -- -D warnings` bersih di host Linux, dan `cargo clippy --target x86_64-pc-windows-gnu --all-targets -- -D warnings` bersih di container `rust:1.100-slim` dengan `gcc-mingw-w64-x86-64`. Biner `--release` Linux `12,019,368 B` (`11,46 MiB`). Belum ada click-through GUI untuk progress bar; verifikasi runtime Windows masih bergantung pada CI dan perangkat nyata.
+- Artefak rilis: AppImage `5,5 MB`, tar.gz `5,1 MB`, bundel AUR `727 B`; Windows NSIS installer `2,8 MB` dan zip portabel `3,5 MB` dibangun ulang untuk `v0.4.7`.
+- Wayland `--release` (`/proc/<pid>/smaps_rollup`, default config, 22 s settled): overlay `--demo` **`16,968 kB` RSS / `13,642 kB` PSS** (`3,244 kB` `Pss_Anon`, `10,202 kB` `Pss_File`, `196 kB` `Pss_Shmem`) dan Settings `--settings` **`17,288 kB` RSS / `12,785 kB` PSS** (`2,400 kB` `Pss_Anon`, `8,433 kB` `Pss_File`, `1,952 kB` `Pss_Shmem`). Target total `< 10 MB` **belum tercapai** karena halaman biner/file dan shm Wayland masih dominan; RSS Windows tidak terukur dari host Linux. Lihat [[02 - Daftar Tugas & Backlog]] dan [[03 - Catatan Rapat & Keputusan]] (ADR-054).
+
 ### Added (v0.4.6)
 
 - `src/config.rs`, `src/state.rs`, `src/daemon.rs`, `src/ui/{mod,settings}.rs`: **Fullscreen peek strip** — opsi baru `fullscreen_peek` (default `false`) di bawah **Hide in fullscreen** dengan badge `NEW`. Saat fullscreen aktif, island tidak hilang total melainkan mengecil menjadi strip tipis `8 * scale` px yang menempel di tepi atas (`y = 0`) tanpa telinga notch. Hover pada strip atau trigger atas memunculkan pill idle normal lalu expand sesuai `hover_delay_ms`. Daemon tetap men-spawn overlay selama peek aktif, sementara `fullscreen_keep_visible_in_games` dan `fullscreen_excluded_apps` tetap menang. Lihat [[01 - Arsitektur & Spesifikasi]] dan [[03 - Catatan Rapat & Keputusan]] (ADR-052).
