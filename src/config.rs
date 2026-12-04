@@ -258,6 +258,7 @@ pub struct Config {
     pub auto_hide_delay_secs: u64,
     pub hide_in_fullscreen: bool,
     pub hide_in_windowed_fullscreen: bool,
+    pub fullscreen_peek: bool,
     pub fullscreen_keep_visible_in_games: bool,
     pub fullscreen_excluded_apps: Vec<String>,
     pub idle_display: IdleDisplayMode,
@@ -350,6 +351,7 @@ impl Default for Config {
             auto_hide_delay_secs: 5,
             hide_in_fullscreen: true,
             hide_in_windowed_fullscreen: true,
+            fullscreen_peek: false,
             fullscreen_keep_visible_in_games: false,
             fullscreen_excluded_apps: Vec::new(),
             idle_display: IdleDisplayMode::Auto,
@@ -1113,6 +1115,7 @@ mod tests {
         assert_eq!(cfg.collapse_timeout_secs, 5);
         assert_eq!(cfg.auto_hide_delay_secs, 5);
         assert!(cfg.hide_in_fullscreen);
+        assert!(!cfg.fullscreen_peek);
         assert_eq!(cfg.idle_display, IdleDisplayMode::Auto);
         assert!(cfg.show_idle_mascot);
         assert!(!cfg.swap_pill_mascot_cover);

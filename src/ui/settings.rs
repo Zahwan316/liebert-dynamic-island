@@ -2668,6 +2668,13 @@ fn render_features_tab(
             accent,
         );
         if config.hide_in_fullscreen {
+            changed |= setting_toggle_row_new(
+                ui,
+                &mut config.fullscreen_peek,
+                "Collapse to a thin strip instead of hiding",
+                Some("Keeps a slim strip at the top edge; hover it to reveal the island"),
+                accent,
+            );
             changed |= setting_toggle_row(
                 ui,
                 &mut config.hide_in_windowed_fullscreen,

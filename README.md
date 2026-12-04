@@ -66,7 +66,8 @@
 
 - **Non-Intrusive Notification Overlay:** Smooth `Idle` ↔ `Compact` ↔ `Expanded` pill transitions with branded app accents (WhatsApp, Discord, Gmail, Chrome, Telegram, Slack, etc.), notification queueing with ID deduplication, hover-to-expand, and configurable auto-collapse.
 - **Top Notch & Floating Island Modes:** Switch in Settings between a seamless bezel-docked **Top Notch** (with concave ears) and a **Floating Dynamic Island**, rendered on a permanent click-through transparent canvas (`WS_EX_LAYERED | WS_EX_TRANSPARENT`) to prevent open/close flicker, with smooth slide + fade auto-hide transitions.
-- **Smart Fullscreen & Auto-Hide:** Automatically hides when an exclusive/borderless fullscreen app or game is active, with an optional toggle (`hide_in_windowed_fullscreen`) for maximized / windowed-fullscreen apps, while still surfacing incoming notifications and obeying `auto_hide_delay_secs` upon exit without dropping the Settings window. The idle pill also follows the active tab (Music → lyrics, Calendar → next event, Timer → countdown, System → metrics, Battery → battery) even in fullscreen; tabs without a default mode show the clock.
+- **Smart Fullscreen & Auto-Hide:** Automatically hides when an exclusive/borderless fullscreen app or game is active, with an optional toggle (`hide_in_windowed_fullscreen`) for maximized / windowed-fullscreen apps, while still surfacing incoming notifications and obeying `auto_hide_delay_secs` upon exit without dropping the Settings window. Optional **Fullscreen peek** (`fullscreen_peek`) keeps a slim `8 * scale` px strip pinned to the top edge instead of hiding completely; hover the strip or the top-center trigger to reveal and expand the island. The idle pill also follows the active tab (Music → lyrics, Calendar → next event, Timer → countdown, System → metrics, Battery → battery) even in fullscreen; tabs without a default mode show the clock.
+- **Swipe & Drag Tab Navigation:** In Expanded mode, swipe horizontally on a touchpad or drag the cursor across the card to switch tabs. Swiping left opens the next tab and swiping right opens the previous one, using the same `switch_tab` transition as the keyboard and side arrows.
 - **Game Guide & All-Disk Storage:** A selectable **Game Guide** tab opens a Genshin Impact Teyvat minimap with region/marker filters and AppSample map links, plus Valorant YouTube/Web lineup search with agent/map filters. Clicking **Storage** in the System tab expands every fixed/mounted drive with per-disk and aggregate used/free totals.
 - **Media Controls & 60 FPS Karaoke Lyrics:** Read playback state and control Shuffle, Previous, Play/Pause, Next, Repeat, and seek position via Windows SMTC or Linux MPRIS2. Fetches synced `.lrc` / enhanced word-level lyrics from LRCLIB with smooth 60 FPS progressive karaoke highlight in **Original**, offline **Romaji** (built-in Hepburn Kana + `any_ascii` fallback, plus source-language `dt=rm` enrichment), or **Translate** mode, plus dynamic accent extraction from album art (`Arc<AlbumArt>`).
 - **Built-In Productivity Suite:** Includes a **Pomodoro Timer** (`Focus` / `Short Break` / `Long Break` with 4-session cycles, idle countdown, and completion alerts), local **Todo List** (`todos.toml`), **Google Calendar** `.ics` sync (with `RRULE` recurring event expansion, `EXDATE`/`TZID` support, current-week filtering, 120s auto-refresh, and 5-minute upcoming alerts), and an IANA timezone **Clock**.
@@ -112,11 +113,11 @@ Every `v*` GitHub Release contains:
 
 | Asset | Install |
 | :--- | :--- |
-| `Liebert_Dynamic_Island-0.4.5-x86_64.AppImage` | `chmod +x` then run it (needs FUSE, or use `--appimage-extract`). |
+| `Liebert_Dynamic_Island-0.4.6-x86_64.AppImage` | `chmod +x` then run it (needs FUSE, or use `--appimage-extract`). |
 | `liebert-dynamic-island-linux-x86_64.tar.gz` | `tar -xzf`, then run `./liebert-dynamic-island-linux-x86_64/liebert-dynamic-island`. Includes `LICENSE.md`, `README.md`, `.desktop` and icon. |
 | `liebert-dynamic-island-windows-x86_64-setup.exe` | NSIS installer (per-user install, Start Menu shortcuts + uninstaller). |
 | `liebert-dynamic-island-windows-x86_64.zip` | Portable `.exe` + license + README. |
-| `liebert-dynamic-island-aur-0.4.5.tar.gz` | AUR `PKGBUILD` + `.SRCINFO` for Arch Linux. |
+| `liebert-dynamic-island-aur-0.4.6.tar.gz` | AUR `PKGBUILD` + `.SRCINFO` for Arch Linux. |
 
 Arch Linux users can build from `packaging/aur/` with `makepkg -si` once the package is submitted to the AUR (`yay -S liebert-dynamic-island`). AUR submission itself needs a maintainer account and is **not** automated by CI.
 
@@ -144,6 +145,7 @@ Expected output on Windows:
 | `auto_hide_when_idle` | `bool` | `false` | Automatically hide the overlay after `auto_hide_delay_secs` |
 | `auto_hide_delay_secs` | `u64` | `5` | Idle delay before auto-hiding (`0`–`60` seconds) |
 | `hide_in_fullscreen` | `bool` | `true` | Hide idle pill when a fullscreen or windowed-fullscreen app is active |
+| `fullscreen_peek` | `bool` | `false` | Keep a slim hover-reveal strip at the top edge instead of hiding in fullscreen |
 | `idle_display` | `enum` | `Auto` | `Auto`, `Clock`, `Lyrics`, `NextEvent`, `Pomodoro`, `System`, `Battery`, `Mascot`, or `Minimal`; active tabs can override it |
 | `show_idle_mascot` | `bool` | `true` | Show the cursor-tracking mascot face alongside the idle pill |
 | `clock_timezone` | `string` | `"Local"` | `"Local"` or any IANA timezone (e.g. `"Asia/Jakarta"`) |
@@ -252,6 +254,7 @@ Missing or malformed fields in `config.toml` safely fall back to `Default` and c
 | `auto_hide_when_idle`                                | `bool`    | `false`                               | `true` / `false`                                              | Auto-hide overlay after `auto_hide_delay_secs` of idle time |
 | `auto_hide_delay_secs`                               | `u64`     | `5`                                   | `0`–`60`                                                      | Delay before auto-hiding when idle                          |
 | `hide_in_fullscreen`                                 | `bool`    | `true`                                | `true` / `false`                                              | Hide idle pill when a fullscreen app or game is active      |
+| `fullscreen_peek`                                    | `bool`    | `false`                               | `true` / `false`                                              | Keep a slim `8 * scale` px strip at `y = 0` and reveal on hover instead of hiding in fullscreen |
 | `hide_in_windowed_fullscreen`                        | `bool`    | `true`                                | `true` / `false`                                              | Also hide on windowed-fullscreen / maximized apps           |
 | `idle_display`                                       | `enum`    | `Auto`                                | `Auto`, `Clock`, `Lyrics`, `NextEvent`, `Pomodoro`, `System`, `Battery`, `Mascot`, `Minimal` | Content displayed in idle pill (active tabs can override)   |
 | `show_idle_mascot`                                   | `bool`    | `true`                                | `true` / `false`                                              | Show cursor-tracking mascot face in idle pill               |
@@ -309,7 +312,7 @@ cargo clippy --all-targets -- -D warnings  # Run Clippy with warnings treated as
 cargo build --release                      # Build stripped LTO release binary
 ./scripts/build-linux-release.sh           # Linux tar.gz + AppImage in dist/
 # Windows (with NSIS installed, from repo root):
-#   makensis /DAPP_VERSION=0.4.5 installer\windows\installer.nsi
+#   makensis /DAPP_VERSION=0.4.6 installer\windows\installer.nsi
 ```
 
 Pada host Linux, installer Windows yang sama dapat dibangun tanpa mesin Windows memakai Docker (cross-compile GNU + `makensis`):
@@ -323,7 +326,7 @@ docker run --rm -e DEBIAN_FRONTEND=noninteractive -v "$PWD":/work -w /work rust:
   mkdir -p dist/staging-win
   cp target/x86_64-pc-windows-gnu/release/liebert-dynamic-island.exe dist/staging-win/
   cp LICENSE.md README.md dist/staging-win/
-  makensis -DAPP_VERSION=0.4.5 -DSTAGING_DIR=/work/dist/staging-win \
+  makensis -DAPP_VERSION=0.4.6 -DSTAGING_DIR=/work/dist/staging-win \
     -DOUT_FILE=/work/dist/liebert-dynamic-island-windows-x86_64-setup.exe \
     installer/windows/installer.nsi
 '

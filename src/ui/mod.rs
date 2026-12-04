@@ -364,6 +364,9 @@ pub struct IslandApp {
     active_tab: IslandTab,
     tab_switch: Option<TabSwitch>,
     pending_tab_switch: Option<PendingTabSwitch>,
+    tab_swipe_accum: f32,
+    tab_swipe_cooldown_until: Option<Instant>,
+    tab_swipe_drag_consumed: bool,
     slider_dock_hover: f32,
     volume_popup_open: bool,
     lyrics_volume_popup_open: bool,
@@ -492,6 +495,7 @@ impl IslandApp {
         let mut state = IslandState::new(config.auto_hide_when_idle, timeout);
         state.set_auto_hide_delay(Duration::from_secs(config.auto_hide_delay_secs));
         state.set_hide_in_fullscreen(config.hide_in_fullscreen);
+        state.set_fullscreen_peek(config.fullscreen_peek);
         let now = Instant::now();
         let calendar_url_input = config.google_calendar_ics_url.clone();
         let ear_pad = if config.notch_dock_mode {
@@ -569,6 +573,9 @@ impl IslandApp {
             active_tab: IslandTab::Overview,
             tab_switch: None,
             pending_tab_switch: None,
+            tab_swipe_accum: 0.0,
+            tab_swipe_cooldown_until: None,
+            tab_swipe_drag_consumed: false,
             slider_dock_hover: 0.0,
             show_settings: false,
             settings_focus_requested: false,
@@ -741,11 +748,17 @@ impl IslandApp {
     }
 
     fn notch_ear_width(&self) -> f32 {
+        if self.is_fullscreen_peek_strip() {
+            return 0.0;
+        }
         let ear_factor = ((self.notch_morph - 0.5) * 2.0).clamp(0.0, 1.0);
         12.0 * self.config.scale * ear_factor
     }
 
     fn effective_top_offset(&self) -> f32 {
+        if self.state.fullscreen_peek && self.state.fullscreen_active {
+            return 0.0;
+        }
         self.config.top_offset_px * (1.0 - self.notch_morph)
     }
 
@@ -940,8 +953,19 @@ impl IslandApp {
         }
     }
 
+    fn is_fullscreen_peek_strip(&self) -> bool {
+        self.state.fullscreen_peek
+            && self.state.fullscreen_active
+            && self.state.active.is_none()
+            && !self.state.peeking
+            && self.state.visual == IslandVisualState::Idle
+    }
+
     fn target_size(&self) -> Vec2 {
         let s = self.config.scale;
+        if self.is_fullscreen_peek_strip() {
+            return Vec2::new(self.config.idle_width.clamp(140.0, 200.0) * s, 8.0 * s);
+        }
         let ear_pad = self.notch_ear_width() * 2.0;
         let mut size = match self.state.visual {
             IslandVisualState::Idle => {
@@ -2132,6 +2156,7 @@ impl IslandApp {
             .set_auto_hide_delay(Duration::from_secs(self.config.auto_hide_delay_secs));
         self.state
             .set_hide_in_fullscreen(self.config.hide_in_fullscreen);
+        self.state.set_fullscreen_peek(self.config.fullscreen_peek);
         let fs_state = self.current_fullscreen_state();
         self.state
             .set_fullscreen_active(self.should_hide_active_fullscreen(&fs_state));
@@ -2353,9 +2378,14 @@ impl IslandApp {
             .unwrap_or_else(|| platform::primary_monitor_logical_width(ppp));
         let trigger_w = self.config.idle_width.max(180.0) * self.config.scale;
         let is_animating_prev = (self.target_size() - self.current_size).length_sq() > 0.25;
+        let peek_mode = self.state.fullscreen_peek
+            && self.state.fullscreen_active
+            && self.state.active.is_none()
+            && self.state.visual == IslandVisualState::Idle;
         let raw_hovered = if self.state.hide_in_fullscreen
             && self.state.fullscreen_active
             && self.state.active.is_none()
+            && !self.state.fullscreen_peek
         {
             false
         } else if cfg!(windows) {
@@ -2364,7 +2394,13 @@ impl IslandApp {
                 top_trigger.unwrap_or(false)
             } else {
                 let pill_x = ((screen_w - self.current_size.x) * 0.5).max(0.0);
-                let pad = if self.state.hovered { 8.0 } else { 2.0 };
+                let pad = if peek_mode {
+                    10.0
+                } else if self.state.hovered {
+                    8.0
+                } else {
+                    2.0
+                };
                 let over_pill = platform::is_cursor_in_screen_rect(
                     ((pill_x - pad) * ppp) as i32,
                     ((top_y - pad) * ppp).max(0.0) as i32,
@@ -2372,14 +2408,14 @@ impl IslandApp {
                     ((top_y + self.current_size.y + pad) * ppp) as i32,
                 )
                 .unwrap_or(self.last_egui_hovered);
-                over_pill || (self.state.hovered && top_trigger.unwrap_or(false))
+                over_pill || ((self.state.hovered || peek_mode) && top_trigger.unwrap_or(false))
             }
         } else {
             let pointer_busy = ctx.input(|i| i.pointer.any_down());
             let ctx_hovered = external_hovered
                 || self.last_egui_hovered
                 || ctx.input(|i| i.pointer.hover_pos().is_some());
-            platform::detect_overlay_hover(HoverPollInput {
+            let over = platform::detect_overlay_hover(HoverPollInput {
                 window_title: WINDOW_TITLE,
                 ctx_hovered,
                 pointer_busy,
@@ -2389,7 +2425,9 @@ impl IslandApp {
                 top_offset_px: top_y,
                 trigger_width_px: trigger_w,
                 pixels_per_point: ppp,
-            })
+            });
+            over || (peek_mode
+                && platform::is_cursor_in_top_trigger(top_y, trigger_w, ppp).unwrap_or(false))
         };
 
         self.state.set_peeking(raw_hovered);
@@ -2860,6 +2898,30 @@ impl IslandApp {
                 let next = navigate_tab(self.active_tab, dir, &self.config);
                 self.switch_tab(next, dir as f32, &ctx);
             }
+            if !typing {
+                let scroll = ui.input(|i| i.smooth_scroll_delta);
+                let ready = self
+                    .tab_swipe_cooldown_until
+                    .is_none_or(|until| now >= until);
+                if ready && scroll.x.abs() > 1.0 && scroll.x.abs() >= scroll.y.abs() * 1.25 {
+                    self.tab_swipe_accum += scroll.x;
+                    if self.tab_swipe_accum.abs() >= 70.0 * self.config.scale {
+                        let dir = if self.tab_swipe_accum < 0.0 { 1 } else { -1 };
+                        let next = navigate_tab(self.active_tab, dir, &self.config);
+                        self.tab_swipe_accum = 0.0;
+                        self.tab_swipe_cooldown_until = Some(now + Duration::from_millis(260));
+                        self.switch_tab(next, dir as f32, &ctx);
+                    }
+                } else if scroll.length_sq() > 0.01 {
+                    self.tab_swipe_accum *= 0.6;
+                    if self.tab_swipe_accum.abs() < 0.5 {
+                        self.tab_swipe_accum = 0.0;
+                    }
+                }
+            }
+        } else {
+            self.tab_swipe_accum = 0.0;
+            self.tab_swipe_drag_consumed = false;
         }
         if self.guide_browser.is_some() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.close_game_guide_browser();
@@ -4220,6 +4282,26 @@ impl IslandApp {
         let is_light = self.is_light_surface();
         let s = self.config.scale;
         let nav_card = ui.max_rect();
+        let swipe = ui.interact(
+            nav_card,
+            ui.scope_id().with("island_tab_swipe_drag"),
+            egui::Sense::drag(),
+        );
+        if swipe.drag_started() {
+            self.tab_swipe_drag_consumed = false;
+        }
+        if swipe.dragged() && !self.tab_swipe_drag_consumed {
+            let delta = swipe.drag_delta();
+            if delta.x.abs() >= 56.0 * s && delta.x.abs() >= delta.y.abs() * 1.25 {
+                self.tab_swipe_drag_consumed = true;
+                let dir = if delta.x < 0.0 { 1 } else { -1 };
+                let next = navigate_tab(self.active_tab, dir, &self.config);
+                self.switch_tab(next, dir as f32, ctx);
+            }
+        }
+        if swipe.drag_stopped() {
+            self.tab_swipe_drag_consumed = false;
+        }
         let (tab_opacity, tab_dx) = match self.tab_switch {
             Some(sw) => {
                 let (ease, slide) = tab_transition_state(&sw, now).unwrap_or((1.0, 0.0));

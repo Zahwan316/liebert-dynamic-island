@@ -422,6 +422,7 @@ pub struct IslandState {
     pub paused: bool,
     pub auto_hide: bool,
     pub hide_in_fullscreen: bool,
+    pub fullscreen_peek: bool,
     pub fullscreen_active: bool,
     pub hovered: bool,
     pub peeking: bool,
@@ -441,6 +442,7 @@ impl IslandState {
             paused: false,
             auto_hide,
             hide_in_fullscreen: false,
+            fullscreen_peek: false,
             fullscreen_active: false,
             hovered: false,
             peeking: false,
@@ -572,6 +574,10 @@ impl IslandState {
         self.hide_in_fullscreen = enabled;
     }
 
+    pub fn set_fullscreen_peek(&mut self, enabled: bool) {
+        self.fullscreen_peek = enabled;
+    }
+
     pub fn set_fullscreen_active(&mut self, active: bool) -> bool {
         if self.fullscreen_active == active {
             return false;
@@ -633,7 +639,7 @@ impl IslandState {
 
     pub fn should_be_visible(&self, now: Instant) -> bool {
         if self.hide_in_fullscreen && self.fullscreen_active && self.active.is_none() {
-            return false;
+            return self.fullscreen_peek;
         }
         if !self.auto_hide
             || self.active.is_some()
@@ -837,6 +843,24 @@ mod tests {
 
         assert!(state.set_hovered(false, t0 + Duration::from_secs(1)));
         assert_eq!(state.visual, IslandVisualState::Idle);
+    }
+
+    #[test]
+    fn fullscreen_peek_keeps_island_visible_until_disabled() {
+        let t0 = Instant::now();
+        let mut state = IslandState::new(false, Duration::from_secs(5));
+        state.set_hide_in_fullscreen(true);
+        state.set_fullscreen_peek(true);
+        assert!(state.set_fullscreen_active(true));
+        assert!(state.should_be_visible(t0));
+
+        state.push_notification(sample("1", "Ping"), t0);
+        assert!(state.should_be_visible(t0));
+        state.dismiss_active(t0 + Duration::from_secs(1));
+        assert!(state.should_be_visible(t0 + Duration::from_secs(1)));
+
+        state.set_fullscreen_peek(false);
+        assert!(!state.should_be_visible(t0 + Duration::from_secs(1)));
     }
 
     #[test]
