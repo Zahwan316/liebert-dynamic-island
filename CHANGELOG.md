@@ -5,6 +5,25 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.4.5] - 2026-12-04
+
+### Added
+- **Docked Game Guide Browser Tab (`src/game_guide.rs`, `src/ui/mod.rs`):** Opening the Genshin map or a Valorant result now launches a borderless Chromium/Edge `--app=` window positioned under the expanded card header, so the page reads as a tab opened inside the Expanded Island instead of a free-floating window. The tab uses an isolated `--user-data-dir` profile (`%LocalAppData%\LiebertDynamicIsland\guide-browser` / `~/.cache/liebert-dynamic-island/guide-browser`), forces the Island to stay Expanded while it is open, adds a header `Close` control, and closes on tab switch, card collapse, or `Escape`. Windows tracks the browser HWND (`EnumWindows` + `SetWindowPos` topmost); X11 raises it with an EWMH `_NET_WM_STATE_ABOVE` request and restack; Wayland stays best-effort because no protocol can position or stack a foreign client above a layer-shell surface.
+
+### Changed
+- **Faster Translation & Romaji Enrichment (`src/lyrics.rs`, `src/ui/mod.rs`):** Translation and transliteration are now requested together in one `dt=t`+`dt=rm` Google call per batch, batches run in parallel waves ordered from the first lyric line, Korean romanization runs locally before any network request, and partial `LyricsLoaded` events are emitted as each batch lands instead of only after the whole song finishes. Enriched/raw cache lookup falls back to the duration-less key when the player reports its length late, and duplicate UI/daemon requests for the same track are dropped. The UI keeps its measured lyric layout when only translation/romaji fields change. This targets the requested `<= 0.5 s` first-line translation/romaji latency instead of the previous multi-second wait.
+- **Version Bump & Packaging (`Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`):** Incremented release version **`0.4.4 -> 0.4.5`** across metadata, scripts, User-Agents, and packaging.
+
+### Fixed
+- **Combined Google Translate Response Parsing (`src/lyrics.rs`):** `parse_google_translate_json` now understands the nested shape returned when `dt=t` and `dt=rm` are requested together (translation block plus a flat transliteration block) instead of dropping the romaji, with a regression test covering the real payload.
+- **Progressive Lyrics Layout Churn (`src/ui/mod.rs`):** Incremental enrichment events no longer clear `lyric_height_cache`/`cjk_scanned_key` when the lyric text itself is unchanged, avoiding flicker and repeated font scans during the batch wave.
+
+### Measured
+- `cargo fmt --all -- --check`, `cargo test` **133 passed**, and `cargo clippy --offline --all-targets -- -D warnings` clean on Linux. Linux `--release` binary size `12,070,032 B` (`11.51 MiB`). Windows-target compilation remains gated by `.github/workflows/release.yml` because `x86_64-w64-mingw32-gcc`/`makensis` are absent on this host.
+- Wayland `--release` (`/proc/<pid>/smaps_rollup`, 22 s settled): overlay `--demo` **`17,204 kB` RSS / `12,820 kB` PSS** (`3,220 kB` `Pss_Anon`, `9,396 kB` `Pss_File`) and Settings `--settings` **`20,840 kB` RSS / `13,950 kB` PSS** (`2,404 kB` `Pss_Anon`, `3,728 kB` `Pss_Shmem`, `7,818 kB` `Pss_File`). The `< 10 MB` total RSS/PSS target is still unmet because file-backed binary pages and Wayland shm buffers dominate; Windows RSS remains unmeasured locally.
+
+---
+
 ## [0.4.4] - 2026-12-03
 
 ### Added

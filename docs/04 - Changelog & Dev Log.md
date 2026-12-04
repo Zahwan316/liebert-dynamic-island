@@ -8,6 +8,27 @@ tags:
 
 # 04 - Changelog & Dev Log
 
+## 2026-12-04
+
+### Added (v0.4.5)
+
+- `src/game_guide.rs`, `src/ui/mod.rs`, `src/platform/{mod,linux}.rs`: **Tab browser Game Guide menempel di Expanded Island** — peta Genshin dan hasil pencarian Valorant kini dibuka sebagai jendela Chromium/Edge `--app=` borderless yang diposisikan tepat di bawah header kartu Expanded, memakai profil terisolasi (`%LocalAppData%\LiebertDynamicIsland\guide-browser` / `~/.cache/liebert-dynamic-island/guide-browser`), mengunci kartu tetap Expanded selama tab aktif, menambah tombol `Close` di header, dan menutup otomatis saat pindah tab, kartu mengecil, atau `Escape`. Windows melacak HWND via `EnumWindows` + `SetWindowPos` topmost; X11 menaikkan jendela dengan EWMH `_NET_WM_STATE_ABOVE`; Hyprland mem-float/pin/move/resize klien lewat selector `pid:`. Wayland non-Hyprland tetap best-effort karena tidak ada protokol penempatan klien asing. Lihat [[01 - Arsitektur & Spesifikasi]] dan [[03 - Catatan Rapat & Keputusan]] (ADR-051).
+
+### Changed (v0.4.5)
+
+- `src/lyrics.rs`, `src/ui/mod.rs`: **Translasi & romaji muncul lebih cepat (target <= 0,5 detik)** — permintaan `dt=t` dan `dt=rm` digabung per batch, batch dijalankan paralel dan diurutkan dari baris awal lagu, romanisasi Korea dihitung lokal sebelum jaringan, event `LyricsLoaded` parsial dikirim setiap batch selesai, cache fallback tanpa durasi dipakai saat player terlambat melaporkan panjang lagu, request UI/daemon yang identik dideduplikasi, dan cache layout lirik dipertahankan bila hanya field terjemahan/romaji yang berubah.
+- `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`, `CHANGELOG.md`: Menaikkan versi rilis **`0.4.4 → 0.4.5`** dan menyiapkan Release Notes dari bagian versi terkait.
+
+### Fixed (v0.4.5)
+
+- `src/lyrics.rs`: **Parser respons gabungan Google Translate** — `parse_google_translate_json` kini memahami bentuk bersarang saat `dt=t` dan `dt=rm` diminta bersamaan (blok terjemahan + blok transliterasi datar) sehingga romaji tidak lagi hilang, dilengkapi regression test dengan payload nyata.
+- `src/ui/mod.rs`: **Flicker lirik progresif** — event enrichment parsial tidak lagi mengosongkan `lyric_height_cache`/`cjk_scanned_key` saat teks lirik sama, sehingga tidak ada pindah layout atau pemindaian font berulang di tengah gelombang batch.
+
+### Measured (v0.4.5)
+
+- `cargo fmt --all -- --check`, `cargo test` **133 passed**, dan `cargo clippy --offline --all-targets -- -D warnings` bersih. Biner `--release` Linux `12,070,032 B` (`11,51 MiB`). Clippy target Windows tidak dapat dijalankan lokal karena `x86_64-w64-mingw32-gcc` tidak terpasang; gate Windows tetap di `.github/workflows/release.yml`.
+- Wayland `--release` (`/proc/<pid>/smaps_rollup`, 22 s settled): overlay `--demo` **`17,204 kB` RSS / `12,820 kB` PSS** (`3,220 kB` `Pss_Anon`, `9,396 kB` `Pss_File`) dan Settings `--settings` **`20,840 kB` RSS / `13,950 kB` PSS** (`2,404 kB` `Pss_Anon`, `3,728 kB` `Pss_Shmem`, `7,818 kB` `Pss_File`). Target total `< 10 MB` **belum tercapai** karena halaman biner/file dan shm Wayland masih dominan; RSS Windows tidak terukur dari host Linux. Lihat [[02 - Daftar Tugas & Backlog]] dan [[03 - Catatan Rapat & Keputusan]] (ADR-051).
+
 ## 2026-12-03
 
 ### Added (v0.4.4)

@@ -782,16 +782,41 @@ pub fn spawn_lyrics_worker(
                 let norm_title = req.title.trim().to_ascii_lowercase();
                 let track_key = (norm_artist.clone(), norm_title.clone(), dur_bucket);
                 let full_key = (
-                    norm_artist,
-                    norm_title,
+                    norm_artist.clone(),
+                    norm_title.clone(),
                     dur_bucket,
                     req.translate_lang.clone(),
                     req.need_romaji,
                 );
+                // A track first played before the player reported its length is cached with
+                // `None`; fall back to that entry once the duration arrives so replays stay
+                // instant instead of re-running the whole enrichment.
+                let no_dur_full_key = (
+                    norm_artist,
+                    norm_title,
+                    None,
+                    req.translate_lang.clone(),
+                    req.need_romaji,
+                );
+                let no_dur_track_key = (track_key.0.clone(), track_key.1.clone(), None);
+                let enriched_hit = enriched_cache.get(&full_key).or_else(|| {
+                    if dur_bucket.is_some() {
+                        enriched_cache.get(&no_dur_full_key)
+                    } else {
+                        None
+                    }
+                });
+                let raw_hit = raw_cache.get(&track_key).or_else(|| {
+                    if dur_bucket.is_some() {
+                        raw_cache.get(&no_dur_track_key)
+                    } else {
+                        None
+                    }
+                });
 
-                let (base, already_enriched) = if let Some(cached) = enriched_cache.get(&full_key) {
+                let (base, already_enriched) = if let Some(cached) = enriched_hit {
                     (cached.clone(), true)
-                } else if let Some(raw) = raw_cache.get(&track_key) {
+                } else if let Some(raw) = raw_hit {
                     (raw.clone(), false)
                 } else {
                     let fetched = fetch_lyrics(agent, &req.artist, &req.title, req.duration_secs);
@@ -813,19 +838,45 @@ pub fn spawn_lyrics_worker(
                     && (req.translate_lang.is_some() || req.need_romaji)
                     && let Ok(newer) = req_rx.try_recv()
                 {
-                    pending_req = Some(newer);
-                    continue;
+                    // The UI and daemon both request on track change. Dropping identical
+                    // duplicates avoids an extra raw cycle (and a skipped enrichment pass).
+                    let same_request = newer.artist.trim().eq_ignore_ascii_case(req.artist.trim())
+                        && newer.title.trim().eq_ignore_ascii_case(req.title.trim())
+                        && newer.translate_lang == req.translate_lang
+                        && newer.need_romaji == req.need_romaji;
+                    if !same_request {
+                        pending_req = Some(newer);
+                        continue;
+                    }
                 }
 
                 if !already_enriched
                     && !matches!(base, LyricsData::NotFound)
                     && (req.translate_lang.is_some() || req.need_romaji)
                 {
+                    let artist_name = req.artist.clone();
+                    let title_name = req.title.clone();
+                    let event_tx_progress = event_tx.clone();
+                    let on_wake_progress = on_wake.clone();
+                    let base_for_worker = base.clone();
                     let (enriched, tr_failed) = enrich_lyrics_data(
                         agent,
                         base,
                         req.translate_lang.as_deref(),
                         req.need_romaji,
+                        |romajis, translations| {
+                            let Some(progress) =
+                                apply_partial_enrichment(&base_for_worker, romajis, translations)
+                            else {
+                                return;
+                            };
+                            let _ = event_tx_progress.send(PlatformEvent::LyricsLoaded {
+                                artist: artist_name.clone(),
+                                title: title_name.clone(),
+                                lyrics: progress,
+                            });
+                            on_wake_progress();
+                        },
                     );
                     if !matches!(enriched, LyricsData::NotFound) && !tr_failed {
                         enriched_cache.insert(full_key, enriched.clone());
@@ -843,12 +894,53 @@ pub fn spawn_lyrics_worker(
         .expect("spawn lyrics worker thread");
 }
 
-fn enrich_lyrics_data(
+/// Builds an enriched snapshot from the base lyrics plus whatever enrichment finished so far.
+/// Progress events only carry the original text plus the new fields, so the UI can show the
+/// active line translated/romanized without waiting for the whole song.
+fn apply_partial_enrichment(
+    base: &LyricsData,
+    romajis: &[Option<String>],
+    translations: &[Option<String>],
+) -> Option<LyricsData> {
+    match base {
+        LyricsData::Synced(lines) => {
+            let mut out = lines.to_vec();
+            for (i, line) in out.iter_mut().enumerate() {
+                if let Some(rm) = romajis.get(i).and_then(Option::as_ref) {
+                    line.romaji = Some(rm.clone());
+                }
+                if let Some(tr) = translations.get(i).and_then(Option::as_ref) {
+                    line.translation = Some(tr.clone());
+                }
+            }
+            Some(LyricsData::Synced(Arc::from(out)))
+        }
+        LyricsData::Plain(lines) => {
+            let mut out = lines.to_vec();
+            for (i, line) in out.iter_mut().enumerate() {
+                if let Some(rm) = romajis.get(i).and_then(Option::as_ref) {
+                    line.romaji = Some(rm.clone());
+                }
+                if let Some(tr) = translations.get(i).and_then(Option::as_ref) {
+                    line.translation = Some(tr.clone());
+                }
+            }
+            Some(LyricsData::Plain(Arc::from(out)))
+        }
+        _ => None,
+    }
+}
+
+fn enrich_lyrics_data<F>(
     agent: &Agent,
     data: LyricsData,
     translate_lang: Option<&str>,
     need_romaji: bool,
-) -> (LyricsData, bool) {
+    on_progress: F,
+) -> (LyricsData, bool)
+where
+    F: FnMut(&[Option<String>], &[Option<String>]),
+{
     if translate_lang.is_none() && !need_romaji {
         return (data, false);
     }
@@ -858,7 +950,7 @@ fn enrich_lyrics_data(
             let mut lines = lines_arc.to_vec();
             let texts: Vec<String> = lines.iter().map(|l| l.text.clone()).collect();
             let (romajis, translations, tr_failed) =
-                enrich_lines(agent, &texts, translate_lang, need_romaji);
+                enrich_lines(agent, &texts, translate_lang, need_romaji, on_progress);
             for (line, (r, t)) in lines.iter_mut().zip(romajis.into_iter().zip(translations)) {
                 line.romaji = r;
                 line.translation = t;
@@ -869,7 +961,7 @@ fn enrich_lyrics_data(
             let mut lines = lines_arc.to_vec();
             let texts: Vec<String> = lines.iter().map(|l| l.text.clone()).collect();
             let (romajis, translations, tr_failed) =
-                enrich_lines(agent, &texts, translate_lang, need_romaji);
+                enrich_lines(agent, &texts, translate_lang, need_romaji, on_progress);
             for (line, (r, t)) in lines.iter_mut().zip(romajis.into_iter().zip(translations)) {
                 line.romaji = r;
                 line.translation = t;
@@ -1031,12 +1123,158 @@ fn fetch_romaji_slice(
     fetch_romaji_slice(agent, &items[mid..], source_lang, target_lang, out);
 }
 
-fn enrich_lines(
+/// Lines per Google Translate batch. Larger batches mean fewer round trips, and a failed
+/// batch still bisects down to single lines, so the worst case is unchanged.
+const ENRICH_BATCH_LINES: usize = 12;
+/// Google batches fetched concurrently. Keeps first-line latency near one round trip while
+/// staying well below rate-limit territory.
+const ENRICH_CONCURRENCY: usize = 4;
+
+/// A single Google Translate unit of work: a batch of lyric lines plus the directions needed.
+struct EnrichJob<'a> {
+    items: Vec<(usize, &'a str)>,
+    source_lang: &'static str,
+    target_lang: String,
+    translate: bool,
+    romaji: bool,
+}
+
+impl EnrichJob<'_> {
+    fn first_line(&self) -> usize {
+        self.items.first().map_or(usize::MAX, |(idx, _)| *idx)
+    }
+}
+
+#[derive(Default)]
+struct EnrichOutcome {
+    translations: Vec<(usize, Option<String>)>,
+    romajis: Vec<(usize, Option<String>)>,
+    tr_failed: bool,
+    changed: bool,
+}
+
+fn build_indexed_query(items: &[(usize, &str)]) -> String {
+    items
+        .iter()
+        .enumerate()
+        .map(|(k, (_, text))| format!("⟪{k}⟫ {}", normalize_single_line(text)))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn apply_translation_results(
+    items: &[(usize, &str)],
+    parsed: &[String],
+    out: &mut [Option<String>],
+) {
+    for ((orig_idx, orig_line), tr_line) in items.iter().zip(parsed) {
+        if !tr_line.is_empty() && !tr_line.eq_ignore_ascii_case(orig_line.trim()) {
+            out[*orig_idx] = Some(tr_line.clone());
+        }
+    }
+}
+
+fn apply_romaji_results(items: &[(usize, &str)], parsed: &[String], out: &mut [Option<String>]) {
+    for ((orig_idx, orig_line), rm_line) in items.iter().zip(parsed) {
+        if !rm_line.is_empty()
+            && !rm_line.eq_ignore_ascii_case(orig_line.trim())
+            && !rm_line.contains('⟪')
+        {
+            out[*orig_idx] = Some(rm_line.clone());
+        }
+    }
+}
+
+/// Runs one batch. Translation and romaji are requested in a single `dt=t`+`dt=rm` call when
+/// both are needed for the same source language, which halves Google round trips. If the
+/// combined response cannot be parsed, it falls back to the separate indexed passes.
+fn run_enrich_job(agent: &Agent, job: &EnrichJob<'_>, lines_len: usize) -> EnrichOutcome {
+    let mut tr_out = vec![None; lines_len];
+    let mut rm_out = vec![None; lines_len];
+    let mut tr_failed = false;
+    let target = job.target_lang.as_str();
+
+    if job.translate && job.romaji {
+        let query = build_indexed_query(&job.items);
+        match query_google_translate(agent, &query, job.source_lang, target, true) {
+            Some((tr_block, rm_block)) => {
+                match tr_block
+                    .as_deref()
+                    .and_then(|block| parse_indexed_translations(block, job.items.len()))
+                {
+                    Some(parsed) => {
+                        apply_translation_results(&job.items, &parsed, &mut tr_out);
+                    }
+                    None => {
+                        tr_failed = translate_indexed_slice(
+                            agent,
+                            &job.items,
+                            job.source_lang,
+                            target,
+                            &mut tr_out,
+                        );
+                    }
+                }
+                let romaji_ok = rm_block
+                    .as_deref()
+                    .and_then(|block| parse_indexed_translations(block, job.items.len()))
+                    .map(|parsed| apply_romaji_results(&job.items, &parsed, &mut rm_out))
+                    .is_some();
+                if !romaji_ok {
+                    fetch_romaji_slice(agent, &job.items, job.source_lang, target, &mut rm_out);
+                }
+            }
+            None => {
+                tr_failed = translate_indexed_slice(
+                    agent,
+                    &job.items,
+                    job.source_lang,
+                    target,
+                    &mut tr_out,
+                );
+                fetch_romaji_slice(agent, &job.items, job.source_lang, target, &mut rm_out);
+            }
+        }
+    } else if job.translate {
+        tr_failed =
+            translate_indexed_slice(agent, &job.items, job.source_lang, target, &mut tr_out);
+    } else if job.romaji {
+        fetch_romaji_slice(agent, &job.items, job.source_lang, target, &mut rm_out);
+    }
+
+    let translations: Vec<(usize, Option<String>)> = job
+        .items
+        .iter()
+        .map(|(idx, _)| (*idx, tr_out[*idx].take()))
+        .collect();
+    let romajis: Vec<(usize, Option<String>)> = job
+        .items
+        .iter()
+        .map(|(idx, _)| (*idx, rm_out[*idx].take()))
+        .collect();
+    let changed =
+        translations.iter().any(|(_, v)| v.is_some()) || romajis.iter().any(|(_, v)| v.is_some());
+    EnrichOutcome {
+        translations,
+        romajis,
+        tr_failed,
+        changed,
+    }
+}
+
+/// Enriches lyric lines and reports partial results as each batch lands, so the first
+/// visible translated/romanized line appears after roughly one network round trip instead
+/// of after the whole song has been processed.
+fn enrich_lines<F>(
     agent: &Agent,
     lines: &[String],
     translate_lang: Option<&str>,
     need_romaji: bool,
-) -> (Vec<Option<String>>, Vec<Option<String>>, bool) {
+    mut on_progress: F,
+) -> (Vec<Option<String>>, Vec<Option<String>>, bool)
+where
+    F: FnMut(&[Option<String>], &[Option<String>]),
+{
     let mut romajis = vec![None; lines.len()];
     let mut translations = vec![None; lines.len()];
     if lines.is_empty() {
@@ -1045,24 +1283,10 @@ fn enrich_lines(
 
     let song_lang = detect_song_source_lang(lines);
     let is_japanese_song = song_lang == "ja";
+    let tl = translate_lang.map(str::trim).filter(|s| !s.is_empty());
 
-    let mut tr_failed = false;
-    if let Some(tl) = translate_lang.map(str::trim).filter(|s| !s.is_empty()) {
-        let translatable: Vec<(usize, &str)> = lines
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, l)| {
-                let trimmed = l.trim();
-                is_translatable_lyric_line(trimmed).then_some((idx, trimmed))
-            })
-            .collect();
-        for batch in translatable.chunks(12) {
-            if translate_indexed_slice(agent, batch, song_lang, tl, &mut translations) {
-                tr_failed = true;
-            }
-        }
-    }
-
+    // Local romanization needs no network. Running it first means Hangul and kana lines are
+    // ready for the very first progress event instead of waiting behind translation.
     if need_romaji {
         // Korean lines are romanized accurately locally with Revised Romanization rules
         // (`사랑해요` -> `saranghaeyo`, `감사합니다` -> `gamsahamnida`).
@@ -1071,11 +1295,32 @@ fn enrich_lines(
                 romajis[i] = romanize_line(orig, false);
             }
         }
+    }
 
-        let rm_tl = translate_lang
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("en");
+    // Plan translation batches first so identical romaji batches can merge into them.
+    let mut jobs: Vec<EnrichJob<'_>> = Vec::new();
+    if let Some(target) = tl {
+        let translatable: Vec<(usize, &str)> = lines
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, l)| {
+                let trimmed = l.trim();
+                is_translatable_lyric_line(trimmed).then_some((idx, trimmed))
+            })
+            .collect();
+        for batch in translatable.chunks(ENRICH_BATCH_LINES) {
+            jobs.push(EnrichJob {
+                items: batch.to_vec(),
+                source_lang: song_lang,
+                target_lang: target.to_owned(),
+                translate: true,
+                romaji: false,
+            });
+        }
+    }
+
+    if need_romaji {
+        let rm_tl = tl.unwrap_or("en");
         let mut by_lang: std::collections::BTreeMap<&'static str, Vec<(usize, &str)>> =
             std::collections::BTreeMap::new();
         for (idx, l) in lines.iter().enumerate() {
@@ -1089,16 +1334,99 @@ fn enrich_lines(
             }
         }
         for (sl, items) in by_lang {
-            for batch in items.chunks(12) {
-                fetch_romaji_slice(agent, batch, sl, rm_tl, &mut romajis);
+            for batch in items.chunks(ENRICH_BATCH_LINES) {
+                let batch_items = batch.to_vec();
+                // Same source language and same lines as a translation batch: ask Google for
+                // translation and transliteration together.
+                let merge = jobs.iter_mut().find(|job| {
+                    job.translate
+                        && !job.romaji
+                        && job.source_lang == sl
+                        && job.items.len() == batch_items.len()
+                        && job
+                            .items
+                            .iter()
+                            .zip(batch_items.iter())
+                            .all(|(a, b)| a.0 == b.0)
+                });
+                if let Some(job) = merge {
+                    job.romaji = true;
+                } else {
+                    jobs.push(EnrichJob {
+                        items: batch_items,
+                        source_lang: sl,
+                        target_lang: rm_tl.to_owned(),
+                        translate: false,
+                        romaji: true,
+                    });
+                }
             }
         }
+    }
 
-        // Offline fallback for kana-only Japanese lines or remaining non-Kanji non-Latin lines.
-        for (i, orig) in lines.iter().enumerate() {
-            if romajis[i].is_none() {
-                romajis[i] = romanize_line(orig, is_japanese_song);
+    // Emit the earliest lyric lines first: playback usually starts near the top of the song.
+    jobs.sort_by_key(EnrichJob::first_line);
+
+    let mut tr_failed = false;
+    let lines_len = lines.len();
+    for wave in jobs.chunks(ENRICH_CONCURRENCY) {
+        let (tx, rx) = mpsc::channel::<EnrichOutcome>();
+        std::thread::scope(|scope| {
+            let mut spawned = 0usize;
+            for job in wave {
+                let tx = tx.clone();
+                let spawned_ok = std::thread::Builder::new()
+                    .name("lyric-enrich".to_owned())
+                    .stack_size(192 * 1024)
+                    .spawn_scoped(scope, move || {
+                        let outcome =
+                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                run_enrich_job(agent, job, lines_len)
+                            }))
+                            .unwrap_or_default();
+                        let _ = tx.send(outcome);
+                    })
+                    .is_ok();
+                if spawned_ok {
+                    spawned += 1;
+                }
             }
+            drop(tx);
+            for _ in 0..spawned {
+                let Ok(outcome) = rx.recv() else {
+                    break;
+                };
+                tr_failed |= outcome.tr_failed;
+                for (idx, value) in outcome.translations {
+                    if value.is_some() {
+                        translations[idx] = value;
+                    }
+                }
+                for (idx, value) in outcome.romajis {
+                    if value.is_some() {
+                        romajis[idx] = value;
+                    }
+                }
+                if outcome.changed {
+                    on_progress(&romajis, &translations);
+                }
+            }
+        });
+    }
+
+    if need_romaji {
+        // Offline fallback for kana-only Japanese lines or remaining non-Kanji non-Latin lines.
+        let mut filled_local = false;
+        for (i, orig) in lines.iter().enumerate() {
+            if romajis[i].is_none()
+                && let Some(rm) = romanize_line(orig, is_japanese_song)
+            {
+                romajis[i] = Some(rm);
+                filled_local = true;
+            }
+        }
+        if filled_local {
+            on_progress(&romajis, &translations);
         }
     }
 
@@ -1171,29 +1499,79 @@ fn query_google_translate(
     })
 }
 
+fn push_romaji(out: &mut String, romaji: &str) {
+    if !out.is_empty() && !out.ends_with('\n') && !romaji.starts_with('\n') {
+        out.push(' ');
+    }
+    out.push_str(romaji);
+}
+
+fn collect_translation(block: &serde_json::Value, out: &mut String) {
+    let Some(arr) = block.as_array() else {
+        return;
+    };
+    if arr.first().is_some_and(|v| v.as_str().is_some()) {
+        // A single segment: [translation, source, ...].
+        if let Some(text) = arr.first().and_then(|v| v.as_str()) {
+            out.push_str(text);
+        }
+    } else {
+        // A list of sentence segments.
+        for seg in arr {
+            if let Some(text) = seg
+                .as_array()
+                .and_then(|a| a.first())
+                .and_then(|v| v.as_str())
+            {
+                out.push_str(text);
+            }
+        }
+    }
+}
+
 pub fn parse_google_translate_json(body: &str) -> (Option<String>, Option<String>) {
     let Ok(val) = serde_json::from_str::<serde_json::Value>(body) else {
         return (None, None);
     };
-    let Some(sentences) = val.get(0).and_then(|v| v.as_array()) else {
+    let Some(blocks) = val.get(0).and_then(|v| v.as_array()) else {
         return (None, None);
     };
 
     let mut translated = String::new();
     let mut romaji = String::new();
-    for seg in sentences {
-        let Some(arr) = seg.as_array() else {
-            continue;
-        };
-        if let Some(t) = arr.first().and_then(|v| v.as_str()) {
-            translated.push_str(t);
+
+    // Requesting `dt=t` and `dt=rm` together nests two blocks: the translation segments
+    // followed by a dedicated transliteration block shaped `[null, null, null, "romaji"]`.
+    let combined = blocks.len() > 1
+        && blocks[1]
+            .as_array()
+            .is_some_and(|block| block.first().is_some_and(|v| v.is_null()));
+
+    if combined {
+        if let Some(block) = blocks.first() {
+            collect_translation(block, &mut translated);
         }
-        // In translate_a/single dt=rm, source transliteration sits at index 3 (or 2 if target translit).
-        if let Some(rm) = arr.get(3).and_then(|v| v.as_str()) {
-            if !romaji.is_empty() && !romaji.ends_with('\n') && !rm.starts_with('\n') {
-                romaji.push(' ');
+        for block in blocks.iter().skip(1) {
+            if let Some(arr) = block.as_array()
+                && arr.first().is_some_and(|v| v.is_null())
+                && let Some(rm) = arr.get(3).and_then(|v| v.as_str())
+            {
+                push_romaji(&mut romaji, rm);
             }
-            romaji.push_str(rm);
+        }
+    } else {
+        for item in blocks {
+            let Some(arr) = item.as_array() else {
+                continue;
+            };
+            if let Some(t) = arr.first().and_then(|v| v.as_str()) {
+                translated.push_str(t);
+            }
+            // In a `dt=rm`-only response, source transliteration sits at index 3.
+            // (Index 2 is the target transliteration for some language pairs.)
+            if let Some(rm) = arr.get(3).and_then(|v| v.as_str()) {
+                push_romaji(&mut romaji, rm);
+            }
         }
     }
 
@@ -1223,7 +1601,7 @@ fn fetch_lyrics(
 }
 
 const LRCLIB_USER_AGENT: &str =
-    "LiebertDynamicIsland/0.4.4 (https://github.com/Zahwan316/liebert-dynamic-island)";
+    "LiebertDynamicIsland/0.4.5 (https://github.com/Zahwan316/liebert-dynamic-island)";
 
 fn query_lrclib_get(
     agent: &Agent,
@@ -1782,6 +2160,29 @@ mod tests {
     }
 
     #[test]
+    fn parse_google_translate_json_handles_combined_dt_t_dt_rm_shape() {
+        // Real shape returned when `dt=t` and `dt=rm` are requested together: the first
+        // element is the translation block, the second is a flat transliteration block.
+        let payload = r#"[
+            [
+                ["⟪0⟫ Berlari di malam hari\n⟪1⟫ Seolah tenggelam", "⟪0⟫ 夜に駆ける\n⟪1⟫ 沈むように", null, null, 3],
+                [null, null, null, "⟪0 ⟫ Yoru ni kakeru ⟪1 ⟫ shizumu yō ni"]
+            ],
+            null,
+            "ja"
+        ]"#;
+        let (tr, rm) = parse_google_translate_json(payload);
+        assert_eq!(
+            tr.as_deref(),
+            Some("⟪0⟫ Berlari di malam hari\n⟪1⟫ Seolah tenggelam")
+        );
+        assert_eq!(
+            rm.as_deref(),
+            Some("⟪0 ⟫ Yoru ni kakeru ⟪1 ⟫ shizumu yō ni")
+        );
+    }
+
+    #[test]
     fn parse_lrc_sets_end_ms_on_instrumental_break_and_limits_karaoke_progress() {
         let lrc = "\
 [00:10.00]Before solo
@@ -1907,5 +2308,46 @@ mod tests {
         assert_eq!(parsed[2], "Malam tiba dengan lembut");
 
         assert!(parse_indexed_translations("⟪0⟫ Only first line", 2).is_none());
+    }
+
+    #[test]
+    fn partial_enrichment_fills_only_available_fields() {
+        let base = LyricsData::Synced(Arc::from(vec![
+            LyricLine {
+                time_ms: 0,
+                end_ms: None,
+                text: "夜に駆ける".to_owned(),
+                words: Vec::new(),
+                romaji: None,
+                translation: None,
+            },
+            LyricLine {
+                time_ms: 1000,
+                end_ms: None,
+                text: "沈むように".to_owned(),
+                words: Vec::new(),
+                romaji: None,
+                translation: None,
+            },
+        ]));
+        let romajis = vec![Some("yoru ni kakeru".to_owned()), None];
+        let translations = vec![Some("Running into the night".to_owned()), None];
+        let out = apply_partial_enrichment(&base, &romajis, &translations).expect("synced");
+        let LyricsData::Synced(lines) = out else {
+            panic!("expected synced lyrics");
+        };
+        assert_eq!(lines[0].romaji.as_deref(), Some("yoru ni kakeru"));
+        assert_eq!(
+            lines[0].translation.as_deref(),
+            Some("Running into the night")
+        );
+        assert_eq!(lines[1].romaji, None);
+        assert_eq!(lines[1].translation, None);
+    }
+
+    #[test]
+    fn indexed_query_tags_each_line() {
+        let query = build_indexed_query(&[(0, "one"), (4, "two")]);
+        assert_eq!(query, "⟪0⟫ one\n⟪1⟫ two");
     }
 }
