@@ -1,4 +1,7 @@
 use std::process::Command;
+use std::sync::atomic::AtomicU64;
+#[cfg(any(windows, target_os = "linux"))]
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
@@ -721,13 +724,267 @@ pub fn parse_fandom_search_json(raw: &str) -> Vec<ValorantGuideResult> {
         .collect()
 }
 
-/// Opens `url` inside a borderless Chromium/Edge `--app=` window so interactive web maps
-/// and video guides behave like a lightweight embedded overlay window without bloating the
-/// Dynamic Island's `< 10 MB` RAM footprint, falling back to the system default browser.
-pub fn open_embedded_app_window(url: &str) {
+/// Screen-space rectangle used to dock a Chromium `--app=` window under the expanded card header.
+/// Physical pixels drive Win32/z-order alignment; logical units drive Chromium flags and
+/// compositor IPC (Hyprland moves/resizes in layout coordinates).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GuideBrowserPlacement {
+    pub x_px: i32,
+    pub y_px: i32,
+    pub width_px: u32,
+    pub height_px: u32,
+    pub x_logical: f32,
+    pub y_logical: f32,
+    pub width_logical: f32,
+    pub height_logical: f32,
+}
+
+/// Handle for the guide's browser tab. Closing it also dismisses the attached window.
+#[derive(Debug)]
+pub struct GuideBrowserSession {
+    url: String,
+    pid: Option<u32>,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    window: Arc<AtomicU64>,
+}
+
+impl GuideBrowserSession {
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    pub fn close(&self) {
+        #[cfg(windows)]
+        {
+            use windows::Win32::Foundation::{LPARAM, WPARAM};
+            use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
+            let hwnd = self.window.load(Ordering::Relaxed);
+            if hwnd != 0 {
+                unsafe {
+                    let _ = PostMessageW(
+                        Some(windows::Win32::Foundation::HWND(
+                            hwnd as *mut std::ffi::c_void,
+                        )),
+                        WM_CLOSE,
+                        WPARAM(0),
+                        LPARAM(0),
+                    );
+                }
+            } else if let Some(pid) = self.pid {
+                let pid_arg = pid.to_string();
+                let _ = Command::new("taskkill")
+                    .args(["/PID", pid_arg.as_str(), "/T", "/F"])
+                    .spawn();
+            }
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(pid) = self.pid {
+            unsafe {
+                libc::kill(pid as i32, libc::SIGTERM);
+            }
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        let _ = self.pid;
+    }
+}
+
+#[cfg(windows)]
+fn find_browser_window(pid: u32) -> Option<u64> {
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible,
+    };
+    use windows::core::BOOL;
+    struct Search {
+        pid: u32,
+        found: u64,
+    }
+    unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let ctx = unsafe { &mut *(lparam.0 as *mut Search) };
+        let mut owner = 0u32;
+        unsafe {
+            GetWindowThreadProcessId(hwnd, Some(&mut owner));
+        }
+        if owner == ctx.pid
+            && unsafe { IsWindowVisible(hwnd).as_bool() }
+            && unsafe { GetWindowTextLengthW(hwnd) } > 0
+        {
+            ctx.found = hwnd.0 as u64;
+            return BOOL(0);
+        }
+        BOOL(1)
+    }
+    let mut ctx = Search { pid, found: 0 };
+    let _ = unsafe { EnumWindows(Some(visit), LPARAM(&mut ctx as *mut Search as isize)) };
+    (ctx.found != 0).then_some(ctx.found)
+}
+
+#[cfg(windows)]
+fn track_browser_window(
+    pid: u32,
+    placement: Option<GuideBrowserPlacement>,
+    window: Arc<AtomicU64>,
+) {
+    std::thread::spawn(move || {
+        for _ in 0..20 {
+            if let Some(hwnd) = find_browser_window(pid) {
+                window.store(hwnd, Ordering::Relaxed);
+                if let Some(p) = placement {
+                    use windows::Win32::Foundation::HWND;
+                    use windows::Win32::UI::WindowsAndMessaging::{
+                        HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos,
+                    };
+                    unsafe {
+                        let _ = SetWindowPos(
+                            HWND(hwnd as *mut std::ffi::c_void),
+                            Some(HWND_TOPMOST),
+                            p.x_px,
+                            p.y_px,
+                            p.width_px as i32,
+                            p.height_px as i32,
+                            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                        );
+                    }
+                }
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    });
+}
+
+/// Raises the docked browser above the always-on-top Island on X11. Wayland has no protocol
+/// for stacking a foreign client above a layer-shell surface, so there the flags stay
+/// best-effort (the compositor decides placement).
+#[cfg(target_os = "linux")]
+fn track_browser_window_x11(pid: u32, window: Arc<AtomicU64>) {
+    std::thread::spawn(move || {
+        // Under Wayland the X connection only reaches XWayland clients, and raising them
+        // cannot reorder a native layer-shell surface. The compositor path handles that.
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            return;
+        }
+        use x11rb::connection::Connection as _;
+        use x11rb::protocol::xproto::{
+            AtomEnum, ClientMessageEvent, ConfigureWindowAux, ConnectionExt as _, EventMask,
+            StackMode,
+        };
+        for _ in 0..30 {
+            let Ok((conn, screen_num)) = x11rb::connect(None) else {
+                return;
+            };
+            let root = match conn.setup().roots.get(screen_num) {
+                Some(screen) => screen.root,
+                None => return,
+            };
+            let atom = |name: &[u8]| {
+                conn.intern_atom(false, name)
+                    .ok()
+                    .and_then(|cookie| cookie.reply().ok())
+                    .map(|reply| reply.atom)
+            };
+            let (Some(atom_pid), Some(atom_state), Some(atom_above)) = (
+                atom(b"_NET_WM_PID"),
+                atom(b"_NET_WM_STATE"),
+                atom(b"_NET_WM_STATE_ABOVE"),
+            ) else {
+                return;
+            };
+            let tree = match conn.query_tree(root) {
+                Ok(cookie) => match cookie.reply() {
+                    Ok(reply) => reply,
+                    Err(_) => return,
+                },
+                Err(_) => return,
+            };
+            for win in tree.children {
+                let prop = match conn.get_property(false, win, atom_pid, AtomEnum::CARDINAL, 0, 1) {
+                    Ok(cookie) => match cookie.reply() {
+                        Ok(prop) => prop,
+                        Err(_) => continue,
+                    },
+                    Err(_) => continue,
+                };
+                if prop.value32().and_then(|mut it| it.next()) != Some(pid) {
+                    continue;
+                }
+                window.store(u64::from(win), Ordering::Relaxed);
+                // EWMH state request plus a direct restack: both are ignored harmlessly by
+                // compositors that manage this themselves.
+                let event =
+                    ClientMessageEvent::new(32, win, atom_state, [1u32, atom_above, 0, 1, 0]);
+                let _ = conn.send_event(
+                    false,
+                    root,
+                    EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+                    event,
+                );
+                let _ = conn
+                    .configure_window(win, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
+                let _ = conn.flush();
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    });
+}
+
+/// Isolated Chromium profile so the docked tab always runs as its own process. That keeps
+/// pid/window tracking and the Close button reliable even when the user already has a
+/// browser open, and it stops the guide window from being folded into their main session.
+fn guide_profile_dir() -> std::path::PathBuf {
     #[cfg(windows)]
     {
-        let app_arg = format!("--app={url}");
+        if let Ok(base) = std::env::var("LocalAppData") {
+            return std::path::PathBuf::from(base).join("LiebertDynamicIsland/guide-browser");
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(base) = std::env::var("XDG_CACHE_HOME") {
+            return std::path::PathBuf::from(base).join("liebert-dynamic-island/guide-browser");
+        }
+        if let Ok(home) = std::env::var("HOME") {
+            return std::path::PathBuf::from(home)
+                .join(".cache/liebert-dynamic-island/guide-browser");
+        }
+    }
+    std::env::temp_dir().join("liebert-dynamic-island-guide-browser")
+}
+
+/// Opens `url` in a borderless Chromium/Edge `--app=` window docked at `placement` so the
+/// interactive map/guide behaves like a tab inside the expanded Island instead of a
+/// free-floating window. Falls back to the system default browser when no Chromium binary
+/// is available. On Wayland the compositor owns window placement, so the flags are best-effort.
+pub fn open_embedded_app_window(
+    url: &str,
+    placement: Option<GuideBrowserPlacement>,
+) -> Option<GuideBrowserSession> {
+    let profile = guide_profile_dir().to_string_lossy().into_owned();
+    let mut args = vec![
+        format!("--app={url}"),
+        "--no-first-run".to_owned(),
+        "--no-default-browser-check".to_owned(),
+        format!("--user-data-dir={profile}"),
+    ];
+    if let Some(p) = placement {
+        args.push(format!(
+            "--window-size={},{}",
+            p.width_logical.round().max(1.0),
+            p.height_logical.round().max(1.0)
+        ));
+        args.push(format!(
+            "--window-position={},{}",
+            p.x_logical.round(),
+            p.y_logical.round()
+        ));
+    } else {
+        args.push("--window-size=980,700".to_owned());
+    }
+    let window = Arc::new(AtomicU64::new(0));
+
+    #[cfg(windows)]
+    {
         let mut candidates: Vec<std::path::PathBuf> = Vec::new();
         for env_key in ["ProgramFiles(x86)", "ProgramFiles", "LocalAppData"] {
             if let Ok(base) = std::env::var(env_key) {
@@ -744,21 +1001,20 @@ pub fn open_embedded_app_window(url: &str) {
             if exe.is_absolute() && !exe.is_file() {
                 continue;
             }
-            if Command::new(&exe)
-                .arg(&app_arg)
-                .arg("--window-size=980,700")
-                .spawn()
-                .is_ok()
-            {
-                return;
+            if let Ok(child) = Command::new(&exe).args(&args).spawn() {
+                let pid = child.id();
+                track_browser_window(pid, placement, window.clone());
+                return Some(GuideBrowserSession {
+                    url: url.to_owned(),
+                    pid: Some(pid),
+                    window,
+                });
             }
         }
-        open_external_url(url);
     }
 
     #[cfg(target_os = "linux")]
     {
-        let app_arg = format!("--app={url}");
         for bin in [
             "chromium",
             "chromium-browser",
@@ -769,20 +1025,34 @@ pub fn open_embedded_app_window(url: &str) {
             "microsoft-edge",
             "vivaldi",
         ] {
-            if Command::new(bin)
-                .arg(&app_arg)
-                .arg("--window-size=980,700")
-                .spawn()
-                .is_ok()
-            {
-                return;
+            if let Ok(child) = Command::new(bin).args(&args).spawn() {
+                let pid = child.id();
+                if let Some(p) = placement {
+                    // Hyprland can float/pin another client by pid; other compositors ignore
+                    // this and keep the Chromium-provided geometry.
+                    crate::platform::dock_guide_browser(
+                        pid,
+                        p.x_logical,
+                        p.y_logical,
+                        p.width_logical,
+                        p.height_logical,
+                    );
+                }
+                track_browser_window_x11(pid, window.clone());
+                return Some(GuideBrowserSession {
+                    url: url.to_owned(),
+                    pid: Some(pid),
+                    window,
+                });
             }
         }
-        open_external_url(url);
     }
 
     #[cfg(not(any(windows, target_os = "linux")))]
-    let _ = url;
+    let _ = (args, window);
+
+    open_external_url(url);
+    None
 }
 
 pub fn open_external_url(url: &str) {

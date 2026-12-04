@@ -45,8 +45,9 @@ use crate::config::{
 };
 use crate::controls::{ControlsCommand, SystemControlsSnapshot};
 use crate::game_guide::{
-    GENSHIN_MARKER_CHIPS, GENSHIN_REGIONS, GameGuideGame, VALORANT_AGENTS, VALORANT_MAPS,
-    ValorantGuideResult, ValorantSearchOutcome, ValorantSearchSource, build_genshin_map_url,
+    GENSHIN_MARKER_CHIPS, GENSHIN_REGIONS, GameGuideGame, GuideBrowserPlacement,
+    GuideBrowserSession, VALORANT_AGENTS, VALORANT_MAPS, ValorantGuideResult,
+    ValorantSearchOutcome, ValorantSearchSource, build_genshin_map_url,
     build_valorant_fallback_url, open_embedded_app_window, open_external_url,
     spawn_valorant_search,
 };
@@ -236,13 +237,16 @@ fn navigate_tab(current: IslandTab, direction: i32, config: &Config) -> IslandTa
 /// Fixed transparent window size big enough for the largest card, so hover/notch animations
 /// never resize the OS window (the cause of open/close flicker).
 #[cfg_attr(not(windows), allow(dead_code))]
+/// Expanded Game Guide card height while the docked browser tab is visible.
+const GUIDE_BROWSER_CARD_HEIGHT: f32 = 452.0;
+
 pub fn permanent_canvas_size(config: &Config) -> Vec2 {
     let s = config.scale;
     let ear_pad = (12.0 * s).ceil() * 2.0;
     let max_card_w = config.expanded_width.max(468.0);
     Vec2::new(
         (max_card_w * s + ear_pad).ceil(),
-        (376.0 * s + config.top_offset_px.max(12.0)).ceil(),
+        (GUIDE_BROWSER_CARD_HEIGHT * s + config.top_offset_px.max(12.0)).ceil(),
     )
 }
 
@@ -459,6 +463,7 @@ pub struct IslandApp {
     guide_val_query_id: u64,
     guide_val_tx: mpsc::Sender<ValorantSearchOutcome>,
     guide_val_rx: mpsc::Receiver<ValorantSearchOutcome>,
+    guide_browser: Option<GuideBrowserSession>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -662,6 +667,7 @@ impl IslandApp {
             guide_val_query_id: 0,
             guide_val_tx,
             guide_val_rx,
+            guide_browser: None,
         }
     }
 
@@ -1027,7 +1033,11 @@ impl IslandApp {
                         244.0
                     }
                 } else if self.active_tab == IslandTab::GameGuide {
-                    276.0
+                    if self.guide_browser.is_some() {
+                        GUIDE_BROWSER_CARD_HEIGHT
+                    } else {
+                        276.0
+                    }
                 } else if self.active_tab == IslandTab::Todo
                     || self.active_tab == IslandTab::Notifications
                 {
@@ -1445,9 +1455,25 @@ impl IslandApp {
                             && t.trim().eq_ignore_ascii_case(title.trim())
                     });
                     if media_matches && key_matches {
+                        // Progressive enrichment sends the same lines with more fields filled
+                        // in. Keep the measured layout and font scan when the text is unchanged
+                        // so partial updates do not flicker or re-scan every batch.
+                        let same_lines = match (&self.lyrics, &lyrics) {
+                            (LyricsData::Synced(a), LyricsData::Synced(b)) => {
+                                a.len() == b.len()
+                                    && a.iter().zip(b.iter()).all(|(x, y)| x.text == y.text)
+                            }
+                            (LyricsData::Plain(a), LyricsData::Plain(b)) => {
+                                a.len() == b.len()
+                                    && a.iter().zip(b.iter()).all(|(x, y)| x.text == y.text)
+                            }
+                            _ => false,
+                        };
                         self.lyrics = lyrics;
-                        self.lyric_height_cache = None;
-                        self.cjk_scanned_key = None;
+                        if !same_lines {
+                            self.lyric_height_cache = None;
+                            self.cjk_scanned_key = None;
+                        }
                         self.ensure_cjk_fonts_for_lyrics(ctx);
                     }
                 }
@@ -2368,7 +2394,12 @@ impl IslandApp {
 
         self.state.set_peeking(raw_hovered);
         let mut hover_dwell_until: Option<Instant> = None;
-        let hovered = if self.state.hovered {
+        let hovered = if self.guide_browser.is_some() {
+            // The attached browser tab lives outside the Island window, so hovering it would
+            // otherwise collapse the card behind the page. Keep the card expanded until the
+            // user closes the tab or switches away from Game Guide.
+            true
+        } else if self.state.hovered {
             if raw_hovered {
                 true
             } else {
@@ -2403,6 +2434,7 @@ impl IslandApp {
             self.last_visual_state = self.state.visual;
             if prev_v == IslandVisualState::Expanded && self.state.visual == IslandVisualState::Idle
             {
+                self.close_game_guide_browser();
                 self.lyric_height_cache = None;
                 self.pending_tab_switch = None;
                 self.guide_val_picker = None;
@@ -2444,10 +2476,18 @@ impl IslandApp {
             platform::trim_heap();
         }
         if mode == OverlayBackendMode::Eframe {
+            // While the docked browser tab is open it has to stay above this always-on-top
+            // overlay, otherwise re-raising the Island would paint the card over the page.
+            let guide_browser_active = self.guide_browser.is_some();
             if became_visible {
                 ctx.send_viewport_cmd(ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop));
-                platform::ensure_overlay_topmost(WINDOW_TITLE, true);
-            } else if visible && !(self.state.hide_in_fullscreen && self.state.fullscreen_active) {
+                if !guide_browser_active {
+                    platform::ensure_overlay_topmost(WINDOW_TITLE, true);
+                }
+            } else if visible
+                && !guide_browser_active
+                && !(self.state.hide_in_fullscreen && self.state.fullscreen_active)
+            {
                 platform::ensure_overlay_topmost(WINDOW_TITLE, false);
             }
 
@@ -2820,6 +2860,9 @@ impl IslandApp {
                 let next = navigate_tab(self.active_tab, dir, &self.config);
                 self.switch_tab(next, dir as f32, &ctx);
             }
+        }
+        if self.guide_browser.is_some() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.close_game_guide_browser();
         }
 
         if self.effective_idle_mode() == IdleDisplayMode::Clock {
@@ -4132,6 +4175,9 @@ impl IslandApp {
         if next == effective_current {
             return;
         }
+        if next != IslandTab::GameGuide {
+            self.close_game_guide_browser();
+        }
         self.volume_popup_open = false;
         self.lyrics_volume_popup_open = false;
         self.controls_modal = None;
@@ -4530,6 +4576,38 @@ impl IslandApp {
                 );
                 if gear_resp.clicked() {
                     self.open_settings(SettingsTab::Appearance, ctx);
+                }
+                // The docked browser covers the tab body, so its Close control has to live in
+                // the header strip that stays above the browser window.
+                if self.guide_browser.is_some() {
+                    let close_sz = Vec2::new(50.0 * s, 20.0 * s);
+                    let close_rect = Rect::from_center_size(
+                        Pos2::new(
+                            gear_rect.left() - 6.0 * s - close_sz.x * 0.5,
+                            hdr_rect.center().y,
+                        ),
+                        close_sz,
+                    );
+                    let close_resp = ui
+                        .interact(
+                            close_rect,
+                            ui.scope_id().with("hdr_guide_close_btn"),
+                            Sense::click(),
+                        )
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text("Close docked browser tab");
+                    ui.painter()
+                        .rect_filled(close_rect, CornerRadius::same(6), accent);
+                    ui.painter().text(
+                        close_rect.center(),
+                        Align2::CENTER_CENTER,
+                        "Close",
+                        ui_bold_font(9.0 * s),
+                        contrast_fg(accent),
+                    );
+                    if close_resp.clicked() {
+                        self.close_game_guide_browser();
+                    }
                 }
                 ui.add_space(if is_music_card { 2.0 * s } else { 4.0 * s });
 
@@ -9464,8 +9542,8 @@ impl IslandApp {
         });
 
         if let Some(url) = launch_embedded {
-            open_embedded_app_window(&url);
-            self.guide_genshin_status = Some("Opened AppSample map window".to_owned());
+            self.open_game_guide_browser(&url, ctx);
+            self.guide_genshin_status = Some("Opened map in docked browser tab".to_owned());
         } else if let Some(url) = launch_browser {
             open_external_url(&url);
             self.guide_genshin_status = Some("Opened in browser".to_owned());
@@ -9876,9 +9954,111 @@ impl IslandApp {
             self.trigger_valorant_search(ctx);
         }
         if let Some(url) = open_app_url {
-            open_embedded_app_window(&url);
+            self.open_game_guide_browser(&url, ctx);
         } else if let Some(url) = open_ext_url {
             open_external_url(&url);
+        }
+    }
+
+    /// Docks the guide's Chromium `--app=` tab under the expanded card header so it reads as a
+    /// browser tab opened inside the Island. The card stays expanded while the tab is open.
+    fn open_game_guide_browser(&mut self, url: &str, ctx: &egui::Context) {
+        let s = self.config.scale;
+        let ppp = ctx.pixels_per_point().max(1.0);
+        let screen_w = ctx
+            .input(|i| i.viewport().monitor_size.map(|m| m.x))
+            .filter(|w| *w > 100.0)
+            .unwrap_or_else(|| platform::primary_monitor_logical_width(ppp));
+        let ear_w = self.notch_ear_width();
+        let card_w = self.config.expanded_width.max(468.0) * s + ear_w * 2.0;
+        let card_h = GUIDE_BROWSER_CARD_HEIGHT * s;
+        // Matches the expanded header row (2pt inset + 24pt row + 4pt gap) so the browser
+        // window starts exactly where the tab body begins instead of exposing a sliver.
+        let header_h = 30.0 * s;
+        let x = ((screen_w - card_w) * 0.5).max(0.0) + ear_w;
+        let y = self.effective_top_offset() + header_h;
+        let body_w = (card_w - ear_w * 2.0).max(1.0);
+        let body_h = (card_h - header_h).max(1.0);
+        let placement = GuideBrowserPlacement {
+            x_px: (x * ppp).round() as i32,
+            y_px: (y * ppp).round() as i32,
+            width_px: (body_w * ppp).round().max(1.0) as u32,
+            height_px: (body_h * ppp).round().max(1.0) as u32,
+            x_logical: x,
+            y_logical: y,
+            width_logical: body_w,
+            height_logical: body_h,
+        };
+        self.close_game_guide_browser();
+        self.guide_browser = open_embedded_app_window(url, Some(placement));
+        ctx.request_repaint();
+    }
+
+    fn close_game_guide_browser(&mut self) {
+        if let Some(session) = self.guide_browser.take() {
+            session.close();
+        }
+    }
+
+    fn render_game_guide_browser_tab(&mut self, ui: &mut egui::Ui, s: f32) {
+        let Some(url) = self.guide_browser.as_ref().map(|b| b.url().to_owned()) else {
+            return;
+        };
+        let accent = self.effective_accent();
+        let text_col = self.text_color32();
+        let muted = self.muted_color32();
+        let is_light = self.is_light_surface();
+        let mut close = false;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("◀").font(ui_bold_font(10.0 * s)).color(muted));
+            let short = url
+                .strip_prefix("https://")
+                .or_else(|| url.strip_prefix("http://"))
+                .unwrap_or(&url);
+            ui.add(egui::Label::new(RichText::new(short).size(8.8 * s).color(text_col)).truncate());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new("Close")
+                                .font(ui_bold_font(8.8 * s))
+                                .color(contrast_fg(accent)),
+                        )
+                        .fill(accent)
+                        .corner_radius(CornerRadius::same(6))
+                        .min_size(Vec2::new(0.0, 19.0 * s)),
+                    )
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    close = true;
+                }
+            });
+        });
+        ui.add_space(4.0 * s);
+        egui::Frame::NONE
+            .fill(surface_tint(is_light, 10))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(egui::Margin::symmetric((10.0 * s) as i8, (10.0 * s) as i8))
+            .show(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(4.0 * s);
+                    ui.label(
+                        RichText::new("Browser tab docked below this header")
+                            .font(ui_bold_font(10.0 * s))
+                            .color(text_col),
+                    );
+                    ui.add_space(2.0 * s);
+                    ui.label(
+                        RichText::new("Use the attached Chromium tab, then press Close to return.")
+                            .size(8.8 * s)
+                            .color(muted),
+                    );
+                    ui.add_space(4.0 * s);
+                });
+            });
+        if close {
+            self.close_game_guide_browser();
         }
     }
 
@@ -9888,6 +10068,11 @@ impl IslandApp {
         let muted = self.muted_color32();
         let is_light = self.is_light_surface();
         let s = self.config.scale;
+
+        if self.guide_browser.is_some() {
+            self.render_game_guide_browser_tab(ui, s);
+            return;
+        }
 
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 5.0 * s;

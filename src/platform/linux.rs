@@ -359,6 +359,50 @@ pub fn sync_overlay_window(
     hypr_eval_or_fallback(&lua, &legacy);
 }
 
+/// Hyprland can float/pin/resize any client by `pid:` selector, which is how the docked
+/// Chromium tab is aligned under the expanded card. The pid is not in Hyprland's client list
+/// immediately after spawn, so retry briefly before giving up.
+pub fn dock_guide_browser(pid: u32, x: f32, y: f32, width: f32, height: f32) {
+    if hypr_socket_path().is_none() {
+        return;
+    }
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(220));
+        let target_pid = i64::from(pid);
+        for attempt in 0..24 {
+            if attempt > 0 {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            let known = hypr_ipc("j/clients")
+                .and_then(|raw| serde_json::from_str::<Vec<serde_json::Value>>(&raw).ok())
+                .is_some_and(|clients| {
+                    clients
+                        .iter()
+                        .any(|c| c.get("pid").and_then(|v| v.as_i64()) == Some(target_pid))
+                });
+            if !known {
+                continue;
+            }
+            let (mon_x, mon_y) = hypr_focused_monitor_cached()
+                .map(|m| (m.x, m.y))
+                .unwrap_or((0.0, 0.0));
+            let tx = (mon_x + x).round() as i32;
+            let ty = (mon_y + y).round() as i32;
+            let tw = width.round().max(1.0) as i32;
+            let th = height.round().max(1.0) as i32;
+            let selector = format!("pid:{pid}");
+            let lua = format!(
+                "hl.dispatch(hl.dsp.window.float({{action=\"set\", window=\"{selector}\"}})); hl.dispatch(hl.dsp.window.pin({{action=\"set\", window=\"{selector}\"}})); hl.dispatch(hl.dsp.window.resize({{x={tw}, y={th}, exact=true, window=\"{selector}\"}})); hl.dispatch(hl.dsp.window.move({{x={tx}, y={ty}, exact=true, window=\"{selector}\"}})); hl.dispatch(hl.dsp.window.alter_zorder({{mode=\"top\", window=\"{selector}\"}}))"
+            );
+            let legacy = format!(
+                "[[BATCH]]/dispatch setfloating {selector} ; /dispatch pin {selector} ; /dispatch resizewindowpixel exact {tw} {th},{selector} ; /dispatch movewindowpixel exact {tx} {ty},{selector} ; /dispatch alterzorder top,{selector}"
+            );
+            hypr_eval_or_fallback(&lua, &legacy);
+            return;
+        }
+    });
+}
+
 fn is_cursor_over_window(window_title: &str, padding_px: i32) -> Option<bool> {
     hypr_socket_path()?;
     let (cx, cy) = hypr_cursor_pos()?;
@@ -1075,7 +1119,7 @@ impl NotificationServer {
     }
 
     fn get_server_information(&self) -> (&'static str, &'static str, &'static str, &'static str) {
-        ("liebert-dynamic-island", "Liebert", "0.4.4", "1.2")
+        ("liebert-dynamic-island", "Liebert", "0.4.5", "1.2")
     }
 }
 
@@ -1956,7 +2000,7 @@ fn load_art_from_url(agent: &ureq::Agent, url: &str) -> Option<Arc<AlbumArt>> {
                 .get(&candidate)
                 .header(
                     "User-Agent",
-                    "Mozilla/5.0 (X11; Linux x86_64) LiebertDynamicIsland/0.4.4",
+                    "Mozilla/5.0 (X11; Linux x86_64) LiebertDynamicIsland/0.4.5",
                 )
                 .header(
                     "Accept",
