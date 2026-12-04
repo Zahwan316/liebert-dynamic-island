@@ -15,6 +15,7 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 - **Version Bump & Packaging (`Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`):** Incremented release version **`0.4.4 -> 0.4.5`** across metadata, scripts, User-Agents, and packaging.
 
 ### Fixed
+- **Windows Release Clippy Gate (`src/platform/mod.rs`):** Scoped the `dock_guide_browser` facade to `#[cfg(target_os = "linux")]` because only the Linux path calls it, so the Windows release runner no longer fails `clippy -D warnings` on an unreachable helper.
 - **Combined Google Translate Response Parsing (`src/lyrics.rs`):** `parse_google_translate_json` now understands the nested shape returned when `dt=t` and `dt=rm` are requested together (translation block plus a flat transliteration block) instead of dropping the romaji, with a regression test covering the real payload.
 - **Progressive Lyrics Layout Churn (`src/ui/mod.rs`):** Incremental enrichment events no longer clear `lyric_height_cache`/`cjk_scanned_key` when the lyric text itself is unchanged, avoiding flicker and repeated font scans during the batch wave.
 
