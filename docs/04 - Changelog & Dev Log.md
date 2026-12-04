@@ -21,6 +21,7 @@ tags:
 
 ### Fixed (v0.4.5)
 
+- `src/platform/mod.rs`: **Gate clippy Windows** — facade `dock_guide_browser` dibatasi `#[cfg(target_os = "linux")]` karena hanya jalur Linux yang memanggilnya; runner Windows tidak lagi gagal `clippy -- -D warnings` pada helper yang tidak terjangkau.
 - `src/lyrics.rs`: **Parser respons gabungan Google Translate** — `parse_google_translate_json` kini memahami bentuk bersarang saat `dt=t` dan `dt=rm` diminta bersamaan (blok terjemahan + blok transliterasi datar) sehingga romaji tidak lagi hilang, dilengkapi regression test dengan payload nyata.
 - `src/ui/mod.rs`: **Flicker lirik progresif** — event enrichment parsial tidak lagi mengosongkan `lyric_height_cache`/`cjk_scanned_key` saat teks lirik sama, sehingga tidak ada pindah layout atau pemindaian font berulang di tengah gelombang batch.
 
