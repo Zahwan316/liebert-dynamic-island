@@ -53,6 +53,7 @@ impl DaemonState {
         let mut state = IslandState::new(config.auto_hide_when_idle, timeout);
         state.set_auto_hide_delay(Duration::from_secs(config.auto_hide_delay_secs));
         state.set_hide_in_fullscreen(config.hide_in_fullscreen);
+        state.set_fullscreen_peek(config.fullscreen_peek);
         let pomodoro = PomodoroTimer::new(
             config.pomodoro_focus_mins,
             config.pomodoro_short_break_mins,
@@ -132,7 +133,10 @@ impl DaemonState {
     }
 
     fn is_hidden_by_fullscreen(&self) -> bool {
-        self.state.hide_in_fullscreen && self.state.fullscreen_active && self.state.active.is_none()
+        self.state.hide_in_fullscreen
+            && self.state.fullscreen_active
+            && self.state.active.is_none()
+            && !self.state.fullscreen_peek
     }
 
     fn should_spawn_ui(&self, now: Instant) -> bool {
@@ -150,13 +154,19 @@ impl DaemonState {
         if self.state.active.is_some() && self.config.show_notifications {
             return true;
         }
+        if self.state.fullscreen_peek && self.state.fullscreen_active && self.state.active.is_none()
+        {
+            return true;
+        }
         if self.is_hidden_by_fullscreen() {
             return false;
         }
         if !self.config.auto_hide_when_idle {
             return true;
         }
-        let top_y = if self.config.notch_dock_mode {
+        let top_y = if self.config.notch_dock_mode
+            || (self.state.fullscreen_peek && self.state.fullscreen_active)
+        {
             0.0
         } else {
             self.config.top_offset_px
@@ -430,6 +440,9 @@ pub fn run_daemon(demo_mode: bool) -> ExitCode {
                     daemon
                         .state
                         .set_hide_in_fullscreen(daemon.config.hide_in_fullscreen);
+                    daemon
+                        .state
+                        .set_fullscreen_peek(daemon.config.fullscreen_peek);
                     daemon.state.set_collapse_timeout(Duration::from_secs(
                         daemon.config.collapse_timeout_secs,
                     ));

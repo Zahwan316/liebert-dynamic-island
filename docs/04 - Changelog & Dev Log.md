@@ -10,6 +10,21 @@ tags:
 
 ## 2026-12-04
 
+### Added (v0.4.6)
+
+- `src/config.rs`, `src/state.rs`, `src/daemon.rs`, `src/ui/{mod,settings}.rs`: **Fullscreen peek strip** — opsi baru `fullscreen_peek` (default `false`) di bawah **Hide in fullscreen** dengan badge `NEW`. Saat fullscreen aktif, island tidak hilang total melainkan mengecil menjadi strip tipis `8 * scale` px yang menempel di tepi atas (`y = 0`) tanpa telinga notch. Hover pada strip atau trigger atas memunculkan pill idle normal lalu expand sesuai `hover_delay_ms`. Daemon tetap men-spawn overlay selama peek aktif, sementara `fullscreen_keep_visible_in_games` dan `fullscreen_excluded_apps` tetap menang. Lihat [[01 - Arsitektur & Spesifikasi]] dan [[03 - Catatan Rapat & Keputusan]] (ADR-052).
+- `src/ui/mod.rs`: **Navigasi tab swipe & drag** — di mode Expanded, geser horizontal touchpad (`smooth_scroll_delta`, ambang `70 * scale`, cooldown `260 ms`) atau drag kursor (ambang `56 * scale`, satu switch per drag) berpindah tab. Swipe kiri ke tab berikutnya, swipe kanan ke tab sebelumnya, keduanya lewat `switch_tab` agar transisi sama dengan keyboard dan panah samping; gesture diabaikan saat mengetik dan tidak merampas interaksi child widget.
+
+### Changed (v0.4.6)
+
+- `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`, `CHANGELOG.md`: Menaikkan versi rilis **`0.4.5 → 0.4.6`** dan menyiapkan Release Notes dari bagian versi terkait.
+
+### Measured (v0.4.6)
+
+- `cargo fmt --all`, `cargo test` **134 passed**, dan `cargo clippy --offline --all-targets -- -D warnings` bersih. Biner `--release` Linux `12,005,800 B` (`11,45 MiB`). `cargo clippy --all-targets --target x86_64-pc-windows-gnu -- -D warnings` juga bersih di container `rust:slim` + `gcc-mingw-w64-x86-64`.
+- Artefak rilis: AppImage `5,5 MB`, tar.gz `5,1 MB`, bundel AUR `727 B`; Windows NSIS installer `2,8 MB` dan zip portabel `3,5 MB` dibangun via Docker (`makensis` + cross-compile GNU).
+- Wayland `--release` (`/proc/<pid>/smaps_rollup`, default config, 22 s settled): overlay `--demo` **`17,252 kB` RSS / `13,930 kB` PSS** (`3,288 kB` `Pss_Anon`, `10,464 kB` `Pss_File`, `178 kB` `Pss_Shmem`) dan Settings `--settings` **`16,972 kB` RSS / `12,599 kB` PSS** (`2,428 kB` `Pss_Anon`, `8,283 kB` `Pss_File`, `1,888 kB` `Pss_Shmem`). Target total `< 10 MB` **belum tercapai** karena halaman biner/file dan shm Wayland masih dominan; RSS Windows tidak terukur dari host Linux. Lihat [[02 - Daftar Tugas & Backlog]] dan [[03 - Catatan Rapat & Keputusan]] (ADR-052).
+
 ### Added (v0.4.5)
 
 - `src/game_guide.rs`, `src/ui/mod.rs`, `src/platform/{mod,linux}.rs`: **Tab browser Game Guide menempel di Expanded Island** — peta Genshin dan hasil pencarian Valorant kini dibuka sebagai jendela Chromium/Edge `--app=` borderless yang diposisikan tepat di bawah header kartu Expanded, memakai profil terisolasi (`%LocalAppData%\LiebertDynamicIsland\guide-browser` / `~/.cache/liebert-dynamic-island/guide-browser`), mengunci kartu tetap Expanded selama tab aktif, menambah tombol `Close` di header, dan menutup otomatis saat pindah tab, kartu mengecil, atau `Escape`. Windows melacak HWND via `EnumWindows` + `SetWindowPos` topmost; X11 menaikkan jendela dengan EWMH `_NET_WM_STATE_ABOVE`; Hyprland mem-float/pin/move/resize klien lewat selector `pid:`. Wayland non-Hyprland tetap best-effort karena tidak ada protokol penempatan klien asing. Lihat [[01 - Arsitektur & Spesifikasi]] dan [[03 - Catatan Rapat & Keputusan]] (ADR-051).

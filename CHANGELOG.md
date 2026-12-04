@@ -5,6 +5,22 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.4.6] - 2026-12-04
+
+### Added
+- **Fullscreen Peek Strip (`src/config.rs`, `src/state.rs`, `src/daemon.rs`, `src/ui/{mod,settings}.rs`):** Added a new `fullscreen_peek` option (`false` by default) under **Hide in fullscreen**. When enabled, a fullscreen app no longer removes the Dynamic Island completely; the idle pill collapses into a slim `8 * scale` px strip pinned to the top edge (`y = 0`) with no notch ears. Hovering the strip or the top-center trigger reveals the normal idle pill, then expands after the configured hover delay. The daemon now keeps the overlay alive while peek is active, while fullscreen game visibility and app exclusions still take precedence. The Settings toggle carries a borderless `NEW` badge.
+- **Swipe & Drag Tab Navigation (`src/ui/mod.rs`):** EXPANDED mode now switches tabs with horizontal touchpad swipes (`smooth_scroll_delta`, `70 * scale` threshold, `260 ms` cooldown) and cursor drags (`56 * scale` threshold, one switch per drag). Swiping left moves to the next tab and swiping right moves to the previous tab through the existing `switch_tab` transition path, so keyboard, side arrows, and gestures stay consistent. Gestures are ignored while typing and let child widgets keep their own interactions.
+
+### Changed
+- **Version Bump & Packaging (`Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`):** Incremented release version **`0.4.5 -> 0.4.6`** across metadata, scripts, User-Agents, packaging, and documentation.
+
+### Measured
+- `cargo fmt --all`, `cargo test` **134 passed**, and `cargo clippy --offline --all-targets -- -D warnings` clean on Linux. Linux `--release` binary size `12,005,800 B` (`11.45 MiB`). Windows-target `cargo clippy --all-targets --target x86_64-pc-windows-gnu -- -D warnings` was also clean inside the `rust:slim` + `gcc-mingw-w64-x86-64` Docker setup, and the Windows portable `.zip` + NSIS installer were built there.
+- Linux release artifacts: AppImage `5.5 MB`, tar.gz `5.1 MB`, AUR bundle `727 B`; Windows artifacts: NSIS installer `2.8 MB`, portable zip `3.5 MB`.
+- Wayland `--release` (`/proc/<pid>/smaps_rollup`, 22 s settled, default config): overlay `--demo` **`17,252 kB` RSS / `13,930 kB` PSS** (`3,288 kB` `Pss_Anon`, `10,464 kB` `Pss_File`, `178 kB` `Pss_Shmem`) and Settings `--settings` **`16,972 kB` RSS / `12,599 kB` PSS** (`2,428 kB` `Pss_Anon`, `8,283 kB` `Pss_File`, `1,888 kB` `Pss_Shmem`). The `< 10 MB` total RSS/PSS target is still unmet because file-backed binary pages and Wayland shm buffers dominate; Windows RSS remains unmeasured locally.
+
+---
+
 ## [0.4.5] - 2026-12-04
 
 ### Added
