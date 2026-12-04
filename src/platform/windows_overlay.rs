@@ -30,9 +30,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetForegroundWindow, SetProcessDPIAware, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
     TranslateMessage, ULW_ALPHA, UpdateLayeredWindow, WHEEL_DELTA, WM_APP, WM_CHAR, WM_CLOSE,
     WM_DESTROY, WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::{HSTRING, PCWSTR};
 
@@ -60,6 +60,7 @@ enum SettingsIpcCmd {
     CalendarRefresh,
     CheckUpdate,
     InstallUpdate,
+    QuitForUpdate,
 }
 
 struct OverlayWndState {
@@ -149,6 +150,22 @@ unsafe extern "system" fn layered_wnd_proc(
                     state.pending_events.push(Event::MouseWheel {
                         unit: MouseWheelUnit::Point,
                         delta: Vec2::new(0.0, dy),
+                        phase: TouchPhase::Move,
+                        source: MouseWheelSource::Unknown,
+                        modifiers: Modifiers::NONE,
+                    });
+                    state.urgent_redraw = true;
+                }
+                return LRESULT(0);
+            }
+            WM_MOUSEHWHEEL => {
+                let delta = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16 as f32;
+                // WM_MOUSEHWHEEL's positive direction is opposite egui/winit's x axis.
+                let dx = -(delta / WHEEL_DELTA as f32) * 24.0;
+                if dx.abs() > 0.0 {
+                    state.pending_events.push(Event::MouseWheel {
+                        unit: MouseWheelUnit::Point,
+                        delta: Vec2::new(dx, 0.0),
                         phase: TouchPhase::Move,
                         source: MouseWheelSource::Unknown,
                         modifiers: Modifiers::NONE,
@@ -443,6 +460,7 @@ fn spawn_settings_tcp_listener(
                         "cal_refresh" => Some(SettingsIpcCmd::CalendarRefresh),
                         "check_update" => Some(SettingsIpcCmd::CheckUpdate),
                         "install_update" => Some(SettingsIpcCmd::InstallUpdate),
+                        "quit_for_update" => Some(SettingsIpcCmd::QuitForUpdate),
                         other => other
                             .strip_prefix("cal_url:")
                             .map(|url| SettingsIpcCmd::CalendarSetUrl(url.to_owned())),
@@ -681,6 +699,7 @@ fn run_layered_loop(
             break;
         }
 
+        let mut quit_for_update = false;
         while let Ok(cmd) = settings_rx.try_recv() {
             match cmd {
                 SettingsIpcCmd::ConfigUpdated => {
@@ -706,8 +725,14 @@ fn run_layered_loop(
                 SettingsIpcCmd::InstallUpdate => {
                     app.trigger_update_install(&egui_ctx);
                 }
+                SettingsIpcCmd::QuitForUpdate => {
+                    quit_for_update = true;
+                }
             }
             wnd_state.urgent_redraw = true;
+        }
+        if quit_for_update {
+            break;
         }
 
         let step = app.step_logic(&egui_ctx, OverlayBackendMode::WindowsLayered, false);

@@ -28,8 +28,8 @@ use crate::ui::icons::{
 };
 use crate::ui::paint_slider_shape;
 use crate::updater::{
-    UpdateCheckOutcome, UpdateInstallAction, UpdateReleaseInfo, UpdateWorkerMsg, open_release_url,
-    spawn_update_check, spawn_update_install,
+    UpdateCheckOutcome, UpdateInstallAction, UpdateInstallPhase, UpdateInstallProgress,
+    UpdateReleaseInfo, UpdateWorkerMsg, open_release_url, spawn_update_check, spawn_update_install,
 };
 
 const EMBEDDED_CHANGELOG_MD: &str = include_str!("../../CHANGELOG.md");
@@ -337,6 +337,7 @@ pub(crate) struct UpdateUiState {
     installing: bool,
     status: String,
     available: Option<UpdateReleaseInfo>,
+    progress: Option<UpdateInstallProgress>,
 }
 
 impl Default for UpdateUiState {
@@ -349,6 +350,7 @@ impl Default for UpdateUiState {
             installing: false,
             status: concat!("Installed v", env!("CARGO_PKG_VERSION")).to_owned(),
             available: None,
+            progress: None,
         }
     }
 }
@@ -373,8 +375,13 @@ impl UpdateUiState {
                         }
                     }
                 }
+                UpdateWorkerMsg::InstallProgress(progress) => {
+                    self.progress = Some(progress);
+                    self.status = progress.status_text();
+                }
                 UpdateWorkerMsg::InstallFinished(res) => {
                     self.installing = false;
+                    self.progress = None;
                     match res {
                         Ok(UpdateInstallAction::RelaunchedAndShouldExit(msg)) => {
                             self.status = msg;
@@ -416,6 +423,10 @@ impl UpdateUiState {
             return;
         };
         self.installing = true;
+        self.progress = Some(UpdateInstallProgress::downloading(
+            0,
+            info.asset.as_ref().map_or(0, |asset| asset.size),
+        ));
         self.status = format!("Downloading v{}...", info.version);
         let wake_ctx = ctx.clone();
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || wake_ctx.request_repaint());
@@ -1631,11 +1642,9 @@ impl StandaloneSettingsApp {
         }
         if install_update_requested {
             if self.ipc_target.is_some() {
-                self.update_ui.status = "Installer triggered in overlay popup.".to_owned();
-                self.notify("install_update");
-            } else {
-                self.update_ui.start_install(ui.ctx());
+                self.notify("quit_for_update");
             }
+            self.update_ui.start_install(ui.ctx());
         }
     }
 }
@@ -3053,10 +3062,12 @@ fn render_updates_tab(
     let accent = config.accent_color;
     let pal = SettingsPalette::of(ui);
     let accent_col = pal.readable_accent(accent);
-    let badge_text = if update_ui.available.is_some() {
+    let badge_text = if update_ui.installing {
+        "Installing"
+    } else if update_ui.available.is_some() {
         "Update ready"
-    } else if update_ui.checking || update_ui.installing {
-        "Working"
+    } else if update_ui.checking {
+        "Checking"
     } else {
         concat!("v", env!("CARGO_PKG_VERSION"))
     };
@@ -3104,6 +3115,14 @@ fn render_updates_tab(
                 open_release_url(url);
             }
         });
+        if update_ui.installing
+            && let Some(progress) = update_ui.progress
+            && let Some(frac) = progress
+                .fraction()
+                .or_else(|| (progress.phase == UpdateInstallPhase::Installing).then_some(1.0))
+        {
+            paint_settings_pill_bar(ui, ui.available_width(), 4.0, frac, accent_col);
+        }
         setting_overview(ui, &update_ui.status);
     });
 

@@ -1119,7 +1119,7 @@ impl NotificationServer {
     }
 
     fn get_server_information(&self) -> (&'static str, &'static str, &'static str, &'static str) {
-        ("liebert-dynamic-island", "Liebert", "0.4.6", "1.2")
+        ("liebert-dynamic-island", "Liebert", "0.4.7", "1.2")
     }
 }
 
@@ -2000,7 +2000,7 @@ fn load_art_from_url(agent: &ureq::Agent, url: &str) -> Option<Arc<AlbumArt>> {
                 .get(&candidate)
                 .header(
                     "User-Agent",
-                    "Mozilla/5.0 (X11; Linux x86_64) LiebertDynamicIsland/0.4.6",
+                    "Mozilla/5.0 (X11; Linux x86_64) LiebertDynamicIsland/0.4.7",
                 )
                 .header(
                     "Accept",

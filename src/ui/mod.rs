@@ -1686,6 +1686,9 @@ impl IslandApp {
                         self.update_status = Some(err);
                     }
                 },
+                UpdateWorkerMsg::InstallProgress(progress) => {
+                    self.update_status = Some(progress.status_text());
+                }
                 UpdateWorkerMsg::InstallFinished(res) => {
                     self.update_installing = false;
                     match res {
@@ -2019,7 +2022,10 @@ impl IslandApp {
 
     fn sysmon_should_poll(&self) -> bool {
         self.config.taskbar_monitor_enabled
-            || self.effective_idle_mode() == IdleDisplayMode::System
+            || matches!(
+                self.effective_idle_mode(),
+                IdleDisplayMode::System | IdleDisplayMode::Battery
+            )
             || (self.config.system_pill_show_fps_in_games
                 && (self.system_metrics.game_active || self.last_fullscreen_is_game))
             || (self.state.visual == IslandVisualState::Expanded
@@ -2775,6 +2781,11 @@ impl IslandApp {
                     crate::battery::BatteryStatus::Charging | crate::battery::BatteryStatus::Full
                 )
             });
+        let idle_battery_animating = visible
+            && !self.state.paused
+            && self.state.visual == IslandVisualState::Idle
+            && self.effective_idle_mode() == IdleDisplayMode::Battery
+            && self.system_metrics.battery.is_some();
 
         let notif_countdown_animating = visible
             && self.state.active.is_some()
@@ -2803,6 +2814,8 @@ impl IslandApp {
             || mascot_animating
         {
             Duration::from_millis(20)
+        } else if idle_battery_animating {
+            Duration::from_millis(40)
         } else if mascot_shown && mascot_cursor_recent {
             Duration::from_millis(45)
         } else if mascot_shown {
@@ -3743,65 +3756,7 @@ impl IslandApp {
                 return;
             }
             IdleDisplayMode::Battery => {
-                if let Some(bat) = self.system_metrics.battery {
-                    let charging = matches!(
-                        bat.status,
-                        crate::battery::BatteryStatus::Charging
-                            | crate::battery::BatteryStatus::Full
-                            | crate::battery::BatteryStatus::PluggedNotCharging
-                    );
-                    let fill = match bat.status {
-                        crate::battery::BatteryStatus::Charging
-                        | crate::battery::BatteryStatus::Full => Color32::from_rgb(96, 186, 150),
-                        _ if bat.percent <= self.config.battery_critical_pct => {
-                            Color32::from_rgb(206, 116, 110)
-                        }
-                        _ if bat.percent <= self.config.battery_warn_pct => {
-                            Color32::from_rgb(214, 168, 112)
-                        }
-                        _ => accent,
-                    };
-                    let mut job = LayoutJob::default();
-                    job.append(
-                        &format!("{}%", bat.percent),
-                        0.0,
-                        TextFormat {
-                            font_id: FontId::monospace(12.0 * s),
-                            color: text_col,
-                            ..Default::default()
-                        },
-                    );
-                    job.append(
-                        &format!(
-                            "  {}",
-                            if charging {
-                                bat.status.label()
-                            } else {
-                                "Battery"
-                            }
-                        ),
-                        0.0,
-                        TextFormat {
-                            font_id: FontId::proportional(9.5 * s),
-                            color: muted,
-                            ..Default::default()
-                        },
-                    );
-                    render_dot_label(ui, fill, 3.0 * s, job, align);
-                } else {
-                    let mut job = LayoutJob::default();
-                    job.append(
-                        "No battery",
-                        0.0,
-                        TextFormat {
-                            font_id: FontId::proportional(11.0 * s),
-                            color: muted,
-                            valign: egui::Align::Center,
-                            ..Default::default()
-                        },
-                    );
-                    render_dot_label(ui, Color32::from_gray(140), 3.0 * s, job, align);
-                }
+                self.render_idle_battery_pill(ui, accent, text_col, muted, align, s);
                 return;
             }
             IdleDisplayMode::System => {
@@ -3943,6 +3898,114 @@ impl IslandApp {
         } else {
             render_dot_label(ui, dot_color, 4.2 * s, job, egui::Align::Center);
         }
+    }
+
+    fn render_idle_battery_pill(
+        &self,
+        ui: &mut egui::Ui,
+        accent: Color32,
+        text_col: Color32,
+        muted: Color32,
+        align: egui::Align,
+        s: f32,
+    ) {
+        let Some(bat) = self.system_metrics.battery else {
+            let mut job = LayoutJob::default();
+            job.append(
+                "No battery",
+                0.0,
+                TextFormat {
+                    font_id: FontId::proportional(11.0 * s),
+                    color: muted,
+                    valign: egui::Align::Center,
+                    ..Default::default()
+                },
+            );
+            render_dot_label(ui, Color32::from_gray(140), 3.0 * s, job, align);
+            return;
+        };
+
+        let status = bat.status;
+        let charging = matches!(status, crate::battery::BatteryStatus::Charging);
+        let plugged = matches!(
+            status,
+            crate::battery::BatteryStatus::Charging
+                | crate::battery::BatteryStatus::Full
+                | crate::battery::BatteryStatus::PluggedNotCharging
+        );
+        let low = !plugged && bat.percent <= self.config.battery_warn_pct;
+        let fill = match status {
+            crate::battery::BatteryStatus::Charging | crate::battery::BatteryStatus::Full => {
+                Color32::from_rgb(96, 186, 150)
+            }
+            _ if bat.percent <= self.config.battery_critical_pct => {
+                Color32::from_rgb(206, 116, 110)
+            }
+            _ if bat.percent <= self.config.battery_warn_pct => Color32::from_rgb(214, 168, 112),
+            _ => accent,
+        };
+        let label = match status {
+            crate::battery::BatteryStatus::Charging => "Charging",
+            crate::battery::BatteryStatus::Full => "Full",
+            crate::battery::BatteryStatus::PluggedNotCharging => "Plugged",
+            crate::battery::BatteryStatus::Discharging => "Battery",
+        };
+        let time = if self.state.paused {
+            0.0
+        } else {
+            ui.input(|i| i.time) as f32
+        };
+
+        let mut job = LayoutJob::default();
+        job.append(
+            &format!("{}%", bat.percent),
+            0.0,
+            TextFormat {
+                font_id: FontId::monospace(12.0 * s),
+                color: text_col,
+                valign: egui::Align::Center,
+                ..Default::default()
+            },
+        );
+        job.append(
+            &format!("  {label}"),
+            0.0,
+            TextFormat {
+                font_id: FontId::proportional(9.5 * s),
+                color: if low { fill } else { muted },
+                valign: egui::Align::Center,
+                ..Default::default()
+            },
+        );
+        let galley = ui.painter().layout_job(job);
+        let glyph_w = 24.0 * s;
+        let glyph_h = 12.0 * s;
+        let gap = 7.0 * s;
+        let total_w = glyph_w + gap + galley.size().x;
+        let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+        let start_x = aligned_galley_x(rect.left(), rect.width(), total_w, align);
+        let cy = rect.center().y;
+        let glyph_rect = Rect::from_center_size(
+            Pos2::new(start_x + glyph_w * 0.5, cy),
+            Vec2::new(glyph_w, glyph_h),
+        );
+        paint_idle_battery_glyph(
+            ui.painter(),
+            glyph_rect,
+            bat.percent as f32 / 100.0,
+            fill,
+            text_col,
+            muted,
+            time,
+            charging,
+            low,
+            s,
+        );
+        ui.painter().galley(
+            Pos2::new(start_x + glyph_w + gap, cy - galley.size().y * 0.5),
+            galley,
+            Color32::TRANSPARENT,
+        );
     }
 
     fn render_idle_clock_pill(
@@ -14624,6 +14687,96 @@ fn render_aligned_truncated_text(
     ui.painter()
         .with_clip_rect(rect)
         .galley(pos, galley, Color32::TRANSPARENT);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_idle_battery_glyph(
+    painter: &egui::Painter,
+    rect: Rect,
+    frac: f32,
+    fill: Color32,
+    text_col: Color32,
+    muted: Color32,
+    time: f32,
+    charging: bool,
+    low: bool,
+    s: f32,
+) {
+    let h = rect.height();
+    let tip_w = (2.2 * s).max(1.8);
+    let body = Rect::from_min_max(
+        rect.min,
+        Pos2::new(rect.right() - tip_w - s.max(1.0), rect.bottom()),
+    );
+    let tip = Rect::from_min_max(
+        Pos2::new(
+            body.right() + (s * 0.75).max(0.8),
+            rect.center().y - h * 0.18,
+        ),
+        Pos2::new(rect.right(), rect.center().y + h * 0.18),
+    );
+    let stroke_w = (h * 0.11).clamp(1.25, 1.6);
+    let stroke_col = scale_color_alpha(muted, 0.82);
+    painter.rect_stroke(
+        body,
+        CornerRadius::same((2.0 * s).round().max(1.0) as u8),
+        Stroke::new(stroke_w, stroke_col),
+        egui::StrokeKind::Inside,
+    );
+    painter.rect_filled(tip, CornerRadius::same(1), stroke_col);
+
+    let pulse = if charging {
+        0.82 + 0.18 * (0.5 + 0.5 * (time * TAU / 1.35).sin())
+    } else if low {
+        0.72 + 0.28 * (0.5 + 0.5 * (time * TAU / 1.05).sin())
+    } else {
+        0.90 + 0.10 * (0.5 + 0.5 * (time * TAU / 4.6).sin())
+    };
+    let fill_col = scale_color_alpha(fill, pulse);
+    let inset = (stroke_w * 1.75).max(2.0 * s);
+    let inner = body.shrink2(Vec2::new(inset, inset));
+    let fill_w = inner.width() * frac.clamp(0.0, 1.0);
+    if fill_w > 0.4 {
+        let fill_rect = Rect::from_min_size(inner.min, Vec2::new(fill_w, inner.height()));
+        painter.rect_filled(fill_rect, CornerRadius::same(1), fill_col);
+        if charging {
+            let phase = (time * 0.72).fract();
+            let band_w = (fill_rect.width() * 0.34).clamp(3.0 * s, 8.0 * s);
+            let x = fill_rect.left() - band_w + (fill_rect.width() + band_w * 2.0) * phase;
+            let band = Rect::from_min_size(
+                Pos2::new(x, fill_rect.top()),
+                Vec2::new(band_w, fill_rect.height()),
+            );
+            painter.with_clip_rect(fill_rect).rect_filled(
+                band,
+                CornerRadius::same(1),
+                scale_color_alpha(contrast_fg(fill), 0.38),
+            );
+        }
+    }
+
+    if charging {
+        let c = body.center();
+        let b = h * 0.68;
+        let edge = Stroke::new(
+            (s * 0.55).max(0.45),
+            scale_color_alpha(contrast_fg(text_col), 0.72),
+        );
+        for points in [
+            [
+                c + Vec2::new(b * 0.12, -b * 0.44),
+                c + Vec2::new(-b * 0.28, b * 0.04),
+                c + Vec2::new(b * 0.06, b * 0.04),
+            ],
+            [
+                c + Vec2::new(-b * 0.06, -b * 0.04),
+                c + Vec2::new(b * 0.28, -b * 0.04),
+                c + Vec2::new(-b * 0.12, b * 0.44),
+            ],
+        ] {
+            painter.add(Shape::convex_polygon(points.to_vec(), text_col, edge));
+        }
+    }
 }
 
 fn render_dot_label(

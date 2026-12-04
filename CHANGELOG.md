@@ -5,6 +5,27 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.4.7] - 2026-12-04
+
+### Added
+- **Update Install Progress (`src/updater.rs`, `src/ui/settings.rs`, `src/ui/mod.rs`):** Settings → Updates now shows a download/install progress bar with percentage and compact byte counts while an update is being fetched and applied. The updater emits `UpdateWorkerMsg::InstallProgress` from the 64 KiB chunked download and sends an `Installing` phase before the platform installer runs. Starting an update from Settings now installs locally and asks the overlay to exit through `quit_for_update`, while the in-overlay `Install update` action keeps its existing worker path.
+- **Live Battery Pill (`src/ui/mod.rs`):** The Battery idle pill uses a vector battery glyph that follows the current percentage, with a short `Charging`/`Full`/`Plugged`/`Battery` label, charging sweep, low-battery pulse, and a `40 ms` repaint only while the pill is visible and not paused. `sysmon_should_poll()` now includes `IdleDisplayMode::Battery` so the idle pill stays fresh without opening the Battery tab.
+
+### Changed
+- **Windows Proxy Support (`Cargo.toml`, `Cargo.lock`):** `ureq` now enables `win-system-proxy`, adding `winreg`, so update downloads can use Windows proxy configuration in addition to the existing environment proxy handling.
+- **Version Bump & Packaging (`Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`):** Incremented release version **`0.4.6 -> 0.4.7`** across metadata, scripts, User-Agents, packaging, and documentation.
+
+### Fixed
+- **Windows Auto-Update Host Error (`src/updater.rs`, `Cargo.toml`):** The update worker previously relied on `ureq`'s default features, which do not include Windows system proxy lookup. This could surface as a `host \"` style failure when GitHub asset hosts were only reachable through a system proxy.
+- **Windows Touchpad Tab Swipe (`src/platform/windows_overlay.rs`, `src/ui/mod.rs`):** `WM_MOUSEHWHEEL` is now translated into `Event::MouseWheel` with inverted `delta.x`, matching winit/egui horizontal wheel semantics, so two-finger horizontal swipes reach the existing `smooth_scroll_delta` tab navigation.
+
+### Measured
+- `cargo fmt --all`, `cargo test` **137 passed**, `cargo clippy --all-targets -- -D warnings` clean on Linux, and `cargo clippy --target x86_64-pc-windows-gnu --all-targets -- -D warnings` clean in Docker with `gcc-mingw-w64-x86-64`. Linux `--release` binary size `12,019,368 B` (`11.46 MiB`).
+- Release artifacts: AppImage `5.5 MB`, tar.gz `5.1 MB`, AUR bundle `727 B`; Windows NSIS installer `2.8 MB` and portable zip `3.5 MB`.
+- Wayland `--release` (`/proc/<pid>/smaps_rollup`, 22 s settled, default config): overlay `--demo` **`16,968 kB` RSS / `13,642 kB` PSS** (`3,244 kB` `Pss_Anon`, `10,202 kB` `Pss_File`, `196 kB` `Pss_Shmem`) and Settings `--settings` **`17,288 kB` RSS / `12,785 kB` PSS** (`2,400 kB` `Pss_Anon`, `8,433 kB` `Pss_File`, `1,952 kB` `Pss_Shmem`). The `< 10 MB` total RSS/PSS target is still unmet because file-backed binary pages and Wayland shm buffers dominate; Windows RSS remains unmeasured locally.
+
+---
+
 ## [0.4.6] - 2026-12-04
 
 ### Added
