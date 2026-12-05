@@ -8,6 +8,25 @@ tags:
 
 # 04 - Changelog & Dev Log
 
+## 2026-12-05
+
+### Added (v0.4.8)
+- `src/config.rs`: Menambahkan `IdleDisplayMode::Custom`, `IdlePillIcon` (18 ikon), `idle_mascot_gap` (default `7.0`), `idle_custom_text`, dan `idle_custom_icon` beserta default/test round-trip.
+- `src/clock.rs`: Menambahkan `format_clock_with_date(...)` (time/date/tz) untuk header tab Expanded.
+- `src/ui/mod.rs`: Menambahkan render `Custom` idle pill, clock+date header pada tab non-[[01 - Arsitektur & Spesifikasi|Overview]], penghitungan lebar pill yang memasukkan `idle_mascot_gap`, serta indikator privasi mic/kamera ber-pulse.
+- `src/ui/settings.rs`: Menambahkan kontrol Settings + badge `NEW` untuk ikon/label custom idle pill dan slider jarak mascot-clock.
+- `src/ui/icons.rs`: Menambahkan ikon `Camera`, `Spark`, `Heart`, `Star`, `Bolt`, `Flame`, `Leaf`, `Crown`.
+- `src/sysmon.rs`: Menambahkan field `mic_active`/`camera_active` dan deteksi best-effort (Windows ConsentStore, Linux `pactl`/scan `/proc/*/fd`) dengan cache ~1.8s.
+
+### Changed (v0.4.8)
+- `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`, `CHANGELOG.md`: Bump versi rilis **`0.4.7 -> 0.4.8`**.
+
+### Fixed (v0.4.8)
+- `src/ui/mod.rs`: Cache lebar clock kini di-invalidasi saat `idle_mascot_gap` berubah.
+
+### Known Limitations (v0.4.8)
+- **Inline browser Game Guide (iframe/WebView in-card) belum diimplementasikan**: stack saat ini tidak memiliki WebView2/WebKit renderer, dan Wayland layer-shell tidak dapat meng-host child webview/browser asing di dalam/atas surface secara aman. Path browser docked eksternal Chromium/Edge `--app=` tetap dipakai (`src/game_guide.rs`, `src/ui/mod.rs`). Verifikasi runtime Windows (touchpad/mic-camera/webview) dan pengukuran RSS `< 10 MB` masih tertunda/utang teknis. Lihat [[01 - Arsitektur & Spesifikasi]] / [[03 - Catatan Rapat & Keputusan]].
+
 ## 2026-12-04
 
 ### Added (v0.4.7)

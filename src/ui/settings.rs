@@ -14,7 +14,7 @@ use crate::calendar_types::{
 };
 use crate::clock_light::{format_clock, is_valid_timezone};
 use crate::config::{
-    BackgroundMaterial, COMMON_TIMEZONES, Config, IdleDisplayMode, KaraokeAnimation,
+    BackgroundMaterial, COMMON_TIMEZONES, Config, IdleDisplayMode, IdlePillIcon, KaraokeAnimation,
     KaraokeLyricMode, LyricLayout, SliderShape, TRANSLATE_LANGUAGES, TaskbarFormat,
     TaskbarPosition, TextAlign, ThemeMode,
 };
@@ -737,6 +737,43 @@ fn setting_slider_row<Num: egui::emath::Numeric>(
     title: &str,
     hint: Option<&str>,
 ) -> bool {
+    setting_slider_row_inner(ui, value, range, step, format_val, title, hint, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn setting_slider_row_new<Num: egui::emath::Numeric>(
+    ui: &mut egui::Ui,
+    value: &mut Num,
+    range: std::ops::RangeInclusive<Num>,
+    step: Option<f64>,
+    format_val: impl FnOnce(Num) -> String,
+    title: &str,
+    hint: Option<&str>,
+    accent: [u8; 3],
+) -> bool {
+    setting_slider_row_inner(
+        ui,
+        value,
+        range,
+        step,
+        format_val,
+        title,
+        hint,
+        Some(accent),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn setting_slider_row_inner<Num: egui::emath::Numeric>(
+    ui: &mut egui::Ui,
+    value: &mut Num,
+    range: std::ops::RangeInclusive<Num>,
+    step: Option<f64>,
+    format_val: impl FnOnce(Num) -> String,
+    title: &str,
+    hint: Option<&str>,
+    badge_accent: Option<[u8; 3]>,
+) -> bool {
     let pal = SettingsPalette::of(ui);
     let accent_col = ui.style().visuals.widgets.active.bg_fill;
     let readout = format_val(*value);
@@ -746,7 +783,7 @@ fn setting_slider_row<Num: egui::emath::Numeric>(
     let mut cur_f = value.to_f64().clamp(min_f, max_f);
     let mut changed = false;
 
-    setting_row(ui, title, hint, |ui| {
+    setting_row_inner(ui, title, hint, badge_accent, |ui| {
         let (val_rect, _) = ui.allocate_exact_size(Vec2::new(52.0, 20.0), Sense::hover());
         ui.painter().text(
             Pos2::new(val_rect.right(), val_rect.center().y),
@@ -2011,11 +2048,63 @@ fn render_display_tab(
                 accent,
             );
         }
+        if config.idle_display == IdleDisplayMode::Custom {
+            setting_row_new(
+                ui,
+                "Custom pill icon",
+                Some("Icon shown on the idle pill"),
+                accent,
+                |ui| {
+                    egui::ComboBox::from_id_salt("idle_custom_icon")
+                        .width(196.0)
+                        .selected_text(config.idle_custom_icon.label())
+                        .show_ui(ui, |ui| {
+                            for icon in IdlePillIcon::ALL {
+                                if ui
+                                    .selectable_value(
+                                        &mut config.idle_custom_icon,
+                                        icon,
+                                        icon.label(),
+                                    )
+                                    .changed()
+                                {
+                                    changed = true;
+                                }
+                            }
+                        });
+                },
+            );
+            setting_row_new(
+                ui,
+                "Custom pill label",
+                Some("Text shown beside the icon"),
+                accent,
+                |ui| {
+                    changed |= ui
+                        .add(
+                            egui::TextEdit::singleline(&mut config.idle_custom_text)
+                                .hint_text("Liebert")
+                                .desired_width(196.0),
+                        )
+                        .changed();
+                },
+            );
+        }
         changed |= setting_toggle_row(
             ui,
             &mut config.show_idle_mascot,
             "Show mascot companion",
             Some("Eyes track cursor and tilt during media playback"),
+            accent,
+        );
+        changed |= setting_slider_row_new(
+            ui,
+            &mut config.idle_mascot_gap,
+            0.0..=24.0,
+            Some(1.0),
+            |v| format!("{v:.0}px"),
+            "Mascot spacing",
+            Some("Gap between mascot and clock/label"),
             accent,
         );
         changed |= setting_toggle_row(

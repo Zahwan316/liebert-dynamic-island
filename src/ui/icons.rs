@@ -196,6 +196,14 @@ pub enum IconKind {
     Headphones,
     Refresh,
     Gamepad,
+    Camera,
+    Spark,
+    Heart,
+    Star,
+    Bolt,
+    Flame,
+    Leaf,
+    Crown,
 }
 
 pub fn icon_button(
@@ -1527,6 +1535,110 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, kind: IconKind, color: Co
                 tip + Vec2::new(-s * 0.12, s * 0.14),
             ];
             painter.add(egui::Shape::convex_polygon(arrow, color, Stroke::NONE));
+        }
+        IconKind::Camera => {
+            painter.rect_stroke(
+                Rect::from_center_size(
+                    Pos2::new(c.x, c.y + s * 0.04),
+                    Vec2::new(s * 0.78, s * 0.52),
+                ),
+                CornerRadius::same((s * 0.10).round().max(2.0) as u8),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            painter.rect_filled(
+                Rect::from_center_size(
+                    Pos2::new(c.x - s * 0.18, c.y - s * 0.24),
+                    Vec2::new(s * 0.26, s * 0.12),
+                ),
+                CornerRadius::same(1),
+                color,
+            );
+            painter.circle_stroke(c, s * 0.14, stroke);
+        }
+        IconKind::Spark => {
+            let pts = vec![
+                Pos2::new(c.x, c.y - s * 0.38),
+                Pos2::new(c.x + s * 0.08, c.y - s * 0.08),
+                Pos2::new(c.x + s * 0.38, c.y),
+                Pos2::new(c.x + s * 0.08, c.y + s * 0.08),
+                Pos2::new(c.x, c.y + s * 0.38),
+                Pos2::new(c.x - s * 0.08, c.y + s * 0.08),
+                Pos2::new(c.x - s * 0.38, c.y),
+                Pos2::new(c.x - s * 0.08, c.y - s * 0.08),
+            ];
+            painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+        }
+        IconKind::Heart => {
+            painter.circle_filled(Pos2::new(c.x - s * 0.14, c.y - s * 0.10), s * 0.18, color);
+            painter.circle_filled(Pos2::new(c.x + s * 0.14, c.y - s * 0.10), s * 0.18, color);
+            let pts = vec![
+                Pos2::new(c.x - s * 0.30, c.y - s * 0.04),
+                Pos2::new(c.x + s * 0.30, c.y - s * 0.04),
+                Pos2::new(c.x, c.y + s * 0.36),
+            ];
+            painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+        }
+        IconKind::Star => {
+            let mut pts = Vec::with_capacity(10);
+            for i in 0..10 {
+                let r = if i % 2 == 0 { s * 0.38 } else { s * 0.17 };
+                let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 5.0;
+                pts.push(c + Vec2::new(a.cos() * r, a.sin() * r));
+            }
+            painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+        }
+        IconKind::Bolt => {
+            let pts = vec![
+                Pos2::new(c.x + s * 0.06, c.y - s * 0.38),
+                Pos2::new(c.x - s * 0.22, c.y + s * 0.04),
+                Pos2::new(c.x - s * 0.02, c.y + s * 0.04),
+                Pos2::new(c.x - s * 0.10, c.y + s * 0.38),
+                Pos2::new(c.x + s * 0.24, c.y - s * 0.08),
+                Pos2::new(c.x + s * 0.02, c.y - s * 0.08),
+            ];
+            painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+        }
+        IconKind::Flame => {
+            let pts = vec![
+                Pos2::new(c.x, c.y - s * 0.38),
+                Pos2::new(c.x + s * 0.24, c.y - s * 0.02),
+                Pos2::new(c.x + s * 0.16, c.y + s * 0.24),
+                Pos2::new(c.x, c.y + s * 0.36),
+                Pos2::new(c.x - s * 0.18, c.y + s * 0.20),
+                Pos2::new(c.x - s * 0.22, c.y - s * 0.06),
+                Pos2::new(c.x - s * 0.06, c.y - s * 0.18),
+            ];
+            painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+        }
+        IconKind::Leaf => {
+            let pts = vec![
+                Pos2::new(c.x - s * 0.30, c.y + s * 0.24),
+                Pos2::new(c.x - s * 0.14, c.y - s * 0.20),
+                Pos2::new(c.x + s * 0.20, c.y - s * 0.30),
+                Pos2::new(c.x + s * 0.30, c.y + s * 0.08),
+                Pos2::new(c.x, c.y + s * 0.30),
+            ];
+            painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - s * 0.22, c.y + s * 0.18),
+                    Pos2::new(c.x + s * 0.18, c.y - s * 0.22),
+                ],
+                Stroke::new(stroke_w * 0.8, Color32::WHITE),
+            );
+        }
+        IconKind::Crown => {
+            let pts = vec![
+                Pos2::new(c.x - s * 0.34, c.y + s * 0.22),
+                Pos2::new(c.x - s * 0.28, c.y - s * 0.20),
+                Pos2::new(c.x - s * 0.10, c.y + s * 0.02),
+                Pos2::new(c.x, c.y - s * 0.30),
+                Pos2::new(c.x + s * 0.10, c.y + s * 0.02),
+                Pos2::new(c.x + s * 0.28, c.y - s * 0.20),
+                Pos2::new(c.x + s * 0.34, c.y + s * 0.22),
+            ];
+            painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
         }
         IconKind::Gamepad => {
             let body = Rect::from_center_size(c, Vec2::new(s * 0.82, s * 0.50));
