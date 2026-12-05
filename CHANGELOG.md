@@ -5,6 +5,28 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.4.8] - 2026-12-05
+
+### Added
+- **Expanded Header Clock/Date (`src/ui/mod.rs`, `src/clock.rs`):** Non-Overview expanded tabs now show the current time and compact local date in the header (Overview keeps its existing layout), using the configured timezone/24h/seconds settings.
+- **Custom Idle Pill (`src/config.rs`, `src/ui/mod.rs`, `src/ui/settings.rs`, `src/ui/icons.rs`):** Added `IdleDisplayMode::Custom` with selectable icon + custom label, plus new icon set (`Camera`, `Spark`, `Heart`, `Star`, `Bolt`, `Flame`, `Leaf`, `Crown`). New Settings controls are marked with `NEW` badges.
+- **Configurable Mascot Gap (`src/config.rs`, `src/ui/mod.rs`, `src/ui/settings.rs`):** Added `idle_mascot_gap` (default `7px`) so clock/mascot spacing can be tuned; clock width measurement/cache now includes the gap. The slider is marked with a `NEW` badge.
+- **Mic/Camera Privacy Indicator (`src/sysmon.rs`, `src/ui/mod.rs`):** Added best-effort `mic_active`/`camera_active` metrics (Windows ConsentStore; Linux `pactl`/`/proc` device fd scan, cached) and a pulsing outside-pill indicator when active.
+
+### Changed
+- **Version Bump & Packaging (`Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`):** Incremented release version **`0.4.7 -> 0.4.8`**.
+
+### Fixed
+- **Clock Width Cache Invalidation (`src/ui/mod.rs`):** Clock pill width cache now includes mascot gap to avoid stale layout when spacing changes.
+
+### Known Limitations
+- **Inline Game Guide Browser (Blocked):** True in-card iframe/WebView embedding is not implemented. Current stack has no WebView2/WebKit renderer and Wayland layer-shell cannot host a foreign browser child above/inside the surface without major architecture changes; existing docked external browser path remains.
+
+### Measured
+- `cargo fmt --all`, `cargo test` **139 passed**, and `cargo clippy --all-targets -- -D warnings` clean on Linux. Windows cross-target clippy/runtime verification and RSS `< 10 MB` measurement pending in this session.
+
+---
+
 ## [0.4.7] - 2026-12-04
 
 ### Added

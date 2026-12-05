@@ -57,6 +57,8 @@ pub struct SystemMetrics {
     pub net_down_bps: u64,
     pub net_up_bps: u64,
     pub battery: Option<BatteryInfo>,
+    pub mic_active: bool,
+    pub camera_active: bool,
     pub os_name: String,
     pub cpu_brand: String,
     pub cpu_cores: u16,
@@ -268,6 +270,193 @@ pub(crate) fn parse_nvidia_smi_csv(text: &str) -> Option<GpuSample> {
     best.map(|(_, sample)| sample)
 }
 
+fn cached_privacy(
+    cache: &mut Option<(Instant, bool, bool)>,
+    sample: impl FnOnce() -> (bool, bool),
+) -> (bool, bool) {
+    if let Some((at, mic, camera)) = cache
+        && at.elapsed() < Duration::from_millis(1800)
+    {
+        return (*mic, *camera);
+    }
+    let (mic, camera) = sample();
+    *cache = Some((Instant::now(), mic, camera));
+    (mic, camera)
+}
+
+#[cfg(windows)]
+fn detect_privacy_activity() -> (bool, bool) {
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, KEY_READ, REG_BINARY, REG_QWORD, REG_VALUE_TYPE, RegCloseKey,
+        RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW,
+    };
+    use windows::core::{PCWSTR, PWSTR};
+
+    fn wide(value: &str) -> Vec<u16> {
+        value.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn query_u64(hkey: HKEY, name: &str) -> Option<u64> {
+        let name_w = wide(name);
+        let mut kind = REG_VALUE_TYPE::default();
+        let mut data = 0u64;
+        let mut size = std::mem::size_of::<u64>() as u32;
+        let status = unsafe {
+            RegQueryValueExW(
+                hkey,
+                PCWSTR(name_w.as_ptr()),
+                None,
+                Some(&mut kind),
+                Some(&mut data as *mut u64 as *mut u8),
+                Some(&mut size),
+            )
+        };
+        (status.0 == 0
+            && size >= std::mem::size_of::<u64>() as u32
+            && (kind == REG_QWORD || kind == REG_BINARY))
+            .then_some(data)
+    }
+
+    fn key_in_use(hkey: HKEY, depth: u8) -> bool {
+        let start = query_u64(hkey, "LastUsedTimeStart").unwrap_or(0);
+        let stop = query_u64(hkey, "LastUsedTimeStop").unwrap_or(0);
+        if start > 0 && start > stop {
+            return true;
+        }
+        if depth == 0 {
+            return false;
+        }
+        let mut index = 0u32;
+        loop {
+            let mut name = [0u16; 256];
+            let mut name_len = name.len() as u32;
+            let status = unsafe {
+                RegEnumKeyExW(
+                    hkey,
+                    index,
+                    Some(PWSTR(name.as_mut_ptr())),
+                    &mut name_len,
+                    None,
+                    None,
+                    None,
+                    None::<*mut FILETIME>,
+                )
+            };
+            if status.0 != 0 {
+                break;
+            }
+            index = index.saturating_add(1);
+            let child_name = String::from_utf16_lossy(&name[..name_len as usize]);
+            let child_w = wide(&child_name);
+            let mut child = HKEY::default();
+            if unsafe { RegOpenKeyExW(hkey, PCWSTR(child_w.as_ptr()), None, KEY_READ, &mut child) }
+                .0
+                == 0
+            {
+                let active = key_in_use(child, depth - 1);
+                unsafe {
+                    let _ = RegCloseKey(child);
+                }
+                if active {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn consent_store_active(capability: &str) -> bool {
+        let subkey = format!(
+            "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\{capability}"
+        );
+        let subkey_w = wide(&subkey);
+        let mut hkey = HKEY::default();
+        if unsafe {
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(subkey_w.as_ptr()),
+                None,
+                KEY_READ,
+                &mut hkey,
+            )
+        }
+        .0 != 0
+        {
+            return false;
+        }
+        let active = key_in_use(hkey, 3);
+        unsafe {
+            let _ = RegCloseKey(hkey);
+        }
+        active
+    }
+
+    (
+        consent_store_active("microphone"),
+        consent_store_active("webcam"),
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn detect_privacy_activity() -> (bool, bool) {
+    fn pactl_capture_active() -> bool {
+        let Ok(output) = std::process::Command::new("pactl")
+            .args(["list", "source-outputs"])
+            .output()
+        else {
+            return false;
+        };
+        output.status.success() && parse_pactl_capture(&String::from_utf8_lossy(&output.stdout))
+    }
+
+    fn process_uses_device(prefix: &str) -> bool {
+        let Ok(entries) = std::fs::read_dir("/proc") else {
+            return false;
+        };
+        let own_pid = std::process::id();
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(pid) = name.to_str().and_then(|s| s.parse::<u32>().ok()) else {
+                continue;
+            };
+            if pid == own_pid {
+                continue;
+            }
+            let Ok(fds) = std::fs::read_dir(entry.path().join("fd")) else {
+                continue;
+            };
+            for fd in fds.flatten() {
+                let Ok(target) = std::fs::read_link(fd.path()) else {
+                    continue;
+                };
+                if target.to_string_lossy().starts_with(prefix) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    (
+        pactl_capture_active()
+            || process_uses_device("/dev/snd/pcm")
+            || process_uses_device("/dev/dsp"),
+        process_uses_device("/dev/video"),
+    )
+}
+
+#[cfg(all(not(windows), not(target_os = "linux")))]
+fn detect_privacy_activity() -> (bool, bool) {
+    (false, false)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn parse_pactl_capture(text: &str) -> bool {
+    text.lines()
+        .any(|line| line.trim().eq_ignore_ascii_case("State: RUNNING"))
+}
+
 #[cfg(windows)]
 mod imp {
     use std::collections::HashMap;
@@ -293,7 +482,10 @@ mod imp {
     use windows::Win32::System::Threading::GetSystemTimes;
     use windows::core::w;
 
-    use super::{GpuSample, SystemMetrics, compute_cpu_delta, parse_nvidia_smi_csv};
+    use super::{
+        GpuSample, SystemMetrics, cached_privacy, compute_cpu_delta, detect_privacy_activity,
+        parse_nvidia_smi_csv,
+    };
     use crate::battery::read_battery;
 
     const IF_TYPE_SOFTWARE_LOOPBACK: u32 = 24;
@@ -721,6 +913,7 @@ mod imp {
         fps_tracker: super::FpsTracker,
         last_game_pid: Option<u32>,
         prev_dwm_sample: Option<(DwmTimingSample, Instant)>,
+        privacy_cache: Option<(Instant, bool, bool)>,
         cpu_brand: String,
         cpu_cores: u16,
         cpu_threads: u16,
@@ -862,6 +1055,7 @@ mod imp {
                 fps_tracker: super::FpsTracker::default(),
                 last_game_pid: None,
                 prev_dwm_sample: None,
+                privacy_cache: None,
                 cpu_brand,
                 cpu_cores,
                 cpu_threads,
@@ -1112,6 +1306,8 @@ mod imp {
                 self.fps_tracker.reset();
             }
 
+            let (mic_active, camera_active) =
+                cached_privacy(&mut self.privacy_cache, detect_privacy_activity);
             SystemMetrics {
                 cpu_pct,
                 cpu_temp_c,
@@ -1130,6 +1326,8 @@ mod imp {
                 net_down_bps,
                 net_up_bps,
                 battery: read_battery(),
+                mic_active,
+                camera_active,
                 os_name: "Windows".to_owned(),
                 cpu_brand: self.cpu_brand.clone(),
                 cpu_cores: self.cpu_cores,
@@ -1158,7 +1356,10 @@ mod imp {
     use std::sync::{Arc, Mutex, OnceLock};
     use std::time::{Duration, Instant};
 
-    use super::{FpsTracker, GpuSample, SystemMetrics, compute_cpu_delta, parse_nvidia_smi_csv};
+    use super::{
+        FpsTracker, GpuSample, SystemMetrics, cached_privacy, compute_cpu_delta,
+        detect_privacy_activity, parse_nvidia_smi_csv,
+    };
     use crate::battery::read_battery;
 
     struct LinuxDamageWatcher {
@@ -1252,6 +1453,7 @@ mod imp {
         cpu_temp_sensor: Option<(Instant, Option<PathBuf>)>,
         gpu_cache: Option<(Instant, GpuSample)>,
         damage_watcher: Option<LinuxDamageWatcher>,
+        privacy_cache: Option<(Instant, bool, bool)>,
         cpu_brand: String,
         cpu_cores: u16,
         cpu_threads: u16,
@@ -1325,6 +1527,7 @@ mod imp {
                 cpu_temp_sensor: None,
                 gpu_cache: None,
                 damage_watcher: None,
+                privacy_cache: None,
                 cpu_brand,
                 cpu_cores,
                 cpu_threads,
@@ -1332,8 +1535,12 @@ mod imp {
         }
 
         pub fn sample(&mut self, collect_disk: bool, collect_net: bool) -> SystemMetrics {
+            let (mic_active, camera_active) =
+                cached_privacy(&mut self.privacy_cache, detect_privacy_activity);
             let mut out = SystemMetrics {
                 battery: read_battery(),
+                mic_active,
+                camera_active,
                 os_name: "Linux".to_owned(),
                 cpu_brand: self.cpu_brand.clone(),
                 cpu_cores: self.cpu_cores,
@@ -2169,6 +2376,16 @@ mod tests {
         assert_eq!(format_speed_bps(2_621_440), "2.5M");
         assert_eq!(format_vram_mb(512.0, Some(1024.0)), "0.5/1.0G");
         assert_eq!(format_vram_mb(420.0, Some(512.0)), "420/512M");
+    }
+
+    #[test]
+    fn pactl_capture_detection_only_counts_running_sources() {
+        assert!(parse_pactl_capture(
+            "Source Output #7\n\tState: RUNNING\n\tapplication.name = \"Discord\"\n"
+        ));
+        assert!(!parse_pactl_capture(
+            "Source Output #8\n\tState: CORKED\n\tapplication.name = \"Firefox\"\n"
+        ));
     }
 
     #[test]

@@ -38,10 +38,10 @@ use crate::battery::BatteryAlertTracker;
 use crate::calendar::{
     CalendarCommand, CalendarEvent, format_countdown, format_local_time, upcoming_events,
 };
-use crate::clock::format_clock;
+use crate::clock::format_clock_with_date;
 use crate::config::{
-    BackgroundMaterial, Config, IdleDisplayMode, KaraokeAnimation, KaraokeLyricMode, LyricLayout,
-    SliderShape, TextAlign, ThemeMode,
+    BackgroundMaterial, Config, IdleDisplayMode, IdlePillIcon, KaraokeAnimation, KaraokeLyricMode,
+    LyricLayout, SliderShape, TextAlign, ThemeMode,
 };
 use crate::controls::{ControlsCommand, SystemControlsSnapshot};
 use crate::game_guide::{
@@ -417,7 +417,7 @@ pub struct IslandApp {
     system_metrics: SystemMetrics,
     battery_alerts: BatteryAlertTracker,
     clock_auto_width: Option<f32>,
-    clock_width_cache: Option<(String, bool, f32)>,
+    clock_width_cache: Option<(String, bool, f32, f32)>,
     music_scroll_focus_key: Option<(String, String, usize)>,
     bold_fonts_loaded: bool,
     mascot_eye_offset: Vec2,
@@ -512,6 +512,7 @@ impl IslandApp {
                     tz_opt.as_deref(),
                     config.scale,
                     config.show_idle_mascot,
+                    config.idle_mascot_gap,
                 )
             }
             _ => config.idle_width * config.scale,
@@ -936,7 +937,13 @@ impl IslandApp {
         let h = if with_mascot { 34.0 } else { 30.0 };
         let w = self.clock_auto_width.unwrap_or_else(|| {
             let (time_str, tz_opt) = clock_display_parts(&self.config);
-            estimate_clock_pill_width(&time_str, tz_opt.as_deref(), s, with_mascot)
+            estimate_clock_pill_width(
+                &time_str,
+                tz_opt.as_deref(),
+                s,
+                with_mascot,
+                self.config.idle_mascot_gap,
+            )
         });
         Vec2::new(w, h * s)
     }
@@ -1034,6 +1041,9 @@ impl IslandApp {
                             } else {
                                 Vec2::new(self.config.idle_width.max(158.0) * s, 30.0 * s)
                             }
+                        }
+                        IdleDisplayMode::Custom => {
+                            Vec2::new(self.config.idle_width.max(120.0) * s, 30.0 * s)
                         }
                         _ => Vec2::new(self.config.idle_width * s, 30.0 * s),
                     }
@@ -2793,6 +2803,9 @@ impl IslandApp {
             && self.state.collapse_remaining_frac(now).is_some();
         let dock_animating = self.slider_dock_hover > 0.01 && self.slider_dock_hover < 0.99;
 
+        let privacy_pulse = visible
+            && !self.state.paused
+            && (self.system_metrics.mic_active || self.system_metrics.camera_active);
         let mut repaint_after = if animating
             || morphing
             || vis_animating
@@ -2802,6 +2815,7 @@ impl IslandApp {
             || tab_switching
             || gooey_animating
             || dock_animating
+            || privacy_pulse
         {
             Duration::ZERO
         } else if !visible {
@@ -2945,11 +2959,14 @@ impl IslandApp {
             let with_mascot = self.config.show_idle_mascot && !self.state.paused;
             let (time_str, tz_opt) = clock_display_parts(&self.config);
             let stable_time = stabilized_clock_measure_text(&time_str);
+            let mascot_gap = self.config.idle_mascot_gap;
             if self
                 .clock_width_cache
                 .as_ref()
-                .is_none_or(|(cached, cached_m, _)| {
-                    cached != &stable_time || *cached_m != with_mascot
+                .is_none_or(|(cached, cached_m, cached_gap, _)| {
+                    cached != &stable_time
+                        || *cached_m != with_mascot
+                        || (*cached_gap - mascot_gap).abs() > 0.05
                 })
             {
                 // Width changes at most once per displayed second; avoid re-laying out the
@@ -2963,7 +2980,7 @@ impl IslandApp {
                 );
                 let text_w = ui.painter().layout_job(job).size().x;
                 let lead_and_gap = if with_mascot {
-                    (20.0 * s) + (7.0 * s)
+                    (20.0 * s) + (mascot_gap.max(0.0) * s)
                 } else {
                     (4.2 * s) * 4.0
                 };
@@ -2971,12 +2988,12 @@ impl IslandApp {
                 let measured = (lead_and_gap + text_w + chrome_and_pad)
                     .ceil()
                     .max(96.0 * s);
-                self.clock_width_cache = Some((stable_time, with_mascot, measured));
+                self.clock_width_cache = Some((stable_time, with_mascot, mascot_gap, measured));
             }
             let measured = self
                 .clock_width_cache
                 .as_ref()
-                .map(|(_, _, w)| *w)
+                .map(|(_, _, _, w)| *w)
                 .unwrap_or(96.0 * s);
             if self
                 .clock_auto_width
@@ -3223,6 +3240,7 @@ impl IslandApp {
                                 IslandVisualState::Idle => self.render_idle(ui, &ctx, now),
                             }
                         });
+                        self.paint_privacy_indicator(ui.painter(), card_rect, now);
                     }
                 });
         }
@@ -3759,6 +3777,10 @@ impl IslandApp {
                 self.render_idle_battery_pill(ui, accent, text_col, muted, align, s);
                 return;
             }
+            IdleDisplayMode::Custom => {
+                self.render_idle_custom_pill(ui, accent, text_col, s);
+                return;
+            }
             IdleDisplayMode::System => {
                 let m = &self.system_metrics;
                 let fps_mode = self.config.system_pill_show_fps_in_games && m.game_active;
@@ -3887,6 +3909,7 @@ impl IslandApp {
             render_mascot_label(
                 ui,
                 19.0 * s,
+                self.config.idle_mascot_gap * s,
                 self.mascot_eye_offset,
                 self.mascot_eye_open,
                 music.is_some().then(|| mascot_glow_color(accent, text_col)),
@@ -4034,6 +4057,7 @@ impl IslandApp {
             render_mascot_label(
                 ui,
                 20.0 * s,
+                self.config.idle_mascot_gap * s,
                 self.mascot_eye_offset,
                 self.mascot_eye_open,
                 music.is_some().then(|| mascot_glow_color(accent, text_col)),
@@ -4044,6 +4068,98 @@ impl IslandApp {
             );
         } else {
             render_dot_label(ui, dot_color, 4.2 * s, job, egui::Align::Center);
+        }
+    }
+
+    fn render_idle_custom_pill(
+        &self,
+        ui: &mut egui::Ui,
+        accent: Color32,
+        text_col: Color32,
+        s: f32,
+    ) {
+        let label = if self.config.idle_custom_text.trim().is_empty() {
+            "Liebert"
+        } else {
+            self.config.idle_custom_text.trim()
+        };
+        let galley =
+            ui.painter()
+                .layout_no_wrap(label.to_owned(), FontId::proportional(11.0 * s), text_col);
+        let icon_sz = 14.0 * s;
+        let gap = 7.0 * s;
+        let total_w = icon_sz + gap + galley.size().x;
+        let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+        let start_x = aligned_galley_x(rect.left(), rect.width(), total_w, egui::Align::Center);
+        let cy = rect.center().y;
+        paint_icon(
+            ui.painter(),
+            Rect::from_center_size(Pos2::new(start_x + icon_sz * 0.5, cy), Vec2::splat(icon_sz)),
+            idle_pill_icon_kind(self.config.idle_custom_icon),
+            accent,
+        );
+        ui.painter().galley(
+            Pos2::new(start_x + icon_sz + gap, cy - galley.size().y * 0.5),
+            galley,
+            Color32::TRANSPARENT,
+        );
+    }
+
+    fn paint_privacy_indicator(&self, painter: &egui::Painter, card_rect: Rect, _now: Instant) {
+        let mic = self.system_metrics.mic_active;
+        let cam = self.system_metrics.camera_active;
+        if (!mic && !cam) || self.state.paused {
+            return;
+        }
+        let s = self.config.scale;
+        let t = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs_f32();
+        let pulse = 0.72 + 0.28 * ((t * 4.8).sin() * 0.5 + 0.5);
+        let r = 4.6 * s;
+        let gap = 4.0 * s;
+        let (mut x, y) = match self.state.visual {
+            IslandVisualState::Expanded => (
+                card_rect.right() - 56.0 * s - if mic && cam { r * 2.0 + gap } else { 0.0 },
+                card_rect.top() + 13.0 * s,
+            ),
+            _ => (
+                card_rect.right()
+                    - 8.0 * s
+                    - r * 2.0
+                    - if mic && cam { r * 2.0 + gap } else { 0.0 },
+                card_rect.center().y,
+            ),
+        };
+        if mic {
+            let rect = Rect::from_center_size(Pos2::new(x + r, y), Vec2::splat(r * 2.0));
+            painter.circle_filled(
+                rect.center(),
+                r * 1.5,
+                scale_color_alpha(Color32::from_rgb(255, 110, 110), 0.16 * pulse),
+            );
+            paint_icon(
+                painter,
+                rect.shrink(1.2 * s),
+                IconKind::Microphone,
+                scale_color_alpha(Color32::from_rgb(255, 122, 122), pulse),
+            );
+            x += r * 2.0 + gap;
+        }
+        if cam {
+            let rect = Rect::from_center_size(Pos2::new(x + r, y), Vec2::splat(r * 2.0));
+            painter.circle_filled(
+                rect.center(),
+                r * 1.5,
+                scale_color_alpha(Color32::from_rgb(120, 210, 255), 0.16 * pulse),
+            );
+            paint_icon(
+                painter,
+                rect.shrink(1.2 * s),
+                IconKind::Camera,
+                scale_color_alpha(Color32::from_rgb(120, 210, 255), pulse),
+            );
         }
     }
 
@@ -4693,6 +4809,18 @@ impl IslandApp {
                     ui_bold_font(11.5 * s),
                     text_col,
                 );
+                if self.active_tab != IslandTab::Overview {
+                    let (time_str, date_str, _) = clock_display_parts_with_date(&self.config);
+                    paint_expanded_header_clock(
+                        ui.painter(),
+                        hdr_rect,
+                        &time_str,
+                        &date_str,
+                        text_col,
+                        muted,
+                        s,
+                    );
+                }
                 let gear_sz = Vec2::splat(24.0 * s);
                 let gear_rect = Rect::from_center_size(
                     Pos2::new(hdr_rect.right() - gear_sz.x * 0.5, hdr_rect.center().y),
@@ -12017,14 +12145,63 @@ impl IslandApp {
 }
 
 fn clock_display_parts(config: &Config) -> (String, Option<String>) {
-    let (time_str, tz_label) = format_clock(
+    let (time_str, _, tz_opt) = clock_display_parts_with_date(config);
+    (time_str, tz_opt)
+}
+
+fn clock_display_parts_with_date(config: &Config) -> (String, String, Option<String>) {
+    let (time_str, date_str, tz_label) = format_clock_with_date(
         chrono::Utc::now(),
         &config.clock_timezone,
         config.clock_24h,
         config.clock_show_seconds,
     );
     let show_tz = !config.clock_timezone.eq_ignore_ascii_case("local") && !tz_label.is_empty();
-    (time_str, show_tz.then_some(tz_label))
+    (time_str, date_str, show_tz.then_some(tz_label))
+}
+
+fn paint_expanded_header_clock(
+    painter: &egui::Painter,
+    hdr_rect: Rect,
+    time_str: &str,
+    date_str: &str,
+    text_col: Color32,
+    muted: Color32,
+    scale: f32,
+) {
+    let mut job = LayoutJob::default();
+    job.append(
+        time_str,
+        0.0,
+        TextFormat {
+            font_id: ui_bold_font(10.0 * scale),
+            color: text_col,
+            valign: egui::Align::Center,
+            ..Default::default()
+        },
+    );
+    job.append(
+        &format!("  {date_str}"),
+        0.0,
+        TextFormat {
+            font_id: FontId::proportional(8.8 * scale),
+            color: muted,
+            valign: egui::Align::Center,
+            ..Default::default()
+        },
+    );
+    let galley = painter.layout_job(job);
+    let max_w = (hdr_rect.width() * 0.5 - 52.0 * scale).max(70.0 * scale);
+    if galley.size().x <= max_w {
+        painter.galley(
+            Pos2::new(
+                hdr_rect.left() + 2.0 * scale,
+                hdr_rect.center().y - galley.size().y * 0.5,
+            ),
+            galley,
+            Color32::TRANSPARENT,
+        );
+    }
 }
 
 fn stabilized_clock_measure_text(time_str: &str) -> String {
@@ -12077,9 +12254,10 @@ fn estimate_clock_pill_width(
     tz_label: Option<&str>,
     scale: f32,
     with_mascot: bool,
+    mascot_gap: f32,
 ) -> f32 {
     let lead_and_gap = if with_mascot {
-        27.0 * scale
+        (20.0 + mascot_gap.max(0.0)) * scale
     } else {
         16.8 * scale
     };
@@ -14891,6 +15069,7 @@ fn hash_notif_icon(app_name: &str, rgba: &[u8]) -> u64 {
 fn render_mascot_label(
     ui: &mut egui::Ui,
     mascot_size: f32,
+    gap: f32,
     eye_offset: Vec2,
     eye_open: f32,
     glow_color: Option<Color32>,
@@ -14901,7 +15080,7 @@ fn render_mascot_label(
 ) {
     let galley = ui.painter().layout_job(job);
     let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
-    let gap = (mascot_size * 0.35).max(5.0);
+    let gap = gap.max(0.0);
     let total_w = mascot_size + gap + galley.size().x;
     let start_x = aligned_galley_x(rect.left(), rect.width(), total_w, align);
     let cy = rect.center().y;
@@ -14934,6 +15113,29 @@ fn render_mascot_label(
         galley,
         Color32::TRANSPARENT,
     );
+}
+
+fn idle_pill_icon_kind(icon: IdlePillIcon) -> IconKind {
+    match icon {
+        IdlePillIcon::Spark => IconKind::Spark,
+        IdlePillIcon::Clock => IconKind::Clock,
+        IdlePillIcon::Battery => IconKind::Battery,
+        IdlePillIcon::Cpu => IconKind::Cpu,
+        IdlePillIcon::Gpu => IconKind::Gpu,
+        IdlePillIcon::MusicNote => IconKind::MusicNote,
+        IdlePillIcon::Calendar => IconKind::Calendar,
+        IdlePillIcon::Timer => IconKind::Timer,
+        IdlePillIcon::Microphone => IconKind::Microphone,
+        IdlePillIcon::Camera => IconKind::Camera,
+        IdlePillIcon::Heart => IconKind::Heart,
+        IdlePillIcon::Star => IconKind::Star,
+        IdlePillIcon::Bolt => IconKind::Bolt,
+        IdlePillIcon::Flame => IconKind::Flame,
+        IdlePillIcon::Leaf => IconKind::Leaf,
+        IdlePillIcon::Crown => IconKind::Crown,
+        IdlePillIcon::Monitor => IconKind::Monitor,
+        IdlePillIcon::Gamepad => IconKind::Gamepad,
+    }
 }
 
 fn scale_color_alpha(color: Color32, alpha: f32) -> Color32 {
@@ -15903,10 +16105,10 @@ mod tests {
 
     #[test]
     fn clock_width_scales_automatically_and_stabilizes_digits() {
-        let short = estimate_clock_pill_width("12:34", None, 1.0, false);
-        let secs = estimate_clock_pill_width("12:34:56", None, 1.0, false);
-        let full_tz = estimate_clock_pill_width("11:34:56 PM", Some("WIB"), 1.0, false);
-        let with_mascot = estimate_clock_pill_width("12:34", None, 1.0, true);
+        let short = estimate_clock_pill_width("12:34", None, 1.0, false, 7.0);
+        let secs = estimate_clock_pill_width("12:34:56", None, 1.0, false, 7.0);
+        let full_tz = estimate_clock_pill_width("11:34:56 PM", Some("WIB"), 1.0, false, 7.0);
+        let with_mascot = estimate_clock_pill_width("12:34", None, 1.0, true, 7.0);
         assert!(
             secs > short,
             "seconds should widen clock pill ({secs} <= {short})"

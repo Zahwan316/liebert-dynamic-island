@@ -594,3 +594,14 @@ Log *Architecture Decision Records (ADR)* untuk proyek [[00 - Dashboard Proyek]]
   4. **Storage Linux (`src/sysmon.rs`):** `df -P -k` tanpa argumen path, diagregasi untuk semua filesystem nyata (skip pseudo), cache 10 detik dipertahankan; unit test memakai output `df` tiruan.
   5. **RAM:** Hash album art dihitung sekali per sidik jari murah (`album_art_fingerprint`/`album_art_hash`) dan lebar clock di-cache per detik. Tidak ada perubahan renderer Settings pada rilis ini.
 - **Konsekuensi:** `cargo test` **72 passed**, `cargo clippy --all-targets -- -D warnings` bersih, clippy Windows-target bersih (container Docker `rust:slim` + `gcc-mingw-w64-x86-64` + `nsis`), AppImage/tar.gz + installer/zip v0.1.8 dibangun. **Target `< 10 MB` tidak tercapai**: overlay Wayland/`--demo` `VmRSS 63,1 MB` / `Pss 59,0 MB` (RssAnon `46,1 MB`, RssFile `16,6 MB`); jendela Settings masih `102,8 MB` pada host NVIDIA, dan RSS Windows tidak terukur dari host Linux. Utang teknis tetap terbuka: untuk mencapai `< 10 MB` perlu renderer CPU tanpa `egui`/GL pada overlay dan Settings, bukan sekadar cache per-frame. Lihat [[01 - Arsitektur & Spesifikasi]], [[02 - Daftar Tugas & Backlog]], dan [[04 - Changelog & Dev Log]].
+
+
+## ADR-055: Custom Idle/Mascot Gap/Privacy Indicator & Limitasi Inline Browser (`v0.4.8`)
+- **Tanggal:** 2026-12-05
+- **Status:** Accepted (sebagian blocked)
+- **Konteks:** Pengguna meminta header jam+tanggal non-Overview, jarak mascot-clock dapat diatur, mode idle custom (ikon+teks), indikator mic/camera aktif ber-pulse, dan browser Game Guide inline di dalam card Expanded (tanpa jendela eksternal).
+- **Keputusan:**
+  1. **Header/Idle/Gap:** `format_clock_with_date()` dipakai untuk header tab non-Overview; `IdleDisplayMode::Custom` + `IdlePillIcon` + `idle_custom_text` + `idle_mascot_gap` ditambah di config/UI/settings dengan badge `NEW`.
+  2. **Privacy Indicator:** `SystemMetrics` mendapat `mic_active`/`camera_active` best-effort (Windows ConsentStore `LastUsedTimeStart/Stop`; Linux `pactl list source-outputs`/`/proc/*/fd` untuk device audio/video) dengan cache ~1.8s; UI menggambar indikator pulse kecil.
+  3. **Inline Browser:** Tidak diimplementasikan sebagai WebView/iframe nyata. Stack saat ini `eframe/egui_glow` + layer-shell Wayland tidak memiliki host WebView2/WebKit child yang aman/lintas-platform; path docked Chromium/Edge `--app=` yang ada dipertahankan.
+- **Konsekuensi:** Fitur header/custom/gap/privacy indicator tersedia lintas Windows/Linux (runtime Windows perlu verifikasi perangkat). Embedding browser nyata butuh arsitektur baru (WebView2 HWND child di Windows / solusi compositor-specific di Wayland) dan dicatat sebagai utang teknis.

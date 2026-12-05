@@ -16,10 +16,11 @@ pub enum IdleDisplayMode {
     System,
     Battery,
     Minimal,
+    Custom,
 }
 
 impl IdleDisplayMode {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Auto,
         Self::Mascot,
         Self::Clock,
@@ -29,6 +30,7 @@ impl IdleDisplayMode {
         Self::System,
         Self::Battery,
         Self::Minimal,
+        Self::Custom,
     ];
 
     pub fn label(self) -> &'static str {
@@ -42,6 +44,76 @@ impl IdleDisplayMode {
             Self::System => "System & FPS Monitor",
             Self::Battery => "Battery",
             Self::Minimal => "Minimal Dot",
+            Self::Custom => "Custom Icon & Label",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum IdlePillIcon {
+    #[default]
+    Spark,
+    Clock,
+    Battery,
+    Cpu,
+    Gpu,
+    MusicNote,
+    Calendar,
+    Timer,
+    Microphone,
+    Camera,
+    Heart,
+    Star,
+    Bolt,
+    Flame,
+    Leaf,
+    Crown,
+    Monitor,
+    Gamepad,
+}
+
+impl IdlePillIcon {
+    pub const ALL: [Self; 18] = [
+        Self::Spark,
+        Self::Clock,
+        Self::Battery,
+        Self::Cpu,
+        Self::Gpu,
+        Self::MusicNote,
+        Self::Calendar,
+        Self::Timer,
+        Self::Microphone,
+        Self::Camera,
+        Self::Heart,
+        Self::Star,
+        Self::Bolt,
+        Self::Flame,
+        Self::Leaf,
+        Self::Crown,
+        Self::Monitor,
+        Self::Gamepad,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Spark => "Spark",
+            Self::Clock => "Clock",
+            Self::Battery => "Battery",
+            Self::Cpu => "CPU",
+            Self::Gpu => "GPU",
+            Self::MusicNote => "Music",
+            Self::Calendar => "Calendar",
+            Self::Timer => "Timer",
+            Self::Microphone => "Microphone",
+            Self::Camera => "Camera",
+            Self::Heart => "Heart",
+            Self::Star => "Star",
+            Self::Bolt => "Bolt",
+            Self::Flame => "Flame",
+            Self::Leaf => "Leaf",
+            Self::Crown => "Crown",
+            Self::Monitor => "Monitor",
+            Self::Gamepad => "Gamepad",
         }
     }
 }
@@ -264,7 +336,10 @@ pub struct Config {
     pub idle_display: IdleDisplayMode,
     pub system_pill_show_fps_in_games: bool,
     pub show_idle_mascot: bool,
+    pub idle_mascot_gap: f32,
     pub swap_pill_mascot_cover: bool,
+    pub idle_custom_text: String,
+    pub idle_custom_icon: IdlePillIcon,
     pub clock_timezone: String,
     pub clock_24h: bool,
     pub clock_show_seconds: bool,
@@ -357,7 +432,10 @@ impl Default for Config {
             idle_display: IdleDisplayMode::Auto,
             system_pill_show_fps_in_games: true,
             show_idle_mascot: true,
+            idle_mascot_gap: 7.0,
             swap_pill_mascot_cover: false,
+            idle_custom_text: "Liebert".to_owned(),
+            idle_custom_icon: IdlePillIcon::Spark,
             clock_timezone: "Local".to_owned(),
             clock_24h: true,
             clock_show_seconds: false,
@@ -1118,7 +1196,12 @@ mod tests {
         assert!(!cfg.fullscreen_peek);
         assert_eq!(cfg.idle_display, IdleDisplayMode::Auto);
         assert!(cfg.show_idle_mascot);
+        assert_eq!(cfg.idle_mascot_gap, 7.0);
+        assert_eq!(cfg.idle_custom_text, "Liebert");
+        assert_eq!(cfg.idle_custom_icon, IdlePillIcon::Spark);
         assert!(!cfg.swap_pill_mascot_cover);
+        assert_eq!(IdleDisplayMode::ALL.len(), 10);
+        assert_eq!(IdlePillIcon::ALL.len(), 18);
         assert_eq!(cfg.background_material, BackgroundMaterial::Solid);
         assert_eq!(cfg.clock_timezone, "Local");
         assert!(cfg.show_notifications && cfg.show_lyrics && cfg.show_todo && cfg.show_calendar);
@@ -1171,7 +1254,10 @@ mod tests {
             lyric_offset_ms: -450,
             idle_display: IdleDisplayMode::Mascot,
             show_idle_mascot: false,
+            idle_mascot_gap: 11.5,
             swap_pill_mascot_cover: true,
+            idle_custom_text: "Focus".to_owned(),
+            idle_custom_icon: IdlePillIcon::Bolt,
             background_material: BackgroundMaterial::Glassmorphism,
             clock_timezone: "Asia/Jakarta".to_owned(),
             clock_24h: false,
@@ -1203,6 +1289,9 @@ mod tests {
         assert_eq!(parsed.collapse_timeout_secs, 7);
         assert_eq!(parsed.scale, 1.0);
         assert!(parsed.show_idle_mascot);
+        assert_eq!(parsed.idle_mascot_gap, 7.0);
+        assert_eq!(parsed.idle_custom_text, "Liebert");
+        assert_eq!(parsed.idle_custom_icon, IdlePillIcon::Spark);
         assert_eq!(parsed.background_material, BackgroundMaterial::Solid);
         assert_eq!(parsed.text_align, TextAlign::Left);
         assert_eq!(parsed.bg_color, Config::default().bg_color);

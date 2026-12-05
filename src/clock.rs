@@ -1,28 +1,45 @@
 use chrono::{DateTime, Local, Timelike, Utc};
 
+#[allow(dead_code)]
 pub fn format_clock(
     now_utc: DateTime<Utc>,
     tz_name: &str,
     use_24h: bool,
     show_seconds: bool,
 ) -> (String, String) {
+    let (time_str, _date_str, tz_label) =
+        format_clock_with_date(now_utc, tz_name, use_24h, show_seconds);
+    (time_str, tz_label)
+}
+
+pub fn format_clock_with_date(
+    now_utc: DateTime<Utc>,
+    tz_name: &str,
+    use_24h: bool,
+    show_seconds: bool,
+) -> (String, String, String) {
     let trimmed = tz_name.trim();
     if !trimmed.eq_ignore_ascii_case("local")
         && let Some((off, label)) = crate::tz::resolve_timezone_at(trimmed, now_utc.timestamp())
     {
         let dt = now_utc.with_timezone(&off);
-        let time_str = format_hms(dt.hour(), dt.minute(), dt.second(), use_24h, show_seconds);
-        let tz_label = if label.is_empty() {
-            "UTC".to_owned()
-        } else {
-            label
-        };
-        return (time_str, tz_label);
+        return (
+            format_hms(dt.hour(), dt.minute(), dt.second(), use_24h, show_seconds),
+            dt.format("%a, %b %-d").to_string(),
+            if label.is_empty() {
+                "UTC".to_owned()
+            } else {
+                label
+            },
+        );
     }
 
     let dt = now_utc.with_timezone(&Local);
-    let time_str = format_hms(dt.hour(), dt.minute(), dt.second(), use_24h, show_seconds);
-    (time_str, "Local".to_owned())
+    (
+        format_hms(dt.hour(), dt.minute(), dt.second(), use_24h, show_seconds),
+        dt.format("%a, %b %-d").to_string(),
+        "Local".to_owned(),
+    )
 }
 
 fn format_hms(hour: u32, min: u32, sec: u32, use_24h: bool, show_seconds: bool) -> String {
@@ -65,6 +82,15 @@ mod tests {
 
         let (t12, _) = format_clock(utc_dt, "UTC", false, true);
         assert_eq!(t12, "03:05:09 PM");
+    }
+
+    #[test]
+    fn formats_date_in_selected_timezone() {
+        let utc_dt = Utc.with_ymd_and_hms(2026, 11, 25, 15, 5, 9).unwrap();
+        let (time, date, tz) = format_clock_with_date(utc_dt, "Asia/Jakarta", true, false);
+        assert_eq!(time, "22:05");
+        assert_eq!(date, "Wed, Nov 25");
+        assert_eq!(tz, "WIB");
     }
 
     #[test]
