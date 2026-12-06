@@ -38,6 +38,7 @@ pub enum ExtraScript {
     Emoji,
     Symbols,
     Thai,
+    Arabic,
 }
 
 /// Tunes glibc allocator arenas & trims pages on Linux to minimize background RAM footprint.
@@ -247,12 +248,13 @@ pub fn extra_fallback_fonts_for(script: ExtraScript) -> Vec<FontFileSpec> {
             ExtraScript::Emoji => ("win_segoe_ui_emoji", r"C:\Windows\Fonts\seguiemj.ttf"),
             ExtraScript::Symbols => ("win_segoe_ui_symbol", r"C:\Windows\Fonts\seguisym.ttf"),
             ExtraScript::Thai => ("win_leelawadee_ui", r"C:\Windows\Fonts\LeelawUI.ttf"),
+            ExtraScript::Arabic => ("win_tahoma_arabic", r"C:\Windows\Fonts\tahoma.ttf"),
         };
         if Path::new(path).is_file() {
             vec![FontFileSpec {
                 name: name.to_owned(),
                 path: path.to_owned(),
-                family: FontFamilyTarget::Proportional,
+                family: FontFamilyTarget::All,
                 face_indices: &[0],
             }]
         } else {
@@ -266,12 +268,14 @@ pub fn extra_fallback_fonts_for(script: ExtraScript) -> Vec<FontFileSpec> {
             ExtraScript::Emoji => (
                 "linux_emoji",
                 &[
+                    "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
+                    "/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf",
+                    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                    "/usr/share/fonts/TTF/DejaVuSans.ttf",
                     "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
                     "/usr/share/fonts/noto/NotoColorEmoji.ttf",
-                    "/usr/share/fonts/noto-emoji/NotoColorEmoji.ttf",
-                    "/usr/share/fonts/google-noto-emoji/NotoColorEmoji.ttf",
                 ],
-                "emoji",
+                "Noto Sans Symbols2",
             ),
             ExtraScript::Symbols => (
                 "linux_symbols",
@@ -279,6 +283,7 @@ pub fn extra_fallback_fonts_for(script: ExtraScript) -> Vec<FontFileSpec> {
                     "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
                     "/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf",
                     "/usr/share/fonts/truetype/noto/NotoSansSymbols-Regular.ttf",
+                    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
                 ],
                 "Noto Sans Symbols2",
             ),
@@ -292,12 +297,22 @@ pub fn extra_fallback_fonts_for(script: ExtraScript) -> Vec<FontFileSpec> {
                 ],
                 "Noto Sans Thai",
             ),
+            ExtraScript::Arabic => (
+                "linux_arabic",
+                &[
+                    "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
+                    "/usr/share/fonts/noto/NotoSansArabic-Regular.ttf",
+                    "/usr/share/fonts/truetype/noto/NotoNaskhArabic-Regular.ttf",
+                    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                ],
+                "Noto Sans Arabic",
+            ),
         };
         if let Some(path) = first_existing_path(candidates).or_else(|| fc_match_file(pattern)) {
             vec![FontFileSpec {
                 name: name.to_owned(),
                 path,
-                family: FontFamilyTarget::Proportional,
+                family: FontFamilyTarget::All,
                 face_indices: &[0],
             }]
         } else {

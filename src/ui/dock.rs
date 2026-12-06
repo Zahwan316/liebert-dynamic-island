@@ -101,9 +101,12 @@ pub struct DockRuntimeState {
     pub last_preview_slot: Option<usize>,
     pub dock_menu_open: bool,
     pub dock_menu_anchor_x: f32,
+    pub dock_menu_anim: f32,
     pub auto_hide_reveal: f32,
     pub auto_hide_leave_since: Option<Instant>,
     pub context_menu: Option<DockContextMenu>,
+    pub closing_context_menu: Option<DockContextMenu>,
+    pub ctx_menu_anim: f32,
     pub taskbar_synced: bool,
     icon_cache: HashMap<String, Option<egui::TextureHandle>>,
     preview_cache: Option<(String, Instant, egui::TextureHandle)>,
@@ -1446,66 +1449,90 @@ pub fn render_dock_bar(
     if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
         close_dock_menu = true;
     }
-    if state.dock_menu_open {
+    let dt_menu = ui.input(|i| i.unstable_dt).clamp(0.004, 0.05);
+    let target_dock_menu = if state.dock_menu_open { 1.0 } else { 0.0 };
+    if (state.dock_menu_anim - target_dock_menu).abs() > 0.01 {
+        let step = (dt_menu * 8.0).min(1.0);
+        state.dock_menu_anim += (target_dock_menu - state.dock_menu_anim) * step;
+        ui.ctx().request_repaint();
+    } else {
+        state.dock_menu_anim = target_dock_menu;
+    }
+    if state.dock_menu_open || state.dock_menu_anim > 0.02 {
+        let t = state.dock_menu_anim.clamp(0.0, 1.0);
+        let ease = 1.0 - (1.0 - t).powi(3);
         let menu_w = 188.0;
         let menu_h = 148.0;
         let mx = (state.dock_menu_anchor_x - menu_w * 0.5).clamp(
             canvas.left() + 4.0,
             (canvas.right() - menu_w - 4.0).max(canvas.left() + 4.0),
         );
-        let my = (bar_rect.top() - menu_h - 6.0).max(canvas.top() + 2.0);
+        let my_base = (bar_rect.top() - menu_h - 6.0).max(canvas.top() + 2.0);
+        let my = my_base + (1.0 - ease) * 8.0;
         let menu_rect = Rect::from_min_size(Pos2::new(mx, my), Vec2::new(menu_w, menu_h));
-        state.last_menu_rect = Some(menu_rect);
+        if state.dock_menu_open {
+            state.last_menu_rect = Some(menu_rect);
+        }
+        let fade = |c: Color32| -> Color32 {
+            Color32::from_rgba_unmultiplied(
+                c.r(),
+                c.g(),
+                c.b(),
+                ((c.a() as f32) * ease).round().clamp(0.0, 255.0) as u8,
+            )
+        };
         ui.painter()
-            .rect_filled(menu_rect, CornerRadius::same(12), pal.popup_fill);
+            .rect_filled(menu_rect, CornerRadius::same(12), fade(pal.popup_fill));
         ui.painter().rect_stroke(
             menu_rect,
             CornerRadius::same(12),
-            Stroke::new(1.0, pal.inner_border),
+            Stroke::new(1.0, fade(pal.inner_border)),
             egui::StrokeKind::Inside,
         );
         let inner = menu_rect.shrink(6.0);
-        ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
-            ui.set_clip_rect(inner);
-            ui.spacing_mut().item_spacing.y = 2.0;
-            if dock_menu_item_with_icon(ui, IconKind::Cpu, "Task Manager", pal.text, pal.glass_sheen) {
-                action.open_task_manager = true;
+        if state.dock_menu_open {
+            ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+                ui.set_clip_rect(inner);
+                ui.spacing_mut().item_spacing.y = 2.0;
+                if dock_menu_item_with_icon(ui, IconKind::Cpu, "Task Manager", fade(pal.text), fade(pal.glass_sheen)) {
+                    action.open_task_manager = true;
+                    close_dock_menu = true;
+                }
+                if dock_menu_item_with_icon(ui, IconKind::Settings, "Dock Settings", fade(pal.text), fade(pal.glass_sheen)) {
+                    action.open_settings = true;
+                    close_dock_menu = true;
+                }
+                if dock_menu_item_with_icon(ui, IconKind::Home, "All Applications", fade(pal.text), fade(pal.glass_sheen)) {
+                    action.toggle_all_apps = true;
+                    close_dock_menu = true;
+                }
+                let media_lbl = if config.dock_show_media {
+                    "Hide Media Widget"
+                } else {
+                    "Show Media Widget"
+                };
+                if dock_menu_item_with_icon(ui, IconKind::MusicNote, media_lbl, fade(pal.accent), fade(pal.glass_sheen)) {
+                    config.dock_show_media = !config.dock_show_media;
+                    action.config_changed = true;
+                    close_dock_menu = true;
+                }
+                let hide_lbl = if config.dock_auto_hide {
+                    "Disable Auto-Hide"
+                } else {
+                    "Enable Auto-Hide"
+                };
+                if dock_menu_item_with_icon(ui, IconKind::Moon, hide_lbl, fade(pal.muted), fade(pal.glass_sheen)) {
+                    config.dock_auto_hide = !config.dock_auto_hide;
+                    action.config_changed = true;
+                    close_dock_menu = true;
+                }
+            });
+            if ui.input(|i| i.pointer.any_click())
+                && !ui.rect_contains_pointer(menu_rect)
+                && !bar_hovered
+            {
                 close_dock_menu = true;
             }
-            if dock_menu_item_with_icon(ui, IconKind::Settings, "Dock Settings", pal.text, pal.glass_sheen) {
-                action.open_settings = true;
-                close_dock_menu = true;
-            }
-            if dock_menu_item_with_icon(ui, IconKind::Home, "All Applications", pal.text, pal.glass_sheen) {
-                action.toggle_all_apps = true;
-                close_dock_menu = true;
-            }
-            let media_lbl = if config.dock_show_media {
-                "Hide Media Widget"
-            } else {
-                "Show Media Widget"
-            };
-            if dock_menu_item_with_icon(ui, IconKind::MusicNote, media_lbl, pal.accent, pal.glass_sheen) {
-                config.dock_show_media = !config.dock_show_media;
-                action.config_changed = true;
-                close_dock_menu = true;
-            }
-            let hide_lbl = if config.dock_auto_hide {
-                "Disable Auto-Hide"
-            } else {
-                "Enable Auto-Hide"
-            };
-            if dock_menu_item_with_icon(ui, IconKind::Moon, hide_lbl, pal.muted, pal.glass_sheen) {
-                config.dock_auto_hide = !config.dock_auto_hide;
-                action.config_changed = true;
-                close_dock_menu = true;
-            }
-        });
-        if ui.input(|i| i.pointer.any_click())
-            && !ui.rect_contains_pointer(menu_rect)
-            && !bar_hovered
-        {
-            close_dock_menu = true;
         }
     }
     if close_dock_menu {
@@ -1520,7 +1547,32 @@ pub fn render_dock_bar(
     if !state.dock_menu_open {
         state.last_menu_rect = None;
     }
-    if let Some(menu) = state.context_menu.clone() {
+    let target_ctx_menu = if state.context_menu.is_some() { 1.0 } else { 0.0 };
+    if (state.ctx_menu_anim - target_ctx_menu).abs() > 0.01 {
+        let step = (dt_menu * 8.5).min(1.0);
+        state.ctx_menu_anim += (target_ctx_menu - state.ctx_menu_anim) * step;
+        ui.ctx().request_repaint();
+    } else {
+        state.ctx_menu_anim = target_ctx_menu;
+        if state.context_menu.is_none() {
+            state.closing_context_menu = None;
+        }
+    }
+    let active_ctx_menu = state
+        .context_menu
+        .clone()
+        .or_else(|| (state.ctx_menu_anim > 0.02).then(|| state.closing_context_menu.clone()).flatten());
+    if let Some(menu) = active_ctx_menu {
+        let t = state.ctx_menu_anim.clamp(0.0, 1.0);
+        let ease = 1.0 - (1.0 - t).powi(3);
+        let fade = |c: Color32| -> Color32 {
+            Color32::from_rgba_unmultiplied(
+                c.r(),
+                c.g(),
+                c.b(),
+                ((c.a() as f32) * ease).round().clamp(0.0, 255.0) as u8,
+            )
+        };
         let menu_w = 186.0;
         let mut item_count = 1usize;
         if !menu.exec.is_empty() {
@@ -1534,85 +1586,90 @@ pub fn render_dock_bar(
             canvas.left() + 4.0,
             (canvas.right() - menu_w - 4.0).max(canvas.left() + 4.0),
         );
-        let my = (bar_rect.top() - menu_h - 6.0).max(canvas.top() + 2.0);
+        let my_base = (bar_rect.top() - menu_h - 6.0).max(canvas.top() + 2.0);
+        let my = my_base + (1.0 - ease) * 8.0;
         let menu_rect = Rect::from_min_size(Pos2::new(mx, my), Vec2::new(menu_w, menu_h));
-        state.last_menu_rect = Some(menu_rect);
+        if state.context_menu.is_some() {
+            state.last_menu_rect = Some(menu_rect);
+        }
         ui.painter()
-            .rect_filled(menu_rect, CornerRadius::same(12), pal.popup_fill);
+            .rect_filled(menu_rect, CornerRadius::same(12), fade(pal.popup_fill));
         ui.painter().rect_stroke(
             menu_rect,
             CornerRadius::same(12),
-            Stroke::new(1.0, pal.inner_border),
+            Stroke::new(1.0, fade(pal.inner_border)),
             egui::StrokeKind::Inside,
         );
 
         let inner = menu_rect.shrink(6.0);
-        ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
-            ui.set_clip_rect(inner);
-            ui.spacing_mut().item_spacing.y = 2.0;
-            if !menu.exec.is_empty()
-                && dock_menu_item_with_icon(ui, IconKind::Play, "Open / New Window", pal.text, pal.glass_sheen)
-            {
-                action.launch_exec = Some(menu.exec.clone());
-                close_menu = true;
-            }
-            if let Some(rid) = &menu.running_id
-                && dock_menu_item_with_icon(ui, IconKind::Monitor, "Focus Window", pal.text, pal.glass_sheen)
-            {
-                action.focus_window = Some(rid.clone());
-                close_menu = true;
-            }
-            let pin_label = if menu.pinned_idx.is_some() {
-                "Unpin from Dock"
-            } else {
-                "Pin to Dock"
-            };
-            if dock_menu_item_with_icon(ui, IconKind::Star, pin_label, pal.accent, pal.glass_sheen) {
-                if let Some(p_idx) = menu.pinned_idx {
-                    if p_idx < config.dock_pinned_apps.len() {
-                        config.dock_pinned_apps.remove(p_idx);
+        if state.context_menu.is_some() {
+            ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+                ui.set_clip_rect(inner);
+                ui.spacing_mut().item_spacing.y = 2.0;
+                if !menu.exec.is_empty()
+                    && dock_menu_item_with_icon(ui, IconKind::Play, "Open / New Window", fade(pal.text), fade(pal.glass_sheen))
+                {
+                    action.launch_exec = Some(menu.exec.clone());
+                    close_menu = true;
+                }
+                if let Some(rid) = &menu.running_id
+                    && dock_menu_item_with_icon(ui, IconKind::Monitor, "Focus Window", fade(pal.text), fade(pal.glass_sheen))
+                {
+                    action.focus_window = Some(rid.clone());
+                    close_menu = true;
+                }
+                let pin_label = if menu.pinned_idx.is_some() {
+                    "Unpin from Dock"
+                } else {
+                    "Pin to Dock"
+                };
+                if dock_menu_item_with_icon(ui, IconKind::Star, pin_label, fade(pal.accent), fade(pal.glass_sheen)) {
+                    if let Some(p_idx) = menu.pinned_idx {
+                        if p_idx < config.dock_pinned_apps.len() {
+                            config.dock_pinned_apps.remove(p_idx);
+                            action.config_changed = true;
+                        }
+                    } else {
+                        config.dock_pinned_apps.push(DockPinnedApp {
+                            name: menu.name.clone(),
+                            exec: menu.exec.clone(),
+                            icon_name: menu.icon_name.clone(),
+                            wm_class: menu.wm_class.clone(),
+                        });
                         action.config_changed = true;
                     }
-                } else {
-                    config.dock_pinned_apps.push(DockPinnedApp {
-                        name: menu.name.clone(),
-                        exec: menu.exec.clone(),
-                        icon_name: menu.icon_name.clone(),
-                        wm_class: menu.wm_class.clone(),
-                    });
-                    action.config_changed = true;
+                    close_menu = true;
                 }
+                if let Some(rid) = &menu.running_id {
+                    if dock_menu_item_with_icon(ui, IconKind::Close, "Close Window", fade(pal.text), fade(pal.glass_sheen)) {
+                        close_running_app(rid);
+                        state.last_running_refresh = None;
+                        close_menu = true;
+                    }
+                    if dock_menu_item_with_icon(
+                        ui,
+                        IconKind::Stop,
+                        "Force Close (Kill)",
+                        fade(Color32::from_rgb(240, 102, 108)),
+                        fade(pal.glass_sheen),
+                    ) {
+                        force_close_running_app(menu.running_pid, rid);
+                        state.last_running_refresh = None;
+                        close_menu = true;
+                    }
+                }
+            });
+
+            if ui.input(|i| i.pointer.any_click())
+                && !ui.rect_contains_pointer(menu_rect)
+                && !bar_hovered
+            {
                 close_menu = true;
             }
-            if let Some(rid) = &menu.running_id {
-                if dock_menu_item_with_icon(ui, IconKind::Close, "Close Window", pal.text, pal.glass_sheen) {
-                    close_running_app(rid);
-                    state.last_running_refresh = None;
-                    close_menu = true;
-                }
-                if dock_menu_item_with_icon(
-                    ui,
-                    IconKind::Stop,
-                    "Force Close (Kill)",
-                    Color32::from_rgb(240, 102, 108),
-                    pal.glass_sheen,
-                ) {
-                    force_close_running_app(menu.running_pid, rid);
-                    state.last_running_refresh = None;
-                    close_menu = true;
-                }
-            }
-        });
-
-        if ui.input(|i| i.pointer.any_click())
-            && !ui.rect_contains_pointer(menu_rect)
-            && !bar_hovered
-        {
-            close_menu = true;
         }
     }
     if close_menu {
-        state.context_menu = None;
+        state.closing_context_menu = state.context_menu.take();
     }
 
     // 2) Hover Window Overview Preview (bouncy Dynamic Island spring + reliable click-to-focus)
@@ -1725,15 +1782,21 @@ pub fn render_dock_bar(
                 ui.painter()
                     .rect_filled(wrect, CornerRadius::same(8), pal.glass_sheen);
             }
-            let title_short: String = win.title.chars().take(20).collect();
-            crate::ui::fonts::ensure_fallback_fonts_for_text(ui.ctx(), &title_short);
-            ui.painter().text(
-                Pos2::new(wrect.left() + 4.0, wrect.top() + 10.0),
-                Align2::LEFT_CENTER,
-                title_short,
+            crate::ui::fonts::ensure_fallback_fonts_for_text(ui.ctx(), &win.title);
+            let title_w = (wrect.width() - 26.0).max(32.0);
+            let title_galley = ui.painter().layout(
+                win.title.clone(),
                 FontId::proportional(10.5),
                 if win.focused { pal.accent } else { pal.text },
+                title_w,
             );
+            let title_clip = Rect::from_min_size(
+                Pos2::new(wrect.left() + 4.0, wrect.top() + 2.0),
+                Vec2::new(title_w, 16.0),
+            );
+            ui.painter()
+                .with_clip_rect(title_clip)
+                .galley(Pos2::new(wrect.left() + 4.0, wrect.top() + 4.0), title_galley, Color32::TRANSPARENT);
             if close_resp.hovered() {
                 ui.painter().circle_filled(
                     close_btn_rect.center(),
@@ -1741,11 +1804,10 @@ pub fn render_dock_bar(
                     Color32::from_rgb(232, 88, 92),
                 );
             }
-            ui.painter().text(
-                close_btn_rect.center(),
-                Align2::CENTER_CENTER,
-                "×",
-                FontId::proportional(11.0),
+            paint_icon(
+                ui.painter(),
+                close_btn_rect.shrink(3.8),
+                IconKind::Close,
                 if close_resp.hovered() {
                     Color32::WHITE
                 } else {
@@ -1980,17 +2042,25 @@ fn render_dock_media_wing(
     let ctrl_w = 54.0;
     let text_left = cover_rect.right() + 6.0;
     let text_right = (inner.right() - ctrl_w).max(text_left + 20.0);
-    let title = if media.active && !media.title.is_empty() {
-        media.title.chars().take(12).collect::<String>()
+    let title_w = (text_right - text_left - 4.0).max(20.0);
+    let title_str = if media.active && !media.title.is_empty() {
+        media.title.as_str()
     } else {
-        "No Media".to_owned()
+        "No Media"
     };
-    ui.painter().text(
-        Pos2::new(text_left, inner.center().y - 3.5),
-        Align2::LEFT_CENTER,
-        title,
+    let title_galley = ui.painter().layout_no_wrap(
+        title_str.to_owned(),
         FontId::proportional(9.5),
         if media.active { pal.text } else { pal.muted },
+    );
+    let title_clip = Rect::from_min_size(
+        Pos2::new(text_left, inner.top()),
+        Vec2::new(title_w, 16.0),
+    );
+    ui.painter().with_clip_rect(title_clip).galley(
+        Pos2::new(text_left, inner.center().y - 3.5 - title_galley.size().y * 0.5),
+        title_galley,
+        Color32::TRANSPARENT,
     );
 
     // Controls: Prev, Play/Pause, Next

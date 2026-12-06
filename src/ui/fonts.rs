@@ -274,7 +274,7 @@ pub fn load_font_spec(ctx: &egui::Context, spec: &FontFileSpec, priority: FontPr
     let Some(blob) = load_font_blob(&spec.path) else {
         return false;
     };
-    let families_base = match spec.family {
+    let mut families_base = match spec.family {
         FontFamilyTarget::Proportional => vec![InsertFontFamily {
             family: egui::FontFamily::Proportional,
             priority,
@@ -312,6 +312,22 @@ pub fn load_font_spec(ctx: &egui::Context, spec: &FontFileSpec, priority: FontPr
             },
         ],
     };
+    if priority == FontPriority::Lowest {
+        // Ensure fallback fonts also cover Monospace, LyricsBold, and ClockCustomFont
+        for extra_fam in [
+            egui::FontFamily::Proportional,
+            egui::FontFamily::Monospace,
+            lyrics_bold_family(),
+            egui::FontFamily::Name(Arc::from("ClockCustomFont")),
+        ] {
+            if !families_base.iter().any(|f| f.family == extra_fam) {
+                families_base.push(InsertFontFamily {
+                    family: extra_fam,
+                    priority,
+                });
+            }
+        }
+    }
 
     for &face_index in spec.face_indices {
         let name = if spec.face_indices.len() == 1 && face_index == 0 {
@@ -336,12 +352,15 @@ pub fn ensure_fallback_fonts_for_text(ctx: &egui::Context, text: &str) {
     let mut need_emoji = false;
     let mut need_symbols = false;
     let mut need_thai = false;
+    let mut need_arabic = false;
+    let mut need_base_ext = false;
     for ch in text.chars() {
         let cp = ch as u32;
-        if (0x3040..=0x30FF).contains(&cp)
+        if (0x3000..=0x30FF).contains(&cp)
             || (0x4E00..=0x9FFF).contains(&cp)
             || (0x3400..=0x4DBF).contains(&cp)
             || (0xF900..=0xFAFF).contains(&cp)
+            || (0xFF00..=0xFFEF).contains(&cp)
         {
             need_jp_han = true;
         } else if (0xAC00..=0xD7AF).contains(&cp)
@@ -351,13 +370,28 @@ pub fn ensure_fallback_fonts_for_text(ctx: &egui::Context, text: &str) {
             need_kr = true;
         } else if (0x0E00..=0x0E7F).contains(&cp) {
             need_thai = true;
+        } else if (0x0600..=0x06FF).contains(&cp)
+            || (0x0750..=0x077F).contains(&cp)
+            || (0xFB50..=0xFDFF).contains(&cp)
+            || (0xFE70..=0xFEFF).contains(&cp)
+        {
+            need_arabic = true;
         } else if (0x1F300..=0x1FAFF).contains(&cp) || (0x2600..=0x27BF).contains(&cp) {
             need_emoji = true;
         } else if cp > 0x2000 && !ch.is_alphanumeric() {
             need_symbols = true;
+        } else if cp >= 0x0080 {
+            need_base_ext = true;
         }
     }
-    if !(need_jp_han || need_kr || need_emoji || need_symbols || need_thai) {
+    if !(need_jp_han
+        || need_kr
+        || need_emoji
+        || need_symbols
+        || need_thai
+        || need_arabic
+        || need_base_ext)
+    {
         return;
     }
 
@@ -365,38 +399,50 @@ pub fn ensure_fallback_fonts_for_text(ctx: &egui::Context, text: &str) {
     let mut mask: u8 = ctx.data(|d| d.get_temp::<u8>(id)).unwrap_or(0);
     let mut changed = false;
 
-    if need_jp_han && (mask & 0b00001) == 0 {
-        mask |= 0b00001;
+    if need_base_ext && (mask & 0b0100_0000) == 0 {
+        mask |= 0b0100_0000;
+        changed = true;
+        install_base_fallback_fonts(ctx);
+    }
+    if need_jp_han && (mask & 0b0000_0001) == 0 {
+        mask |= 0b0000_0001;
         changed = true;
         for spec in platform_light::cjk_fallback_fonts_for(platform_light::CjkScript::JapaneseOrHan) {
             load_font_spec(ctx, &spec, FontPriority::Lowest);
         }
     }
-    if need_kr && (mask & 0b00010) == 0 {
-        mask |= 0b00010;
+    if need_kr && (mask & 0b0000_0010) == 0 {
+        mask |= 0b0000_0010;
         changed = true;
         for spec in platform_light::cjk_fallback_fonts_for(platform_light::CjkScript::Korean) {
             load_font_spec(ctx, &spec, FontPriority::Lowest);
         }
     }
-    if need_emoji && (mask & 0b00100) == 0 {
-        mask |= 0b00100;
+    if need_emoji && (mask & 0b0000_0100) == 0 {
+        mask |= 0b0000_0100;
         changed = true;
         for spec in platform_light::extra_fallback_fonts_for(platform_light::ExtraScript::Emoji) {
             load_font_spec(ctx, &spec, FontPriority::Lowest);
         }
     }
-    if need_symbols && (mask & 0b01000) == 0 {
-        mask |= 0b01000;
+    if need_symbols && (mask & 0b0000_1000) == 0 {
+        mask |= 0b0000_1000;
         changed = true;
         for spec in platform_light::extra_fallback_fonts_for(platform_light::ExtraScript::Symbols) {
             load_font_spec(ctx, &spec, FontPriority::Lowest);
         }
     }
-    if need_thai && (mask & 0b10000) == 0 {
-        mask |= 0b10000;
+    if need_thai && (mask & 0b0001_0000) == 0 {
+        mask |= 0b0001_0000;
         changed = true;
         for spec in platform_light::extra_fallback_fonts_for(platform_light::ExtraScript::Thai) {
+            load_font_spec(ctx, &spec, FontPriority::Lowest);
+        }
+    }
+    if need_arabic && (mask & 0b0010_0000) == 0 {
+        mask |= 0b0010_0000;
+        changed = true;
+        for spec in platform_light::extra_fallback_fonts_for(platform_light::ExtraScript::Arabic) {
             load_font_spec(ctx, &spec, FontPriority::Lowest);
         }
     }

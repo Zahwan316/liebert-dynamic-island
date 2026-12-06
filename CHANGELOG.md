@@ -5,6 +5,22 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.5.9] - 2026-12-06
+
+### Added
+- **15 Custom Lyric Line Transitions (`src/config.rs`, `src/ui/desktop_clock.rs`, `src/ui/mod.rs`, `src/ui/settings.rs`):** Added `LyricLineTransition` with 15 transition animations (`SlideUp`, `SlideDown`, `SlideLeft`, `SlideRight`, `CrossFade`, `ZoomIn`, `ZoomOut`, `BlurPop`, `FlipVertical`, `ElasticDrop`, `CascadeWave`, `TypeReveal`, `CenterSplit`, `TiltRise`, `Instant`) selectable in Settings (`NEW`) for Windows and Linux.
+- **Per-Widget Custom Background Colors (`src/config.rs`, `src/ui/desktop_clock.rs`, `src/ui/settings.rs`):** Added independent custom background color toggles & RGBA pickers for Clock, Visualizer, Calendar, Lyric, and Controls widgets (`NEW`).
+- **Dock Context Menu Ease-In / Ease-Out Animation (`src/ui/dock.rs`):** Added smooth cubic ease-in/out fade + rise animations when opening or closing the dock and app right-click context menus.
+
+### Changed
+- **Unslop Craft Redesign (`src/ui/dock.rs`, `src/ui/desktop_clock.rs`, `src/ui/mod.rs`):** Refined Dock, Dock Media Wing, Visualizer, Controls, Clock, and Expanded Game Guide tab (`render_game_guide_tab`) with 4px-grid alignment, quiet hairline borders, vector icons replacing Unicode text symbols, and clean hierarchy.
+- **Lyric Widget Wrapping & Multi-Style Romaji/Translation (`src/ui/desktop_clock.rs`):** Enabled Romaji, Translation, and Karaoke rendering across all 4 `WidgetLyricLayout` styles with `galley` text wrapping and expanded card dimensions so long lyrics never clip.
+
+### Fixed
+- **Missing Non-Latin & Symbol Glyphs (`src/platform/light.rs`, `src/ui/fonts.rs`, `src/ui/desktop_clock.rs`, `src/ui/dock.rs`):** Expanded `ensure_fallback_fonts_for_text` to cover Arabic, Cyrillic/Greek/Latin-Extended, Thai, Korean, CJK+Fullwidth, Emoji, and Symbols across `Proportional`, `Monospace`, `LyricsBold`, and `ClockCustomFont`, and wired it into Dock Overview, Media Wing, and Controls popups.
+- **Dock Overview Live Window Previews (`src/dock.rs`):** Added Wayland Hyprland (`grim`) live window preview capture, root-translated X11 capture (`translate_coordinates` + `get_image`), and Windows `PrintWindow` all-zero fallback to `screen_dc` `StretchBlt`.
+- **Hold-to-Drag Widget Threshold (`src/platform/windows_overlay.rs`, `src/platform/wayland_layer.rs`, `src/ui/desktop_clock.rs`):** Fixed immediate drag-on-click at the Windows Win32 (`layered_wnd_proc`) and Wayland (`WaylandState`) layers so widgets require a ~260ms hold before dragging engages.
+
 ## [0.5.8] - 2026-12-06
 
 ### Added

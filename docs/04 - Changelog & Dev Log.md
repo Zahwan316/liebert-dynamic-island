@@ -10,6 +10,20 @@ tags:
 
 ## 2026-12-06
 
+### Added (v0.5.9)
+- `src/config.rs`, `src/ui/desktop_clock.rs`, `src/ui/mod.rs`, `src/ui/settings.rs`: Menambahkan **15 animasi perpindahan antar baris lirik** (`LyricLineTransition`) beserta pilihan di Settings (`NEW`) untuk Windows & Linux.
+- `src/config.rs`, `src/ui/desktop_clock.rs`, `src/ui/settings.rs`: Menambahkan kustomisasi **background color independen** untuk setiap widget (Clock, Visualizer, Calendar, Lyric, Controls) (`NEW`).
+- `src/ui/dock.rs`: Menambahkan animasi ease-in/ease-out pada context menu klik kanan Dock dan aplikasi.
+
+### Changed (v0.5.9)
+- `src/ui/dock.rs`, `src/ui/desktop_clock.rs`, `src/ui/mod.rs`: Redesign (`/unslop`) untuk Dock, Media Wing di Dock, Widget Visualizer, Widget Controls, Widget Clock, dan tab Game Guide di mode Expanded dengan 4px grid, hairline border, ikon vektor, dan tipografi rapi.
+- `src/ui/desktop_clock.rs`: Menampilkan Romaji, Translate, dan Karaoke pada seluruh style Widget Lyric dengan word-wrapping agar teks panjang tidak terpotong.
+
+### Fixed (v0.5.9)
+- `src/platform/light.rs`, `src/ui/fonts.rs`, `src/ui/desktop_clock.rs`, `src/ui/dock.rs`: Memperbaiki teks/font kotak (`□□□`) di seluruh widget dan dock dengan memperluas fallback skrip ke `Proportional`, `Monospace`, `LyricsBold`, dan `ClockCustomFont` serta mengganti simbol teks UI dengan ikon vektor.
+- `src/dock.rs`: Memperbaiki preview overview aplikasi dock (menambah capture Wayland Hyprland via `grim`, X11 root-translated `get_image`, serta fallback `screen_dc` saat `PrintWindow` Windows mengembalikan buffer kosong).
+- `src/platform/windows_overlay.rs`, `src/platform/wayland_layer.rs`, `src/ui/desktop_clock.rs`: Memperbaiki drag-and-drop widget agar tidak aktif saat klik biasa dan hanya aktif setelah menekan tahan `>= 260ms` (Windows & Linux).
+
 ### Added (v0.5.8)
 - `src/config.rs`, `src/ui/dock.rs`, `src/platform/{windows_overlay,wayland_layer}.rs`, `src/ui/settings.rs`: Menambahkan pilihan posisi Dock (`Bottom`, `Left`, `Right`) beserta slider margin tepi (`Y` untuk Bottom, `X` untuk Left/Right) di Windows dan Linux (`NEW`).
 - `src/config.rs`, `src/ui/desktop_clock.rs`, `src/ui/settings.rs`: Menambahkan toggle background independen untuk masing-masing widget (`Visualizer`, `Calendar`, `Lyric`, `Controls`) di Windows dan Linux (`NEW`).

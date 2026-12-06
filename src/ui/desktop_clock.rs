@@ -108,6 +108,27 @@ impl DesktopWidgetKind {
             Self::Lyric => config.widget_lyric_show_background,
         }
     }
+
+    pub fn custom_bg(self, config: &Config) -> Option<[u8; 4]> {
+        match self {
+            Self::Clock if config.widget_clock_custom_bg_enabled => {
+                Some(config.widget_clock_custom_bg_color)
+            }
+            Self::Visualizer if config.widget_visualizer_custom_bg_enabled => {
+                Some(config.widget_visualizer_custom_bg_color)
+            }
+            Self::Calendar if config.widget_calendar_custom_bg_enabled => {
+                Some(config.widget_calendar_custom_bg_color)
+            }
+            Self::Controls if config.widget_controls_custom_bg_enabled => {
+                Some(config.widget_controls_custom_bg_color)
+            }
+            Self::Lyric if config.widget_lyric_custom_bg_enabled => {
+                Some(config.widget_lyric_custom_bg_color)
+            }
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -186,7 +207,7 @@ struct WidgetPalette {
 }
 
 impl WidgetPalette {
-    fn resolve(config: &Config) -> Self {
+    fn resolve_for(config: &Config, kind: Option<DesktopWidgetKind>) -> Self {
         let [ar, ag, ab] = config.accent_color;
         let island_accent = Color32::from_rgb(ar, ag, ab);
         let island_light = config.theme_mode == ThemeMode::Light;
@@ -236,7 +257,11 @@ impl WidgetPalette {
             }
         };
 
-        let bg = if config.custom_card_bg_enabled {
+        let bg = if let Some(k) = kind
+            && let Some([cr, cg, cb, ca]) = k.custom_bg(config)
+        {
+            Color32::from_rgba_unmultiplied(cr, cg, cb, ca)
+        } else if config.custom_card_bg_enabled {
             let [cr, cg, cb, ca] = config.custom_card_bg_color;
             Color32::from_rgba_unmultiplied(cr, cg, cb, ca)
         } else {
@@ -417,10 +442,10 @@ fn controls_card_size(config: &Config) -> Vec2 {
 fn lyric_card_size(config: &Config) -> Vec2 {
     let s = DesktopWidgetKind::Lyric.scale(config);
     let (w, h) = match config.widget_lyric_layout {
-        WidgetLyricLayout::KaraokeStage => (332.0, 148.0),
-        WidgetLyricLayout::DualLine => (312.0, 114.0),
-        WidgetLyricLayout::CompactLine => (286.0, 68.0),
-        WidgetLyricLayout::MinimalBar => (258.0, 50.0),
+        WidgetLyricLayout::KaraokeStage => (356.0, 168.0),
+        WidgetLyricLayout::DualLine => (332.0, 128.0),
+        WidgetLyricLayout::CompactLine => (312.0, 88.0),
+        WidgetLyricLayout::MinimalBar => (296.0, 72.0),
     };
     Vec2::new((w * s).round(), (h * s).round())
 }
@@ -547,7 +572,7 @@ pub fn render_single_widget_ui(
     kind: DesktopWidgetKind,
 ) -> DesktopClockOutput {
     let s = kind.scale(config);
-    let pal = WidgetPalette::resolve(config);
+    let pal = WidgetPalette::resolve_for(config, Some(kind));
     let rect = ui.max_rect().shrink(2.0);
 
     let sense = if config.desktop_clock_locked {
@@ -581,12 +606,12 @@ pub fn render_single_widget_ui(
             && let (Some(t0), Some(p0), Some(p_cur)) = (hold.press_started, hold.press_pos, ptr_pos)
         {
             let elapsed_ms = now.duration_since(t0).as_millis();
-            if p_cur.distance(p0) > 10.0 && elapsed_ms < 240 {
+            if p_cur.distance(p0) > 10.0 && elapsed_ms < 260 {
                 hold.aborted = true;
-            } else if elapsed_ms >= 240 {
+            } else if elapsed_ms >= 260 {
                 hold.armed = true;
             } else {
-                ui.ctx().request_repaint_after(Duration::from_millis(32));
+                ui.ctx().request_repaint_after(Duration::from_millis(24));
             }
         }
     }
@@ -628,10 +653,10 @@ pub fn render_single_widget_ui(
 
     if drag_armed {
         let badge = Rect::from_min_size(
-            Pos2::new(rect.right() - 44.0 * s, rect.top() + 6.0 * s),
-            Vec2::new(36.0 * s, 14.0 * s),
+            Pos2::new(rect.right() - 36.0 * s, rect.top() + 8.0 * s),
+            Vec2::new(28.0 * s, 12.0 * s),
         );
-        ui.painter().rect_filled(badge, CornerRadius::same(7), pal.accent);
+        ui.painter().rect_filled(badge, CornerRadius::same(6), pal.accent);
         let fg = if pal.is_light {
             Color32::WHITE
         } else {
@@ -640,8 +665,8 @@ pub fn render_single_widget_ui(
         ui.painter().text(
             badge.center(),
             Align2::CENTER_CENTER,
-            "MOVE",
-            FontId::monospace(8.0 * s),
+            "DRAG",
+            FontId::monospace(7.5 * s),
             fg,
         );
     } else if hovered && !config.desktop_clock_locked {
@@ -1165,6 +1190,9 @@ fn render_visualizer_widget(
         _ => (18.0 * s).round().clamp(10.0, 26.0) as u8,
     });
     let media = read_shared_widget_media();
+    if !media.title.is_empty() {
+        crate::ui::fonts::ensure_fallback_fonts_for_text(ui.ctx(), &media.title);
+    }
     let eng = step_visualizer_engine(ui.ctx(), &media);
     let is_playing = media.playing && media.active;
     let accent = media
@@ -1640,6 +1668,161 @@ fn format_mm_ss(ms: u64) -> String {
     format!("{:02}:{:02}", total_secs / 60, total_secs % 60)
 }
 
+#[derive(Clone, Copy)]
+pub struct LyricLineTransitionState {
+    pub out_offset: Vec2,
+    pub in_offset: Vec2,
+    pub out_alpha: f32,
+    pub in_alpha: f32,
+    pub in_scale: f32,
+    pub clip_frac: f32,
+}
+
+pub fn eval_lyric_line_transition(
+    anim: crate::config::LyricLineTransition,
+    t: f32,
+    dir: f32,
+    w: f32,
+    h: f32,
+) -> LyricLineTransitionState {
+    use crate::config::LyricLineTransition as T;
+    let t = t.clamp(0.0, 1.0);
+    let ease = 1.0 - (1.0 - t).powi(3);
+    let d = if dir < 0.0 { -1.0 } else { 1.0 };
+    let shift_y = h.max(12.0);
+    let shift_x = (w * 0.28).clamp(16.0, 48.0);
+    match anim {
+        T::SlideUp => LyricLineTransitionState {
+            out_offset: Vec2::new(0.0, -d * ease * shift_y),
+            in_offset: Vec2::new(0.0, d * (1.0 - ease) * shift_y),
+            out_alpha: 1.0 - ease,
+            in_alpha: ease,
+            in_scale: 1.0,
+            clip_frac: 1.0,
+        },
+        T::SlideDown => LyricLineTransitionState {
+            out_offset: Vec2::new(0.0, d * ease * shift_y),
+            in_offset: Vec2::new(0.0, -d * (1.0 - ease) * shift_y),
+            out_alpha: 1.0 - ease,
+            in_alpha: ease,
+            in_scale: 1.0,
+            clip_frac: 1.0,
+        },
+        T::SlideLeft => LyricLineTransitionState {
+            out_offset: Vec2::new(-d * ease * shift_x, 0.0),
+            in_offset: Vec2::new(d * (1.0 - ease) * shift_x, 0.0),
+            out_alpha: 1.0 - ease,
+            in_alpha: ease,
+            in_scale: 1.0,
+            clip_frac: 1.0,
+        },
+        T::SlideRight => LyricLineTransitionState {
+            out_offset: Vec2::new(d * ease * shift_x, 0.0),
+            in_offset: Vec2::new(-d * (1.0 - ease) * shift_x, 0.0),
+            out_alpha: 1.0 - ease,
+            in_alpha: ease,
+            in_scale: 1.0,
+            clip_frac: 1.0,
+        },
+        T::CrossFade => LyricLineTransitionState {
+            out_offset: Vec2::ZERO,
+            in_offset: Vec2::ZERO,
+            out_alpha: 1.0 - ease,
+            in_alpha: ease,
+            in_scale: 1.0,
+            clip_frac: 1.0,
+        },
+        T::ZoomIn => LyricLineTransitionState {
+            out_offset: Vec2::ZERO,
+            in_offset: Vec2::ZERO,
+            out_alpha: (1.0 - ease * 1.4).max(0.0),
+            in_alpha: ease,
+            in_scale: 0.86 + 0.14 * ease,
+            clip_frac: 1.0,
+        },
+        T::ZoomOut => LyricLineTransitionState {
+            out_offset: Vec2::ZERO,
+            in_offset: Vec2::ZERO,
+            out_alpha: (1.0 - ease * 1.3).max(0.0),
+            in_alpha: ease,
+            in_scale: 1.14 - 0.14 * ease,
+            clip_frac: 1.0,
+        },
+        T::BlurPop => {
+            let pop = 1.0 - (1.0 - t).powi(4);
+            LyricLineTransitionState {
+                out_offset: Vec2::new(0.0, -4.0 * ease),
+                in_offset: Vec2::new(0.0, 4.0 * (1.0 - pop)),
+                out_alpha: (1.0 - t * 1.6).max(0.0),
+                in_alpha: pop,
+                in_scale: 0.94 + 0.06 * pop,
+                clip_frac: 1.0,
+            }
+        }
+        T::FlipVertical => LyricLineTransitionState {
+            out_offset: Vec2::new(0.0, -d * 6.0 * ease),
+            in_offset: Vec2::new(0.0, d * 6.0 * (1.0 - ease)),
+            out_alpha: (1.0 - t * 2.0).max(0.0),
+            in_alpha: ((t - 0.25) / 0.75).clamp(0.0, 1.0),
+            in_scale: 0.92 + 0.08 * ease,
+            clip_frac: 1.0,
+        },
+        T::ElasticDrop => {
+            let s_back = 1.70158_f32;
+            let u = t - 1.0;
+            let over = 1.0 + u * u * ((s_back + 1.0) * u + s_back);
+            LyricLineTransitionState {
+                out_offset: Vec2::new(0.0, -d * ease * shift_y * 0.7),
+                in_offset: Vec2::new(0.0, -d * (1.0 - over) * shift_y),
+                out_alpha: (1.0 - ease * 1.3).max(0.0),
+                in_alpha: ease,
+                in_scale: 1.0,
+                clip_frac: 1.0,
+            }
+        }
+        T::CascadeWave => LyricLineTransitionState {
+            out_offset: Vec2::new(-ease * 12.0, -d * ease * shift_y * 0.75),
+            in_offset: Vec2::new((1.0 - ease) * 14.0, d * (1.0 - ease) * shift_y * 0.75),
+            out_alpha: 1.0 - ease,
+            in_alpha: ease,
+            in_scale: 1.0,
+            clip_frac: 1.0,
+        },
+        T::TypeReveal => LyricLineTransitionState {
+            out_offset: Vec2::ZERO,
+            in_offset: Vec2::ZERO,
+            out_alpha: (1.0 - t * 2.2).max(0.0),
+            in_alpha: 1.0,
+            in_scale: 1.0,
+            clip_frac: ease,
+        },
+        T::CenterSplit => LyricLineTransitionState {
+            out_offset: Vec2::ZERO,
+            in_offset: Vec2::ZERO,
+            out_alpha: (1.0 - t * 1.8).max(0.0),
+            in_alpha: ease,
+            in_scale: 0.9 + 0.1 * ease,
+            clip_frac: (0.2 + 0.8 * ease).clamp(0.0, 1.0),
+        },
+        T::TiltRise => LyricLineTransitionState {
+            out_offset: Vec2::new(-d * 8.0 * ease, -d * ease * shift_y * 0.8),
+            in_offset: Vec2::new(d * 8.0 * (1.0 - ease), d * (1.0 - ease) * shift_y * 0.8),
+            out_alpha: 1.0 - ease,
+            in_alpha: ease,
+            in_scale: 0.97 + 0.03 * ease,
+            clip_frac: 1.0,
+        },
+        T::Instant => LyricLineTransitionState {
+            out_offset: Vec2::ZERO,
+            in_offset: Vec2::ZERO,
+            out_alpha: 0.0,
+            in_alpha: 1.0,
+            in_scale: 1.0,
+            clip_frac: 1.0,
+        },
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn paint_karaoke_lyric_line(
     p: &egui::Painter,
@@ -1652,8 +1835,24 @@ fn paint_karaoke_lyric_line(
     progress: f32,
     anim: KaraokeAnimation,
     playing: bool,
+    max_w: f32,
+    alpha: f32,
+    clip_frac: f32,
 ) {
-    let galley = p.layout_no_wrap(text.to_owned(), font.clone(), base_col);
+    let wrap_w = max_w.max(60.0);
+    let a = alpha.clamp(0.0, 1.0);
+    if a <= 0.01 {
+        return;
+    }
+    let scale_alpha = |c: Color32, mult: f32| -> Color32 {
+        Color32::from_rgba_unmultiplied(
+            c.r(),
+            c.g(),
+            c.b(),
+            ((c.a() as f32) * a * mult).round().clamp(0.0, 255.0) as u8,
+        )
+    };
+    let galley = p.layout(text.to_owned(), font.clone(), scale_alpha(base_col, 1.0), wrap_w);
     let sz = galley.size();
     let origin = match align {
         Align2::CENTER_CENTER => Pos2::new(pos.x - sz.x * 0.5, pos.y - sz.y * 0.5),
@@ -1661,8 +1860,18 @@ fn paint_karaoke_lyric_line(
         _ => Pos2::new(pos.x - sz.x, pos.y - sz.y * 0.5),
     };
     let line_rect = Rect::from_min_size(origin, sz);
+    let reveal_w = (sz.x * clip_frac.clamp(0.0, 1.0)).max(1.0);
+    let reveal_clip = Rect::from_min_size(
+        Pos2::new(line_rect.left() - 2.0, line_rect.top() - 2.0),
+        Vec2::new(reveal_w + 4.0, sz.y + 4.0),
+    );
     if !playing {
-        p.galley(origin, galley, Color32::TRANSPARENT);
+        if clip_frac < 0.999 {
+            p.with_clip_rect(reveal_clip)
+                .galley(origin, galley, Color32::TRANSPARENT);
+        } else {
+            p.galley(origin, galley, Color32::TRANSPARENT);
+        }
         return;
     }
     let hi_col = match anim {
@@ -1672,25 +1881,60 @@ fn paint_karaoke_lyric_line(
         KaraokeAnimation::NeonPulse => Color32::from_rgb(196, 132, 255),
         _ => active_col,
     };
-    let muted_base = Color32::from_rgba_unmultiplied(
-        base_col.r(),
-        base_col.g(),
-        base_col.b(),
-        130,
+    let base_galley = p.layout(
+        text.to_owned(),
+        font.clone(),
+        scale_alpha(base_col, 0.52),
+        wrap_w,
     );
-    let base_galley = p.layout_no_wrap(text.to_owned(), font.clone(), muted_base);
-    p.galley(origin, base_galley, Color32::TRANSPARENT);
+    if clip_frac < 0.999 {
+        p.with_clip_rect(reveal_clip)
+            .galley(origin, base_galley, Color32::TRANSPARENT);
+    } else {
+        p.galley(origin, base_galley, Color32::TRANSPARENT);
+    }
 
     let frac = progress.clamp(0.0, 1.0);
     if frac > 0.01 {
-        let sweep_w = (sz.x * frac).max(1.0);
+        let sweep_w = (sz.x * frac).min(reveal_w).max(1.0);
         let clip = Rect::from_min_size(
             Pos2::new(line_rect.left() - 2.0, line_rect.top() - 2.0),
             Vec2::new(sweep_w + 4.0, sz.y + 4.0),
         );
-        let hi_galley = p.layout_no_wrap(text.to_owned(), font, hi_col);
+        let hi_galley = p.layout(text.to_owned(), font, scale_alpha(hi_col, 1.0), wrap_w);
         p.with_clip_rect(clip).galley(origin, hi_galley, Color32::TRANSPARENT);
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_wrapped_lyric_sub(
+    p: &egui::Painter,
+    pos: Pos2,
+    align: Align2,
+    text: &str,
+    font: FontId,
+    col: Color32,
+    max_w: f32,
+    alpha: f32,
+) {
+    let a = alpha.clamp(0.0, 1.0);
+    if text.is_empty() || a <= 0.01 {
+        return;
+    }
+    let eff = Color32::from_rgba_unmultiplied(
+        col.r(),
+        col.g(),
+        col.b(),
+        ((col.a() as f32) * a).round().clamp(0.0, 255.0) as u8,
+    );
+    let galley = p.layout(text.to_owned(), font, eff, max_w.max(60.0));
+    let sz = galley.size();
+    let origin = match align {
+        Align2::CENTER_CENTER => Pos2::new(pos.x - sz.x * 0.5, pos.y - sz.y * 0.5),
+        Align2::LEFT_CENTER => Pos2::new(pos.x, pos.y - sz.y * 0.5),
+        _ => Pos2::new(pos.x - sz.x, pos.y - sz.y * 0.5),
+    };
+    p.galley(origin, galley, Color32::TRANSPARENT);
 }
 
 fn render_lyric_widget(
@@ -1739,13 +1983,45 @@ fn render_lyric_widget(
     let eff_pos_ms = media.effective_position_ms();
     let line_prog = media.line_progress_x1000 as f32 / 1000.0;
 
-    let cur_line = if !media.current_line.is_empty() {
+    let tr_id = egui::Id::unique("liebert_widget_lyric_line_anim");
+    #[derive(Clone, Default)]
+    struct WidgetLyricAnim {
+        last_line: String,
+        prev_line: String,
+        started_at: Option<std::time::Instant>,
+    }
+    let mut anim_state: WidgetLyricAnim = ui.ctx().data(|d| d.get_temp(tr_id)).unwrap_or_default();
+    let cur_line_raw = if !media.current_line.is_empty() {
         media.current_line.as_str()
     } else if media.active && !media.title.is_empty() {
         media.title.as_str()
     } else {
         "Waiting for music playback"
     };
+    if anim_state.last_line != cur_line_raw {
+        if !anim_state.last_line.is_empty() {
+            anim_state.prev_line = anim_state.last_line.clone();
+            anim_state.started_at = Some(std::time::Instant::now());
+        }
+        anim_state.last_line = cur_line_raw.to_owned();
+        ui.ctx().data_mut(|d| d.insert_temp(tr_id, anim_state.clone()));
+    }
+    let trans_t = anim_state.started_at.map_or(1.0, |st| {
+        let t = (st.elapsed().as_secs_f32() / 0.34).clamp(0.0, 1.0);
+        if t < 1.0 {
+            ui.ctx().request_repaint_after(Duration::from_millis(16));
+        }
+        t
+    });
+    let tr_state = eval_lyric_line_transition(
+        config.lyric_line_transition,
+        trans_t,
+        1.0,
+        inner.width(),
+        22.0 * s,
+    );
+
+    let cur_line = cur_line_raw;
     let sub_line = if !media.next_line.is_empty() {
         media.next_line.as_str()
     } else if !media.artist.is_empty() {
@@ -1753,10 +2029,15 @@ fn render_lyric_widget(
     } else {
         "Open Spotify or media player"
     };
+    let has_romaji = config.romaji_lyrics
+        && !media.current_romaji.is_empty()
+        && media.current_romaji != cur_line;
+    let has_trans = config.translate_lyrics
+        && !media.current_translation.is_empty()
+        && media.current_translation != cur_line;
 
     match config.widget_lyric_layout {
         WidgetLyricLayout::KaraokeStage => {
-            // Lyric-tab style: album art + track header, romaji, karaoke-animated main line, translation, next line & scrubber
             let art_sz = 26.0 * s;
             let art_rect = Rect::from_min_size(inner.min, Vec2::splat(art_sz));
             if let Some(tid) = cover_tex {
@@ -1776,91 +2057,111 @@ fn render_lyric_widget(
                 );
             }
             let hdr_x = art_rect.right() + 8.0 * s;
-            let title_short: String = if media.title.is_empty() {
-                "Lyrics".to_owned()
-            } else {
-                media.title.chars().take(24).collect()
-            };
-            let artist_short: String = media.artist.chars().take(24).collect();
-            p.text(
+            let hdr_w = (inner.right() - hdr_x).max(60.0);
+            let title_txt = if media.title.is_empty() { "Lyrics" } else { media.title.as_str() };
+            paint_wrapped_lyric_sub(
+                p,
                 Pos2::new(hdr_x, art_rect.top() + 7.0 * s),
                 Align2::LEFT_CENTER,
-                title_short,
+                title_txt,
                 FontId::proportional(10.5 * s),
                 pal.text,
+                hdr_w,
+                1.0,
             );
-            if !artist_short.is_empty() {
-                p.text(
-                    Pos2::new(hdr_x, art_rect.top() + 19.5 * s),
+            if !media.artist.is_empty() {
+                paint_wrapped_lyric_sub(
+                    p,
+                    Pos2::new(hdr_x, art_rect.top() + 20.0 * s),
                     Align2::LEFT_CENTER,
-                    artist_short,
+                    &media.artist,
                     FontId::proportional(9.0 * s),
                     pal.muted,
+                    hdr_w,
+                    1.0,
                 );
             }
 
             let center_x = inner.center().x;
-            let has_romaji = !media.current_romaji.is_empty()
-                && media.current_romaji != cur_line;
-            let has_trans = !media.current_translation.is_empty()
-                && media.current_translation != cur_line;
-
+            let wrap_w = inner.width().max(120.0);
             if has_romaji {
-                let rom_short: String = media.current_romaji.chars().take(40).collect();
-                p.text(
-                    Pos2::new(center_x, art_rect.bottom() + 10.0 * s),
+                paint_wrapped_lyric_sub(
+                    p,
+                    Pos2::new(center_x, art_rect.bottom() + 12.0 * s) + tr_state.in_offset * 0.5,
                     Align2::CENTER_CENTER,
-                    rom_short,
+                    &media.current_romaji,
                     FontId::proportional(9.5 * s),
                     pal.muted,
+                    wrap_w,
+                    tr_state.in_alpha,
                 );
             } else if !media.prev_line.is_empty() {
-                let prev_short: String = media.prev_line.chars().take(36).collect();
-                p.text(
-                    Pos2::new(center_x, art_rect.bottom() + 10.0 * s),
+                paint_wrapped_lyric_sub(
+                    p,
+                    Pos2::new(center_x, art_rect.bottom() + 12.0 * s),
                     Align2::CENTER_CENTER,
-                    prev_short,
-                    FontId::proportional(9.5 * s),
+                    &media.prev_line,
+                    FontId::proportional(9.0 * s),
                     Color32::from_rgba_unmultiplied(pal.muted.r(), pal.muted.g(), pal.muted.b(), 140),
+                    wrap_w,
+                    1.0,
                 );
             }
 
-            let main_short: String = cur_line.chars().take(32).collect();
-            let main_y = inner.center().y + 3.0 * s;
+            let main_y = inner.center().y + 2.0 * s;
+            if trans_t < 1.0 && !anim_state.prev_line.is_empty() && tr_state.out_alpha > 0.02 {
+                paint_karaoke_lyric_line(
+                    p,
+                    Pos2::new(center_x, main_y) + tr_state.out_offset,
+                    Align2::CENTER_CENTER,
+                    &anim_state.prev_line,
+                    crate::ui::fonts::lyrics_bold_font(12.5 * s),
+                    pal.text,
+                    accent,
+                    1.0,
+                    media.karaoke_anim,
+                    false,
+                    wrap_w,
+                    tr_state.out_alpha,
+                    1.0,
+                );
+            }
             paint_karaoke_lyric_line(
                 p,
-                Pos2::new(center_x, main_y),
+                Pos2::new(center_x, main_y) + tr_state.in_offset,
                 Align2::CENTER_CENTER,
-                &main_short,
-                crate::ui::fonts::lyrics_bold_font(13.5 * s),
+                cur_line,
+                crate::ui::fonts::lyrics_bold_font(12.5 * s * tr_state.in_scale),
                 pal.text,
                 accent,
                 line_prog,
                 media.karaoke_anim,
                 media.playing,
+                wrap_w,
+                tr_state.in_alpha,
+                tr_state.clip_frac,
             );
 
-            if has_trans {
-                let tr_short: String = media.current_translation.chars().take(40).collect();
-                p.text(
-                    Pos2::new(center_x, main_y + 18.0 * s),
-                    Align2::CENTER_CENTER,
-                    tr_short,
-                    FontId::proportional(10.0 * s),
-                    Color32::from_rgba_unmultiplied(pal.text.r(), pal.text.g(), pal.text.b(), 205),
-                );
+            let bottom_sub = if has_trans {
+                media.current_translation.as_str()
             } else {
-                let next_short: String = sub_line.chars().take(38).collect();
-                p.text(
-                    Pos2::new(center_x, main_y + 18.0 * s),
-                    Align2::CENTER_CENTER,
-                    next_short,
-                    FontId::proportional(10.0 * s),
-                    pal.muted,
-                );
-            }
+                sub_line
+            };
+            paint_wrapped_lyric_sub(
+                p,
+                Pos2::new(center_x, main_y + 23.0 * s) + tr_state.in_offset * 0.5,
+                Align2::CENTER_CENTER,
+                bottom_sub,
+                FontId::proportional(9.5 * s),
+                if has_trans {
+                    Color32::from_rgba_unmultiplied(pal.text.r(), pal.text.g(), pal.text.b(), 205)
+                } else {
+                    pal.muted
+                },
+                wrap_w,
+                tr_state.in_alpha,
+            );
 
-            // Bottom scrubber + tabular timestamps
             let frac = if media.duration_ms > 0 {
                 (eff_pos_ms as f32 / media.duration_ms as f32).clamp(0.0, 1.0)
             } else {
@@ -1921,33 +2222,49 @@ fn render_lyric_widget(
                 );
             }
             let tx = art_rect.right() + 10.0 * s;
-            let main_short: String = cur_line.chars().take(28).collect();
-            let sub_txt = if !media.current_translation.is_empty() {
-                media.current_translation.as_str()
-            } else if !media.current_romaji.is_empty() {
-                media.current_romaji.as_str()
-            } else {
-                sub_line
-            };
-            let next_short: String = sub_txt.chars().take(34).collect();
+            let wrap_w = (inner.right() - tx).max(100.0);
+            if has_romaji {
+                paint_wrapped_lyric_sub(
+                    p,
+                    Pos2::new(tx, inner.top() + 10.0 * s) + tr_state.in_offset * 0.5,
+                    Align2::LEFT_CENTER,
+                    &media.current_romaji,
+                    FontId::proportional(9.0 * s),
+                    pal.muted,
+                    wrap_w,
+                    tr_state.in_alpha,
+                );
+            }
+            let main_y = if has_romaji { inner.center().y } else { inner.center().y - 10.0 * s };
             paint_karaoke_lyric_line(
                 p,
-                Pos2::new(tx, inner.center().y - 10.0 * s),
+                Pos2::new(tx, main_y) + tr_state.in_offset,
                 Align2::LEFT_CENTER,
-                &main_short,
-                crate::ui::fonts::lyrics_bold_font(12.5 * s),
+                cur_line,
+                crate::ui::fonts::lyrics_bold_font(12.0 * s * tr_state.in_scale),
                 pal.text,
                 accent,
                 line_prog,
                 media.karaoke_anim,
                 media.playing,
+                wrap_w,
+                tr_state.in_alpha,
+                tr_state.clip_frac,
             );
-            p.text(
-                Pos2::new(tx, inner.center().y + 11.0 * s),
+            let sub_txt = if has_trans {
+                media.current_translation.as_str()
+            } else {
+                sub_line
+            };
+            paint_wrapped_lyric_sub(
+                p,
+                Pos2::new(tx, main_y + 18.0 * s) + tr_state.in_offset * 0.5,
                 Align2::LEFT_CENTER,
-                next_short,
-                FontId::proportional(10.0 * s),
+                sub_txt,
+                FontId::proportional(9.5 * s),
                 pal.muted,
+                wrap_w,
+                tr_state.in_alpha,
             );
         }
         WidgetLyricLayout::CompactLine => {
@@ -1960,34 +2277,95 @@ fn render_lyric_widget(
                 IconKind::MusicNote,
                 accent,
             );
-            let main_short: String = cur_line.chars().take(30).collect();
+            let tx = inner.left() + 22.0 * s;
+            let wrap_w = (inner.right() - tx).max(100.0);
+            let main_y = if has_romaji && has_trans {
+                inner.center().y
+            } else if has_trans || has_romaji {
+                inner.center().y - 7.0 * s
+            } else {
+                inner.center().y
+            };
+            if has_romaji {
+                paint_wrapped_lyric_sub(
+                    p,
+                    Pos2::new(tx, inner.top() + 8.0 * s) + tr_state.in_offset * 0.4,
+                    Align2::LEFT_CENTER,
+                    &media.current_romaji,
+                    FontId::proportional(8.8 * s),
+                    pal.muted,
+                    wrap_w,
+                    tr_state.in_alpha,
+                );
+            }
             paint_karaoke_lyric_line(
                 p,
-                Pos2::new(inner.left() + 22.0 * s, inner.center().y),
+                Pos2::new(tx, main_y) + tr_state.in_offset,
                 Align2::LEFT_CENTER,
-                &main_short,
-                crate::ui::fonts::lyrics_bold_font(12.0 * s),
+                cur_line,
+                crate::ui::fonts::lyrics_bold_font(11.5 * s * tr_state.in_scale),
                 pal.text,
                 accent,
                 line_prog,
                 media.karaoke_anim,
                 media.playing,
+                wrap_w,
+                tr_state.in_alpha,
+                tr_state.clip_frac,
             );
+            if has_trans {
+                paint_wrapped_lyric_sub(
+                    p,
+                    Pos2::new(tx, inner.bottom() - 8.0 * s) + tr_state.in_offset * 0.4,
+                    Align2::LEFT_CENTER,
+                    &media.current_translation,
+                    FontId::proportional(9.0 * s),
+                    pal.muted,
+                    wrap_w,
+                    tr_state.in_alpha,
+                );
+            }
         }
         WidgetLyricLayout::MinimalBar => {
-            let main_short: String = cur_line.chars().take(28).collect();
+            let wrap_w = inner.width().max(100.0);
+            let cx = inner.center().x;
+            let main_y = if has_romaji || has_trans {
+                inner.center().y - 8.0 * s
+            } else {
+                inner.center().y
+            };
             paint_karaoke_lyric_line(
                 p,
-                inner.center(),
+                Pos2::new(cx, main_y) + tr_state.in_offset,
                 Align2::CENTER_CENTER,
-                &main_short,
-                FontId::proportional(11.5 * s),
+                cur_line,
+                FontId::proportional(11.0 * s * tr_state.in_scale),
                 pal.text,
                 accent,
                 line_prog,
                 media.karaoke_anim,
                 media.playing,
+                wrap_w,
+                tr_state.in_alpha,
+                tr_state.clip_frac,
             );
+            if has_trans || has_romaji {
+                let sub = if has_trans {
+                    media.current_translation.as_str()
+                } else {
+                    media.current_romaji.as_str()
+                };
+                paint_wrapped_lyric_sub(
+                    p,
+                    Pos2::new(cx, main_y + 16.0 * s) + tr_state.in_offset * 0.4,
+                    Align2::CENTER_CENTER,
+                    sub,
+                    FontId::proportional(9.0 * s),
+                    pal.muted,
+                    wrap_w,
+                    tr_state.in_alpha,
+                );
+            }
         }
     }
 }
@@ -2191,7 +2569,7 @@ fn render_controls_widget(
                             if widget_toggle_tile(
                                 ui,
                                 Vec2::new(btn_w, 28.0 * s),
-                                "Sound ▾",
+                                "Sound",
                                 IconKind::Headphones,
                                 active_popup == Some(ControlPopupKind::Audio),
                                 pal,
@@ -2442,11 +2820,7 @@ fn render_controls_widget(
                                 );
                             } else {
                                 for net in snap.wifi_networks.iter().take(6) {
-                                    let label = if net.connected {
-                                        format!("● {} ({}%)", net.ssid, net.signal)
-                                    } else {
-                                        format!("○ {} ({}%)", net.ssid, net.signal)
-                                    };
+                                    let label = format!("{} ({}%)", net.ssid, net.signal);
                                     if popup_list_row(ui, &label, net.connected, pal, s) {
                                         if net.connected {
                                             dispatch_widget_control(ControlsCommand::DisconnectWifi(
@@ -2470,12 +2844,7 @@ fn render_controls_widget(
                                 );
                             } else {
                                 for dev in snap.bt_devices.iter().take(6) {
-                                    let label = if dev.connected {
-                                        format!("● {}", dev.name)
-                                    } else {
-                                        format!("○ {}", dev.name)
-                                    };
-                                    if popup_list_row(ui, &label, dev.connected, pal, s) {
+                                    if popup_list_row(ui, &dev.name, dev.connected, pal, s) {
                                         let cmd = if dev.connected {
                                             ControlsCommand::DisconnectBluetooth(dev.id.clone())
                                         } else {
@@ -2495,12 +2864,7 @@ fn render_controls_widget(
                                 );
                             } else {
                                 for sink in snap.audio_outputs.iter().take(6) {
-                                    let label = if sink.is_default {
-                                        format!("● {}", sink.name)
-                                    } else {
-                                        format!("○ {}", sink.name)
-                                    };
-                                    if popup_list_row(ui, &label, sink.is_default, pal, s) {
+                                    if popup_list_row(ui, &sink.name, sink.is_default, pal, s) {
                                         dispatch_widget_control(ControlsCommand::SelectAudioOutput(
                                             sink.id.clone(),
                                         ));
@@ -2521,6 +2885,7 @@ fn popup_list_row(
     pal: &WidgetPalette,
     s: f32,
 ) -> bool {
+    crate::ui::fonts::ensure_fallback_fonts_for_text(ui.ctx(), label);
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 22.0 * s), Sense::click());
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
@@ -2533,14 +2898,24 @@ fn popup_list_row(
     } else if resp.hovered() {
         ui.painter().rect_filled(rect, CornerRadius::same(7), pal.sheen);
     }
-    let short: String = label.chars().take(28).collect();
-    ui.painter().text(
-        Pos2::new(rect.left() + 8.0 * s, rect.center().y),
-        Align2::LEFT_CENTER,
-        short,
+    let dot_c = Pos2::new(rect.left() + 10.0 * s, rect.center().y);
+    if active {
+        ui.painter().circle_filled(dot_c, 3.0 * s, pal.accent);
+    } else {
+        ui.painter().circle_stroke(dot_c, 3.0 * s, Stroke::new(1.0 * s, pal.muted));
+    }
+    let text_x = rect.left() + 18.0 * s;
+    let wrap_w = (rect.right() - text_x - 6.0 * s).max(40.0);
+    let galley = ui.painter().layout(
+        label.to_owned(),
         FontId::proportional(10.0 * s),
-        if active { pal.accent } else { pal.text },
+        if active { pal.text } else { pal.muted },
+        wrap_w,
     );
+    let pos = Pos2::new(text_x, rect.center().y - galley.size().y * 0.5);
+    ui.painter()
+        .with_clip_rect(rect.shrink2(Vec2::new(2.0, 1.0)))
+        .galley(pos, galley, Color32::TRANSPARENT);
     resp.clicked()
 }
 

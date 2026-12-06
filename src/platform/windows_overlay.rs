@@ -81,6 +81,9 @@ struct OverlayWndState {
     quit_on_destroy: bool,
     drag_screen_enabled: bool,
     dragging_screen: bool,
+    drag_press_started: Option<Instant>,
+    drag_press_pos_px: POINT,
+    drag_aborted: bool,
     drag_last_cursor_px: POINT,
     drag_delta_px: (i32, i32),
     drag_finished: bool,
@@ -124,6 +127,27 @@ unsafe extern "system" fn layered_wnd_proc(
                     }
                     return LRESULT(0);
                 }
+                if state.drag_screen_enabled
+                    && !state.drag_aborted
+                    && let Some(t0) = state.drag_press_started
+                {
+                    let mut pt = POINT::default();
+                    if unsafe { GetCursorPos(&mut pt) }.is_ok() {
+                        let dx = (pt.x - state.drag_press_pos_px.x).abs();
+                        let dy = (pt.y - state.drag_press_pos_px.y).abs();
+                        if t0.elapsed() >= Duration::from_millis(260) {
+                            state.dragging_screen = true;
+                            state.drag_last_cursor_px = pt;
+                            state.urgent_redraw = true;
+                            unsafe {
+                                SetCapture(hwnd);
+                            }
+                            return LRESULT(0);
+                        } else if dx > 8 || dy > 8 {
+                            state.drag_aborted = true;
+                        }
+                    }
+                }
                 let pos = lparam_to_logical_pos(lparam, state.ppp);
                 if let Some(Event::PointerMoved(last)) = state.pending_events.last_mut() {
                     *last = pos;
@@ -142,11 +166,11 @@ unsafe extern "system" fn layered_wnd_proc(
                 if msg == WM_LBUTTONDOWN && state.drag_screen_enabled {
                     let mut pt = POINT::default();
                     if unsafe { GetCursorPos(&mut pt) }.is_ok() {
-                        state.dragging_screen = true;
+                        state.drag_press_started = Some(Instant::now());
+                        state.drag_press_pos_px = pt;
                         state.drag_last_cursor_px = pt;
-                        unsafe {
-                            SetCapture(hwnd);
-                        }
+                        state.drag_aborted = false;
+                        state.dragging_screen = false;
                     }
                 }
                 let btn = match msg {
@@ -164,11 +188,15 @@ unsafe extern "system" fn layered_wnd_proc(
                 return LRESULT(0);
             }
             WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP => {
-                if msg == WM_LBUTTONUP && state.dragging_screen {
-                    state.dragging_screen = false;
-                    state.drag_finished = true;
-                    unsafe {
-                        let _ = ReleaseCapture();
+                if msg == WM_LBUTTONUP {
+                    state.drag_press_started = None;
+                    state.drag_aborted = false;
+                    if state.dragging_screen {
+                        state.dragging_screen = false;
+                        state.drag_finished = true;
+                        unsafe {
+                            let _ = ReleaseCapture();
+                        }
                     }
                 }
                 let btn = match msg {
@@ -679,6 +707,9 @@ fn run_layered_loop(
         quit_on_destroy: true,
         drag_screen_enabled: false,
         dragging_screen: false,
+        drag_press_started: None,
+        drag_press_pos_px: POINT::default(),
+        drag_aborted: false,
         drag_last_cursor_px: POINT::default(),
         drag_delta_px: (0, 0),
         drag_finished: false,
@@ -1370,6 +1401,9 @@ fn create_aux_layered_window(
         quit_on_destroy: false,
         drag_screen_enabled: drag_screen,
         dragging_screen: false,
+        drag_press_started: None,
+        drag_press_pos_px: POINT::default(),
+        drag_aborted: false,
         drag_last_cursor_px: POINT::default(),
         drag_delta_px: (0, 0),
         drag_finished: false,
@@ -1614,7 +1648,25 @@ impl DesktopClockLayeredWindow {
             accent_color: config.accent_color,
             text_color: config.text_color,
         };
-        let cadence = if matches!(
+        if wnd.drag_screen_enabled
+            && !wnd.dragging_screen
+            && !wnd.drag_aborted
+            && let Some(t0) = wnd.drag_press_started
+            && t0.elapsed() >= Duration::from_millis(260)
+        {
+            let mut pt = POINT::default();
+            if unsafe { GetCursorPos(&mut pt) }.is_ok() {
+                wnd.dragging_screen = true;
+                wnd.drag_last_cursor_px = pt;
+                wnd.urgent_redraw = true;
+                unsafe {
+                    SetCapture(hwnd);
+                }
+            }
+        }
+        let cadence = if wnd.drag_press_started.is_some() {
+            Duration::from_millis(30)
+        } else if matches!(
             kind,
             DesktopWidgetKind::Visualizer | DesktopWidgetKind::Lyric
         ) {

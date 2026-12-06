@@ -18,7 +18,8 @@ use crate::config::{
     DockAllAppsLayout, DockColorMode, DockLauncherIcon, DockLayoutStyle, DockPopupPosition,
     DockPosition, DockTheme,
     IdleDisplayMode, IdlePillIcon, IdlePillModule, KaraokeAnimation, KaraokeLyricMode, LyricLayout,
-    SliderShape, TRANSLATE_LANGUAGES, TaskbarFormat, TaskbarPosition, TextAlign, ThemeMode,
+    LyricLineTransition, SliderShape, TRANSLATE_LANGUAGES, TaskbarFormat, TaskbarPosition,
+    TextAlign, ThemeMode,
     WidgetCalendarLayout, WidgetControlsLayout, WidgetDateStyle, WidgetLyricLayout, WidgetTheme,
     WidgetVisualizerLayout,
 };
@@ -745,6 +746,31 @@ fn setting_toggle_row_new(
     let mut changed = false;
     setting_row_inner(ui, title, hint, Some(accent), |ui| {
         changed = settings_switch(ui, value, accent);
+    });
+    changed
+}
+
+fn widget_custom_bg_controls(
+    ui: &mut egui::Ui,
+    enabled: &mut bool,
+    color: &mut [u8; 4],
+    label: &str,
+    accent: [u8; 3],
+) -> bool {
+    let mut changed = false;
+    setting_row_new(ui, label, None, accent, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if *enabled {
+                let mut col =
+                    Color32::from_rgba_unmultiplied(color[0], color[1], color[2], color[3]);
+                if ui.color_edit_button_srgba(&mut col).changed() {
+                    *color = [col.r(), col.g(), col.b(), col.a()];
+                    changed = true;
+                }
+            }
+            changed |= settings_switch(ui, enabled, accent);
+        });
     });
     changed
 }
@@ -3201,6 +3227,13 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 Some("Disable for floating typography directly over wallpaper"),
                 accent,
             );
+            changed |= widget_custom_bg_controls(
+                ui,
+                &mut config.widget_clock_custom_bg_enabled,
+                &mut config.widget_clock_custom_bg_color,
+                "Custom Clock background color",
+                accent,
+            );
             changed |= setting_slider_row_new(
                 ui,
                 &mut config.desktop_clock_scale,
@@ -3449,6 +3482,13 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 None,
                 accent,
             );
+            changed |= widget_custom_bg_controls(
+                ui,
+                &mut config.widget_visualizer_custom_bg_enabled,
+                &mut config.widget_visualizer_custom_bg_color,
+                "Custom Visualizer background color",
+                accent,
+            );
         });
     });
 
@@ -3524,6 +3564,13 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 None,
                 accent,
             );
+            changed |= widget_custom_bg_controls(
+                ui,
+                &mut config.widget_calendar_custom_bg_enabled,
+                &mut config.widget_calendar_custom_bg_color,
+                "Custom Calendar background color",
+                accent,
+            );
         });
     });
 
@@ -3592,6 +3639,13 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 None,
                 accent,
             );
+            changed |= widget_custom_bg_controls(
+                ui,
+                &mut config.widget_lyric_custom_bg_enabled,
+                &mut config.widget_lyric_custom_bg_color,
+                "Custom Lyric background color",
+                accent,
+            );
         });
     });
 
@@ -3658,6 +3712,13 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 &mut config.widget_controls_show_background,
                 "Show Controls background",
                 None,
+                accent,
+            );
+            changed |= widget_custom_bg_controls(
+                ui,
+                &mut config.widget_controls_custom_bg_enabled,
+                &mut config.widget_controls_custom_bg_color,
+                "Custom Controls background color",
                 accent,
             );
         });
@@ -3861,6 +3922,31 @@ fn render_lyrics_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
                             }
                         });
                 });
+                setting_row_new(
+                    ui,
+                    "Lyric line transition",
+                    Some("15 transition styles when switching between lyric lines"),
+                    accent,
+                    |ui| {
+                        egui::ComboBox::from_id_salt("lyric_line_transition")
+                            .width(180.0)
+                            .selected_text(config.lyric_line_transition.label())
+                            .show_ui(ui, |ui| {
+                                for anim in LyricLineTransition::ALL {
+                                    if ui
+                                        .selectable_value(
+                                            &mut config.lyric_line_transition,
+                                            anim,
+                                            anim.label(),
+                                        )
+                                        .changed()
+                                    {
+                                        changed = true;
+                                    }
+                                }
+                            });
+                    },
+                );
             });
         });
 

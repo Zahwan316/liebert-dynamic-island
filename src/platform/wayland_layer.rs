@@ -177,6 +177,8 @@ struct WaylandState {
     kbd_target_all_apps: bool,
     clock_locked: bool,
     clock_dragging: Option<usize>,
+    clock_press_started: Option<(usize, Instant, Pos2)>,
+    clock_press_aborted: bool,
     clock_drag_offset: Pos2,
     widget_pos: [(f32, f32); 5],
     clock_drag_save_pending: Option<usize>,
@@ -737,7 +739,21 @@ impl PointerHandler for WaylandState {
                 let dragging_this = self.clock_dragging == Some(w_idx);
                 match event.kind {
                     PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
-                        if dragging_this && !self.clock_locked {
+                        if !dragging_this
+                            && !self.clock_locked
+                            && !self.clock_press_aborted
+                            && let Some((pw_idx, t0, p0)) = self.clock_press_started
+                            && pw_idx == w_idx
+                        {
+                            if t0.elapsed() >= Duration::from_millis(260) {
+                                self.clock_dragging = Some(w_idx);
+                                self.clock_drag_offset = p0;
+                            } else if pos.distance(p0) > 10.0 {
+                                self.clock_press_aborted = true;
+                            }
+                        }
+                        let dragging_now = self.clock_dragging == Some(w_idx);
+                        if dragging_now && !self.clock_locked {
                             if let Some((cx, cy)) = linux::hypr_cursor_pos() {
                                 moved_to = Some((
                                     (cx - self.clock_drag_offset.x).max(0.0),
@@ -756,7 +772,7 @@ impl PointerHandler for WaylandState {
                         }
                         if let Some(aux) = self.desktop_widgets[w_idx].as_mut() {
                             aux.pointer_inside = true;
-                            let ev_pos = if dragging_this {
+                            let ev_pos = if dragging_now {
                                 self.clock_drag_offset
                             } else {
                                 pos
@@ -769,6 +785,8 @@ impl PointerHandler for WaylandState {
                         if !dragging_this
                             && let Some(aux) = self.desktop_widgets[w_idx].as_mut()
                         {
+                            self.clock_press_started = None;
+                            self.clock_press_aborted = false;
                             aux.pointer_inside = false;
                             aux.pending_events.push(Event::PointerGone);
                             aux.needs_redraw = true;
@@ -776,8 +794,8 @@ impl PointerHandler for WaylandState {
                     }
                     PointerEventKind::Press { button, .. } => {
                         if button == BTN_LEFT && !self.clock_locked {
-                            self.clock_dragging = Some(w_idx);
-                            self.clock_drag_offset = pos;
+                            self.clock_press_started = Some((w_idx, Instant::now(), pos));
+                            self.clock_press_aborted = false;
                         }
                         if let (Some(btn), Some(aux)) = (
                             map_wayland_button(button),
@@ -793,9 +811,13 @@ impl PointerHandler for WaylandState {
                         }
                     }
                     PointerEventKind::Release { button, .. } => {
-                        if button == BTN_LEFT && dragging_this {
-                            self.clock_dragging = None;
-                            self.clock_drag_save_pending = Some(w_idx);
+                        if button == BTN_LEFT {
+                            self.clock_press_started = None;
+                            self.clock_press_aborted = false;
+                            if dragging_this {
+                                self.clock_dragging = None;
+                                self.clock_drag_save_pending = Some(w_idx);
+                            }
                         }
                         if let (Some(btn), Some(aux)) = (
                             map_wayland_button(button),
@@ -1070,6 +1092,8 @@ pub fn try_run_layer_shell(
         kbd_target_all_apps: false,
         clock_locked: config.desktop_clock_locked,
         clock_dragging: None,
+        clock_press_started: None,
+        clock_press_aborted: false,
         clock_drag_offset: Pos2::ZERO,
         widget_pos: [
             DesktopWidgetKind::Clock.position(&config),
@@ -1563,6 +1587,19 @@ fn sync_wayland_aux_widgets(
                 );
                 wl_state.desktop_widgets[w_idx] = Some(aux);
                 flushed = true;
+            }
+            if wl_state.clock_dragging.is_none()
+                && !wl_state.clock_locked
+                && !wl_state.clock_press_aborted
+                && let Some((pw_idx, t0, p0)) = wl_state.clock_press_started
+                && pw_idx == w_idx
+                && t0.elapsed() >= Duration::from_millis(260)
+            {
+                wl_state.clock_dragging = Some(w_idx);
+                wl_state.clock_drag_offset = p0;
+                if let Some(aux) = wl_state.desktop_widgets[w_idx].as_mut() {
+                    aux.needs_redraw = true;
+                }
             }
             if wl_state.clock_drag_save_pending == Some(w_idx) {
                 wl_state.clock_drag_save_pending = None;

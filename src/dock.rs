@@ -1068,42 +1068,198 @@ fn load_linux_icon_rgba(
 }
 
 #[cfg(target_os = "linux")]
-fn capture_linux_preview_rgba(id: &str) -> Option<(u32, u32, Vec<u8>)> {
-    let win_str = id.strip_prefix("x11:")?;
-    let win: u32 = win_str.parse().ok()?;
-    use x11rb::protocol::xproto::{ConnectionExt as _, ImageFormat};
-    let (conn, _) = x11rb::connect(None).ok()?;
-    let geom = conn.get_geometry(win).ok()?.reply().ok()?;
-    let w = geom.width;
-    let h = geom.height;
-    if w < 16 || h < 16 {
-        return None;
-    }
-    let img = conn
-        .get_image(ImageFormat::Z_PIXMAP, win, 0, 0, w, h, !0)
-        .ok()?
-        .reply()
-        .ok()?;
-    let raw = img.data;
-    if raw.len() < (w as usize) * (h as usize) * 4 {
+fn downsample_rgb_to_rgba(
+    src_w: u32,
+    src_h: u32,
+    bytes_per_px: usize,
+    is_bgr: bool,
+    raw: &[u8],
+) -> Option<(u32, u32, Vec<u8>)> {
+    if src_w < 8 || src_h < 8 || raw.len() < (src_w as usize) * (src_h as usize) * bytes_per_px {
         return None;
     }
     const TW: u32 = 160;
     const TH: u32 = 96;
     let mut out = Vec::with_capacity((TW * TH * 4) as usize);
     for ty in 0..TH {
-        let sy = (ty * h as u32) / TH;
+        let sy = (ty * src_h) / TH;
         for tx in 0..TW {
-            let sx = (tx * w as u32) / TW;
-            let idx = ((sy * w as u32 + sx) * 4) as usize;
-            // X11 ZPixmap is BGRA/BGRX
-            out.push(raw[idx + 2]);
-            out.push(raw[idx + 1]);
-            out.push(raw[idx]);
+            let sx = (tx * src_w) / TW;
+            let idx = ((sy * src_w + sx) as usize) * bytes_per_px;
+            if is_bgr {
+                out.push(raw[idx + 2]);
+                out.push(raw[idx + 1]);
+                out.push(raw[idx]);
+            } else {
+                out.push(raw[idx]);
+                out.push(raw[idx + 1]);
+                out.push(raw[idx + 2]);
+            }
             out.push(255);
         }
     }
     Some((TW, TH, out))
+}
+
+#[cfg(target_os = "linux")]
+fn capture_grim_region_rgba(x: i32, y: i32, w: i32, h: i32) -> Option<(u32, u32, Vec<u8>)> {
+    if w < 16 || h < 16 {
+        return None;
+    }
+    let geom = format!("{x},{y} {w}x{h}");
+    let out = Command::new("grim")
+        .args(["-g", &geom, "-t", "ppm", "-"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let data = out.stdout;
+    // Parse binary PPM header: P6\n<w> <h>\n255\n<rgb bytes>
+    if !data.starts_with(b"P6") {
+        return None;
+    }
+    let mut pos = 2usize;
+    let mut nums = [0u32; 3];
+    let mut n_idx = 0usize;
+    while pos < data.len() && n_idx < 3 {
+        while pos < data.len() && data[pos].is_ascii_whitespace() {
+            pos += 1;
+        }
+        if pos < data.len() && data[pos] == b'#' {
+            while pos < data.len() && data[pos] != b'\n' {
+                pos += 1;
+            }
+            continue;
+        }
+        let start = pos;
+        while pos < data.len() && data[pos].is_ascii_digit() {
+            pos += 1;
+        }
+        if start == pos {
+            return None;
+        }
+        nums[n_idx] = std::str::from_utf8(&data[start..pos]).ok()?.parse().ok()?;
+        n_idx += 1;
+    }
+    if n_idx < 3 || nums[2] == 0 || pos >= data.len() {
+        return None;
+    }
+    pos += 1; // single whitespace separator after maxval
+    downsample_rgb_to_rgba(nums[0], nums[1], 3, false, &data[pos..])
+}
+
+#[cfg(target_os = "linux")]
+fn capture_linux_preview_rgba(id: &str) -> Option<(u32, u32, Vec<u8>)> {
+    if let Some(win_str) = id.strip_prefix("x11:") {
+        let win: u32 = win_str.parse().ok()?;
+        use x11rb::connection::Connection as _;
+        use x11rb::protocol::xproto::{ConnectionExt as _, ImageFormat};
+        let (conn, screen_num) = x11rb::connect(None).ok()?;
+        let screen = conn.setup().roots.get(screen_num)?;
+        let geom = conn.get_geometry(win).ok()?.reply().ok()?;
+        let w = geom.width as i32;
+        let h = geom.height as i32;
+        if w < 16 || h < 16 {
+            return None;
+        }
+        // Capture from root window using translated coordinates to avoid BadMatch on reparented/clipped windows
+        let tr = conn
+            .translate_coordinates(win, screen.root, 0, 0)
+            .ok()?
+            .reply()
+            .ok()?;
+        let sw = screen.width_in_pixels as i32;
+        let sh = screen.height_in_pixels as i32;
+        let dx = tr.dst_x as i32;
+        let dy = tr.dst_y as i32;
+        let x0 = dx.clamp(0, sw);
+        let y0 = dy.clamp(0, sh);
+        let x1 = (dx + w).clamp(0, sw);
+        let y1 = (dy + h).clamp(0, sh);
+        let cw = (x1 - x0).max(0) as u16;
+        let ch = (y1 - y0).max(0) as u16;
+        if cw < 16 || ch < 16 {
+            return None;
+        }
+        let img = conn
+            .get_image(ImageFormat::Z_PIXMAP, screen.root, x0 as i16, y0 as i16, cw, ch, !0)
+            .ok()?
+            .reply()
+            .ok()?;
+        return downsample_rgb_to_rgba(cw as u32, ch as u32, 4, true, &img.data);
+    }
+
+    // Wayland Hyprland preview via grim on visible workspace windows
+    if id.starts_with("0x")
+        && let (Some(sig), Some(runtime)) = (
+            std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE"),
+            std::env::var_os("XDG_RUNTIME_DIR"),
+        )
+    {
+        use std::io::{Read as _, Write as _};
+        use std::os::unix::net::UnixStream;
+        use std::time::Duration;
+        let sock_path = std::path::PathBuf::from(runtime)
+            .join("hypr")
+            .join(sig)
+            .join(".socket.sock");
+        let mut active_ws: Vec<i64> = Vec::new();
+        if let Ok(mut ms) = UnixStream::connect(&sock_path) {
+            let t = Some(Duration::from_millis(80));
+            let _ = ms.set_read_timeout(t);
+            let _ = ms.set_write_timeout(t);
+            if ms.write_all(b"j/monitors").is_ok() {
+                let mut raw = String::new();
+                if ms.read_to_string(&mut raw).is_ok()
+                    && let Ok(mons) = serde_json::from_str::<Vec<serde_json::Value>>(&raw)
+                {
+                    for m in mons {
+                        if let Some(ws_id) = m.get("activeWorkspace").and_then(|w| w.get("id")).and_then(|v| v.as_i64()) {
+                            active_ws.push(ws_id);
+                        }
+                    }
+                }
+            }
+        }
+        if let Ok(mut cs) = UnixStream::connect(&sock_path) {
+            let t = Some(Duration::from_millis(80));
+            let _ = cs.set_read_timeout(t);
+            let _ = cs.set_write_timeout(t);
+            if cs.write_all(b"j/clients").is_ok() {
+                let mut raw = String::new();
+                if cs.read_to_string(&mut raw).is_ok()
+                    && let Ok(list) = serde_json::from_str::<Vec<serde_json::Value>>(&raw)
+                {
+                    for win in list {
+                        if win.get("address").and_then(|v| v.as_str()) != Some(id) {
+                            continue;
+                        }
+                        if win.get("mapped").and_then(|v| v.as_bool()) == Some(false) {
+                            return None;
+                        }
+                        let ws_id = win
+                            .get("workspace")
+                            .and_then(|w| w.get("id"))
+                            .and_then(|v| v.as_i64())
+                            .unwrap_or(-1);
+                        if !active_ws.is_empty() && !active_ws.contains(&ws_id) {
+                            return None;
+                        }
+                        let at = win.get("at").and_then(|v| v.as_array())?;
+                        let size = win.get("size").and_then(|v| v.as_array())?;
+                        let x = at.first()?.as_i64()? as i32;
+                        let y = at.get(1)?.as_i64()? as i32;
+                        let w = size.first()?.as_i64()? as i32;
+                        let h = size.get(1)?.as_i64()? as i32;
+                        return capture_grim_region_rgba(x, y, w, h);
+                    }
+                }
+            }
+        }
+    }
+
+    None
 }
 
 #[cfg(target_os = "linux")]
@@ -1683,7 +1839,7 @@ fn capture_windows_preview_rgba(id: &str) -> Option<(u32, u32, Vec<u8>)> {
             let printed = PrintWindow(hwnd, full_dc, PRINT_WINDOW_FLAGS(2)).as_bool();
             let old_dst = SelectObject(dst_dc, dst_bmp.into());
             let _ = SetStretchBltMode(dst_dc, HALFTONE);
-            let ok = if printed {
+            let mut ok = if printed {
                 StretchBlt(dst_dc, 0, 0, TW, TH, Some(full_dc), 0, 0, sw, sh, SRCCOPY).as_bool()
             } else {
                 StretchBlt(
@@ -1730,6 +1886,39 @@ fn capture_windows_preview_rgba(id: &str) -> Option<(u32, u32, Vec<u8>)> {
                 {
                     rgba.clear();
                 } else {
+                    let all_zero = rgba.iter().all(|&b| b == 0);
+                    if all_zero && printed {
+                        // Some GPU/DirectComposition windows return an empty PrintWindow buffer;
+                        // retry capturing the visible screen rectangle directly.
+                        let old_dst2 = SelectObject(dst_dc, dst_bmp.into());
+                        let _ = SetStretchBltMode(dst_dc, HALFTONE);
+                        ok = StretchBlt(
+                            dst_dc,
+                            0,
+                            0,
+                            TW,
+                            TH,
+                            Some(screen_dc),
+                            rc.left,
+                            rc.top,
+                            sw,
+                            sh,
+                            SRCCOPY,
+                        )
+                        .as_bool();
+                        SelectObject(dst_dc, old_dst2);
+                        if ok {
+                            let _ = GetDIBits(
+                                dst_dc,
+                                dst_bmp,
+                                0,
+                                TH as u32,
+                                Some(rgba.as_mut_ptr().cast()),
+                                &mut bmi,
+                                DIB_RGB_COLORS,
+                            );
+                        }
+                    }
                     for px in rgba.as_chunks_mut::<4>().0 {
                         px.swap(0, 2);
                         if px[3] == 0 {

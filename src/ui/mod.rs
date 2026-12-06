@@ -3856,31 +3856,48 @@ impl IslandApp {
                                             KaraokeLyricMode::Original => k.text,
                                         };
                                         let font = lyrics_bold_font(11.5 * s);
-                                        if let Some((ease, out_frac, in_frac)) = lyric_anim {
+                                        if let Some((_ease, _out_frac, _in_frac)) = lyric_anim {
                                             let avail_w = ui.available_width().max(24.0);
                                             let (row_rect, _) = ui.allocate_exact_size(
                                                 Vec2::new(avail_w, 16.0 * s),
                                                 Sense::hover(),
                                             );
-                                            let shift_px = 11.0 * s;
-                                            if let Some(prev) = &self.pill_lyric_anim.prev_text {
-                                                let out_dim = scale_color_alpha(muted, 1.0 - ease);
+                                            let tr_t = self
+                                                .pill_lyric_anim
+                                                .started_at
+                                                .map_or(1.0, |st| {
+                                                    (now.saturating_duration_since(st).as_secs_f32()
+                                                        / Duration::from_millis(PILL_LYRIC_TRANSITION_MS).as_secs_f32())
+                                                    .clamp(0.0, 1.0)
+                                                });
+                                            let tr = desktop_clock::eval_lyric_line_transition(
+                                                self.config.lyric_line_transition,
+                                                tr_t,
+                                                self.pill_lyric_anim.direction,
+                                                avail_w,
+                                                11.0 * s,
+                                            );
+                                            if let Some(prev) = &self.pill_lyric_anim.prev_text
+                                                && tr.out_alpha > 0.02
+                                            {
+                                                let out_dim = scale_color_alpha(muted, tr.out_alpha);
                                                 let out_lit =
-                                                    scale_color_alpha(text_col, 1.0 - ease);
+                                                    scale_color_alpha(text_col, tr.out_alpha);
                                                 let prev_prog = if self.config.karaoke_lyrics {
                                                     self.pill_lyric_anim.prev_progress
                                                 } else {
                                                     1.0
                                                 };
+                                                let out_rect = row_rect.translate(Vec2::new(tr.out_offset.x, 0.0));
                                                 paint_karaoke_in_rect(
                                                     ui.painter(),
-                                                    row_rect,
+                                                    out_rect,
                                                     prev,
                                                     prev_prog,
                                                     font.clone(),
                                                     out_dim,
                                                     out_lit,
-                                                    out_frac * shift_px,
+                                                    tr.out_offset.y,
                                                     align,
                                                     if self.config.karaoke_lyrics {
                                                         karaoke_style
@@ -3889,22 +3906,32 @@ impl IslandApp {
                                                     },
                                                 );
                                             }
-                                            let in_dim = scale_color_alpha(muted, ease);
-                                            let in_lit = scale_color_alpha(text_col, ease);
+                                            let in_dim = scale_color_alpha(muted, tr.in_alpha);
+                                            let in_lit = scale_color_alpha(text_col, tr.in_alpha);
                                             let prog = if self.config.karaoke_lyrics {
                                                 k.progress
                                             } else {
                                                 1.0
                                             };
+                                            let in_rect = row_rect.translate(Vec2::new(tr.in_offset.x, 0.0));
+                                            let in_font = lyrics_bold_font(11.5 * s * tr.in_scale);
+                                            let clip_rect = Rect::from_min_size(
+                                                in_rect.min,
+                                                Vec2::new(
+                                                    (in_rect.width() * tr.clip_frac).max(1.0),
+                                                    in_rect.height(),
+                                                ),
+                                            );
+                                            let p_clip = ui.painter().with_clip_rect(clip_rect);
                                             paint_karaoke_in_rect(
-                                                ui.painter(),
-                                                row_rect,
+                                                &p_clip,
+                                                in_rect,
                                                 lyric_text,
                                                 prog,
-                                                font,
+                                                in_font,
                                                 in_dim,
                                                 in_lit,
-                                                in_frac * shift_px,
+                                                tr.in_offset.y,
                                                 align,
                                                 if self.config.karaoke_lyrics {
                                                     karaoke_style
@@ -11274,11 +11301,16 @@ impl IslandApp {
 
         if !self.guide_game_selected {
             ui.label(
-                RichText::new("Select a game to open its guide inside the Island")
-                    .size(9.5 * s)
+                RichText::new("Game guides")
+                    .font(ui_bold_font(10.5 * s))
+                    .color(text_col),
+            );
+            ui.label(
+                RichText::new("Select a game to browse maps, builds, or lineups inside the Island")
+                    .size(9.0 * s)
                     .color(muted),
             );
-            ui.add_space(6.0 * s);
+            ui.add_space(8.0 * s);
             let avail_w = ui.available_width();
             let card_w = ((avail_w - 8.0 * s) * 0.5).max(120.0);
             egui::Grid::new("game_guide_grid")
@@ -11287,15 +11319,31 @@ impl IslandApp {
                 .show(ui, |ui| {
                     for (idx, game) in GameGuideGame::ALL.iter().enumerate() {
                         let (rect, resp) =
-                            ui.allocate_exact_size(Vec2::new(card_w, 64.0 * s), Sense::click());
+                            ui.allocate_exact_size(Vec2::new(card_w, 68.0 * s), Sense::click());
                         let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
                         let bg = if resp.hovered() {
-                            surface_tint(is_light, 26)
+                            surface_tint(is_light, 24)
                         } else {
-                            surface_tint(is_light, 14)
+                            surface_tint(is_light, 12)
                         };
-                        ui.painter().rect_filled(rect, CornerRadius::same(10), bg);
-                        let inner = rect.shrink(10.0 * s);
+                        let border = if resp.hovered() {
+                            Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 110)
+                        } else {
+                            surface_tint(is_light, 28)
+                        };
+                        ui.painter().rect_filled(rect, CornerRadius::same(12), bg);
+                        ui.painter().rect_stroke(
+                            rect,
+                            CornerRadius::same(12),
+                            Stroke::new(1.0, border),
+                            egui::StrokeKind::Inside,
+                        );
+                        let inner = rect.shrink2(Vec2::new(12.0 * s, 10.0 * s));
+                        ui.painter().circle_filled(
+                            Pos2::new(inner.right() - 4.0 * s, inner.top() + 8.0 * s),
+                            if resp.hovered() { 3.0 * s } else { 2.2 * s },
+                            if resp.hovered() { accent } else { surface_tint(is_light, 42) },
+                        );
                         ui.painter().text(
                             Pos2::new(inner.left(), inner.top() + 8.0 * s),
                             Align2::LEFT_CENTER,
@@ -11303,12 +11351,16 @@ impl IslandApp {
                             ui_bold_font(11.0 * s),
                             text_col,
                         );
-                        ui.painter().text(
-                            Pos2::new(inner.left(), inner.bottom() - 8.0 * s),
-                            Align2::LEFT_CENTER,
-                            game.subtitle(),
+                        let sub_galley = ui.painter().layout(
+                            game.subtitle().to_owned(),
                             FontId::proportional(8.8 * s),
                             muted,
+                            (inner.width() - 4.0 * s).max(40.0),
+                        );
+                        ui.painter().galley(
+                            Pos2::new(inner.left(), inner.bottom() - sub_galley.size().y - 1.0 * s),
+                            sub_galley,
+                            Color32::TRANSPARENT,
                         );
                         if resp.clicked() {
                             self.guide_game = *game;
@@ -11325,20 +11377,35 @@ impl IslandApp {
 
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 5.0 * s;
-            if ui
-                .add(
-                    egui::Button::new(
-                        RichText::new("◀ Games")
-                            .font(ui_bold_font(9.2 * s))
-                            .color(text_col),
-                    )
-                    .fill(surface_tint(is_light, 16))
-                    .corner_radius(CornerRadius::same(7))
-                    .min_size(Vec2::new(0.0, 21.0 * s)),
-                )
-                .on_hover_cursor(CursorIcon::PointingHand)
-                .clicked()
-            {
+            let (back_rect, back_resp) =
+                ui.allocate_exact_size(Vec2::new(64.0 * s, 22.0 * s), Sense::click());
+            let back_resp = back_resp.on_hover_cursor(CursorIcon::PointingHand);
+            ui.painter().rect_filled(
+                back_rect,
+                CornerRadius::same(7),
+                if back_resp.hovered() {
+                    surface_tint(is_light, 24)
+                } else {
+                    surface_tint(is_light, 14)
+                },
+            );
+            paint_icon(
+                ui.painter(),
+                Rect::from_center_size(
+                    Pos2::new(back_rect.left() + 11.0 * s, back_rect.center().y),
+                    Vec2::splat(10.0 * s),
+                ),
+                IconKind::Previous,
+                text_col,
+            );
+            ui.painter().text(
+                Pos2::new(back_rect.left() + 20.0 * s, back_rect.center().y),
+                Align2::LEFT_CENTER,
+                "Games",
+                ui_bold_font(9.2 * s),
+                text_col,
+            );
+            if back_resp.clicked() {
                 self.guide_game_selected = false;
                 self.guide_val_picker = None;
                 return;
