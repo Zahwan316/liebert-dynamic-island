@@ -1250,9 +1250,8 @@ fn render_visualizer_widget(
             let max_h = inner.height() * 0.78;
             for layer in 0..2 {
                 let mut pts = Vec::with_capacity(pts_count + 2);
-                for i in 0..pts_count {
+                for (i, &lv) in eng.levels.iter().enumerate().take(pts_count) {
                     let x = inner.left() + (i as f32 / (pts_count - 1) as f32) * inner.width();
-                    let lv = eng.levels[i];
                     let h = (lv * max_h * if layer == 0 { 1.0 } else { 0.68 }).max(3.0 * s);
                     pts.push(Pos2::new(x, base_y - h));
                 }
