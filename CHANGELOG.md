@@ -5,6 +5,11 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.5.3] - 2026-12-06
+
+### Fixed
+- **Windows Clippy CI Gate (`src/dock.rs`):** Replaced `rgba.chunks_exact_mut(4)` with `rgba.as_chunks_mut::<4>().0` in `load_windows_icon_rgba` and `capture_windows_preview_rgba` to satisfy `clippy::chunks_exact_to_as_chunks` (`-D warnings`) on Rust 1.100 Windows runner.
+
 ## [0.5.2] - 2026-12-06
 
 ### Added

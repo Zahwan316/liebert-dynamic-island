@@ -10,6 +10,9 @@ tags:
 
 ## 2026-12-06
 
+### Fixed (v0.5.3)
+- `src/dock.rs`: Mengganti `rgba.chunks_exact_mut(4)` menjadi `rgba.as_chunks_mut::<4>().0` pada `load_windows_icon_rgba` dan `capture_windows_preview_rgba` untuk memenuhi lint `clippy::chunks_exact_to_as_chunks` (`-D warnings`) pada runner Windows CI.
+
 ### Added (v0.5.2)
 - `src/dock.rs`, `src/ui/dock.rs`, `src/config.rs`: **macOS-style Desktop Dock**: menambahkan 10 tema (`DockTheme`), mode Dark/Light/Auto (`DockColorMode`), frosted blur + intensitas, animasi magnifikasi parabolik saat hover, opsi padding & margin antar aplikasi, sinkronisasi pinned apps dari Windows Taskbar (`User Pinned\TaskBar`), ikon aplikasi asli (Windows `SHGetFileInfoW`, Linux icon themes PNG dengan cache terbatas 48 tekstur), hover window preview (live thumbnail Windows + quick close), menu klik-kanan (`Open`, `Focus`, `Pin/Unpin`, `Close`, `Force Close`), serta pengelompokan kategori Grid/List pada popup All Applications.
 - `src/ui/desktop_clock.rs`, `src/config.rs`, `src/controls.rs`, `src/platform/{wayland_layer,windows_overlay}.rs`, `src/ui/mod.rs`: **Desktop Widgets Suite**: menambahkan widget **Visualizer** (4 layout), **Calendar** (4 layout), dan **Controls** interaktif (4 layout, terhubung ke `ControlsHandle` tanpa thread tambahan), memperluas widget **Clock & Date** menjadi 8 layout (`DateFocus`, `GlassBanner`, `VerticalBadge`, dll.) + 6 `WidgetDateStyle`, serta menambahkan 10 tema widget (`WidgetTheme`), frosted blur, dan opsi `Remove widget border`.

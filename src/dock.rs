@@ -1122,7 +1122,7 @@ fn load_windows_icon_rgba(icon_name: &str, exec: &str) -> Option<(u32, u32, Vec<
         if lines == 0 {
             rgba.clear();
         } else {
-            for px in rgba.chunks_exact_mut(4) {
+            for px in rgba.as_chunks_mut::<4>().0 {
                 px.swap(0, 2); // BGRA -> RGBA
             }
         }
@@ -1208,7 +1208,7 @@ fn capture_windows_preview_rgba(id: &str) -> Option<(u32, u32, Vec<u8>)> {
                 {
                     rgba.clear();
                 } else {
-                    for px in rgba.chunks_exact_mut(4) {
+                    for px in rgba.as_chunks_mut::<4>().0 {
                         px.swap(0, 2);
                         if px[3] == 0 {
                             px[3] = 255;
