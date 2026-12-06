@@ -8,6 +8,28 @@ tags:
 
 # 04 - Changelog & Dev Log
 
+## 2026-12-06
+
+### Added (v0.4.9)
+- `src/config.rs`, `src/ui/{mod,settings}.rs`: **Modular Custom Idle Pill**: memperluas `IdleDisplayMode::Custom` dengan `IdlePillModule` (12 modul ringkas dari tab lain: `Mascot`, `Clock`, `Battery`, `Temperature`, `Usage`, `Fps`, `Network`, `Pomodoro`, `Music`, `NextEvent`, `Todo`, `CustomText`), lengkap dengan kontrol tambah/hapus/urut di Settings (`NEW`).
+- `src/ui/desktop_clock.rs`, `src/config.rs`, `src/ui/settings.rs`, `src/platform/{wayland_layer,windows_overlay,linux}.rs`, `src/ui/mod.rs`: **Desktop Clock Widget** (default `false`): tampil di desktop (`Layer::Bottom` Wayland/Hyprland, `HWND_BOTTOM` Windows, viewport sekunder X11) dengan drag-and-drop koordinat, 5 tata letak (`Minimal`, `Stacked`, `SplitCard`, `Editorial`, `CompactPill`), scale, date/seconds/backdrop toggles, dan lock posisi (kontrol `NEW`).
+- `src/dock.rs`, `src/ui/dock.rs`, `src/config.rs`, `src/ui/settings.rs`, `src/platform/{wayland_layer,windows_overlay}.rs`, `src/ui/mod.rs`: **Desktop Dock & All Apps Launcher** (default `false`): bar bawah berisi tombol **All Apps** di kiri, aplikasi ter-pin + jendela aktif (Hyprland `j/clients`, X11 `_NET_CLIENT_LIST`, Windows `EnumWindows`), tooltip, right-click pin/unpin, serta floating popup berisi pencarian aplikasi terinstal (`.desktop` / Start Menu `.lnk`) dan tombol **Sleep / Restart / Shutdown** dengan konfirmasi inline (kontrol `NEW`).
+- `src/ui/{mod,icons}.rs`: **System Tab Temperature**: menampilkan suhu CPU & GPU di kartu KPI, ringkasan GPU, dan baris `Temperature` khusus (`IconKind::Thermometer`) di tab `System`.
+- `src/ui/fonts.rs`: Mendaftarkan `FontFamily::Monospace` di `apply_taskbar_fonts_light` dengan memakai ulang blob UI yang sudah dimuat (tanpa tambahan konsumsi font).
+
+### Changed (v0.4.9)
+- `Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`, `CHANGELOG.md`: Bump versi rilis **`0.4.8 -> 0.4.9`**.
+
+### Fixed (v0.4.9)
+- `src/updater.rs`, `src/ui/settings.rs`, `src/platform/{wayland_settings,windows_settings}.rs`: Memperbaiki bug auto-updater menutup aplikasi tanpa update & error network path `//` dengan menyelesaikan unduhan sebelum `quit_for_update`, menormalisasi path `//`/`\\`, menjalankan updater PowerShell terpisah pada Windows (pengganti `cmd /C` ber-kutip), membersihkan env AppImage saat relaunch Linux, dan menangani `ViewportCommand::Close` di runner Settings mandiri.
+- `src/ui/{mod,icons}.rs`, `src/platform/mod.rs`, `src/daemon.rs`, `src/sysmon.rs`: Memindahkan indikator privasi mic/kamera keluar pill di `Idle`/`Compact` (tersembunyi di `Expanded`), menambah glyph mic & kamera + tooltip hover, dan mempertahankan polling privasi saat tab System nonaktif.
+- `src/ui/mod.rs`: Memperbaiki gestur swipe tab berbasis drag kursor (`tab_swipe_origin`).
+
+### Measured (v0.4.9)
+- `cargo fmt --all -- --check`, `cargo test` (**146 passed**), dan `cargo clippy --all-targets -- -D warnings` bersih di Linux; verifikasi target Windows berjalan di CI GitHub Actions (`windows-latest`).
+- Biner `--release` Linux `12,230,952 B` (`Liebert_Dynamic_Island-0.4.9-x86_64.AppImage` `5.6 MB`, `liebert-dynamic-island-linux-x86_64.tar.gz` `5.2 MB`).
+- Wayland `/proc/<pid>/smaps_rollup`: overlay `--demo` **`17,304 kB` RSS / `14,644 kB` PSS** (`3,308 kB` `Pss_Anon`), Settings `--settings` **`17,592 kB` RSS / `13,636 kB` PSS** (`2,668 kB` `Pss_Anon`). Target `< 10 MB` tetap utang teknis pada `Pss_File` halaman biner monolitik. Lihat [[03 - Catatan Rapat & Keputusan]] (ADR-056).
+
 ## 2026-12-05
 
 ### Added (v0.4.8)

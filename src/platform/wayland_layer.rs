@@ -36,13 +36,103 @@ use wayland_client::{Connection, QueueHandle};
 
 use crate::calendar::{self, CalendarCommand};
 use crate::config::Config;
+use crate::dock::{execute_power_action, focus_running_app, launch_app};
 use crate::lyrics;
 use crate::platform::{self, linux};
 use crate::tray::TrayController;
+use crate::ui::desktop_clock::{estimate_desktop_clock_size, render_desktop_clock_ui};
+use crate::ui::dock::{
+    ALL_APPS_POPUP_SIZE, DockRuntimeState, estimate_dock_bar_size, render_all_apps_popup,
+    render_dock_bar,
+};
 use crate::ui::soft_render::SoftCanvas;
 use crate::ui::{self, AppChannels, IslandApp, OverlayBackendMode, SETTINGS_WINDOW_TITLE};
 
 const LAYER_NAMESPACE: &str = "liebert-dynamic-island";
+const CLOCK_NAMESPACE: &str = "liebert-desktop-clock";
+const DOCK_NAMESPACE: &str = "liebert-dock";
+const ALL_APPS_NAMESPACE: &str = "liebert-dock-apps";
+
+struct AuxSurface {
+    layer: LayerSurface,
+    configured: bool,
+    scale_factor: i32,
+    pending_events: Vec<Event>,
+    pointer_inside: bool,
+    needs_redraw: bool,
+    logical_w: u32,
+    logical_h: u32,
+}
+
+impl AuxSurface {
+    fn new(layer: LayerSurface, w: u32, h: u32) -> Self {
+        Self {
+            layer,
+            configured: false,
+            scale_factor: 1,
+            pending_events: Vec::new(),
+            pointer_inside: false,
+            needs_redraw: true,
+            logical_w: w.max(1),
+            logical_h: h.max(1),
+        }
+    }
+}
+
+struct AuxRenderHost {
+    pool: Option<SlotPool>,
+    active_buffer: Option<Buffer>,
+    soft: SoftCanvas,
+    egui_ctx: Option<egui::Context>,
+    committed_w: u32,
+    committed_h: u32,
+    committed_x: i32,
+    committed_y: i32,
+    committed_scale: i32,
+    last_draw: Instant,
+    next_repaint: Instant,
+    font_name: String,
+}
+
+impl AuxRenderHost {
+    fn new() -> Self {
+        Self {
+            pool: None,
+            active_buffer: None,
+            soft: SoftCanvas::new(),
+            egui_ctx: None,
+            committed_w: 0,
+            committed_h: 0,
+            committed_x: i32::MIN,
+            committed_y: i32::MIN,
+            committed_scale: 1,
+            last_draw: Instant::now() - Duration::from_secs(10),
+            next_repaint: Instant::now(),
+            font_name: String::new(),
+        }
+    }
+
+    fn clear(&mut self) {
+        self.active_buffer = None;
+        self.pool = None;
+        self.egui_ctx = None;
+        self.committed_w = 0;
+        self.committed_h = 0;
+        self.committed_x = i32::MIN;
+        self.committed_y = i32::MIN;
+        self.font_name.clear();
+    }
+
+    fn ensure_ctx(&mut self, font_name: &str) -> &egui::Context {
+        if self.egui_ctx.is_none() || self.font_name != font_name {
+            let ctx = egui::Context::default();
+            ui::apply_taskbar_fonts_light(&ctx, font_name);
+            self.font_name = font_name.to_owned();
+            self.egui_ctx = Some(ctx);
+        }
+        self.egui_ctx.as_ref().expect("aux egui ctx initialized")
+    }
+}
 
 enum SettingsIpcCmd {
     ConfigUpdated,
@@ -79,19 +169,72 @@ struct WaylandState {
     modifiers: Modifiers,
     loop_handle: LoopHandle<'static, Self>,
     pending_events: Vec<Event>,
+    desktop_clock: Option<AuxSurface>,
+    dock_bar: Option<AuxSurface>,
+    dock_all_apps: Option<AuxSurface>,
+    kbd_target_all_apps: bool,
+    clock_locked: bool,
+    clock_dragging: bool,
+    clock_drag_offset: Pos2,
+    clock_pos: (f32, f32),
+    clock_drag_save_pending: bool,
+}
+
+struct AuxSurfaceSpec<'a> {
+    layer_level: Layer,
+    anchor: Anchor,
+    kbd: KeyboardInteractivity,
+    namespace: &'a str,
+    width: u32,
+    height: u32,
+    margin_top: i32,
+    margin_bottom: i32,
+    margin_left: i32,
 }
 
 impl WaylandState {
     fn push_key_event(&mut self, event: KeyEvent, pressed: bool, repeat: bool) {
-        if super::wayland_settings::push_wayland_key_event(
-            &mut self.pending_events,
+        let target = if self.kbd_target_all_apps
+            && let Some(aux) = self.dock_all_apps.as_mut()
+        {
+            aux.needs_redraw = true;
+            &mut aux.pending_events
+        } else {
+            self.needs_redraw = true;
+            &mut self.pending_events
+        };
+        let _ = super::wayland_settings::push_wayland_key_event(
+            target,
             self.modifiers,
             event,
             pressed,
             repeat,
-        ) {
-            self.needs_redraw = true;
-        }
+        );
+    }
+
+    fn create_aux_surface(&self, qh: &QueueHandle<Self>, spec: AuxSurfaceSpec<'_>) -> AuxSurface {
+        let wl_surface = self.compositor.create_surface(qh);
+        let layer = self.layer_shell.create_layer_surface(
+            qh,
+            wl_surface,
+            spec.layer_level,
+            Some(spec.namespace),
+            None,
+        );
+        layer.set_anchor(spec.anchor);
+        layer.set_exclusive_zone(-1);
+        layer.set_keyboard_interactivity(spec.kbd);
+        layer.set_margin(spec.margin_top, 0, spec.margin_bottom, spec.margin_left);
+        layer.set_size(spec.width.max(1), spec.height.max(1));
+        layer.commit();
+        AuxSurface::new(layer, spec.width, spec.height)
+    }
+
+    fn aux_surfaces_mut(&mut self) -> impl Iterator<Item = &mut AuxSurface> {
+        self.desktop_clock
+            .iter_mut()
+            .chain(self.dock_bar.iter_mut())
+            .chain(self.dock_all_apps.iter_mut())
     }
     fn create_layer_surface(
         &mut self,
@@ -154,6 +297,17 @@ impl CompositorHandler for WaylandState {
                 self.scale_factor = next;
                 self.needs_redraw = true;
             }
+            return;
+        }
+        for aux in self.aux_surfaces_mut() {
+            if aux.layer.wl_surface() == surface {
+                let next = new_factor.max(1);
+                if next != aux.scale_factor {
+                    aux.scale_factor = next;
+                    aux.needs_redraw = true;
+                }
+                return;
+            }
         }
     }
 
@@ -170,9 +324,15 @@ impl CompositorHandler for WaylandState {
         &mut self,
         _conn: &Connection,
         _qh: &QueueHandle<Self>,
-        _surface: &wl_surface::WlSurface,
+        surface: &wl_surface::WlSurface,
         _time: u32,
     ) {
+        for aux in self.aux_surfaces_mut() {
+            if aux.layer.wl_surface() == surface {
+                aux.needs_redraw = true;
+                return;
+            }
+        }
         self.needs_redraw = true;
     }
 
@@ -183,16 +343,25 @@ impl CompositorHandler for WaylandState {
         surface: &wl_surface::WlSurface,
         output: &wl_output::WlOutput,
     ) {
+        let Some(info) = self.output_state.info(output) else {
+            return;
+        };
+        let next = info.scale_factor.max(1);
         if self
             .layer
             .as_ref()
             .is_some_and(|layer| layer.wl_surface() == surface)
-            && let Some(info) = self.output_state.info(output)
         {
-            let next = info.scale_factor.max(1);
             if next != self.scale_factor {
                 self.scale_factor = next;
                 self.needs_redraw = true;
+            }
+            return;
+        }
+        for aux in self.aux_surfaces_mut() {
+            if aux.layer.wl_surface() == surface && next != aux.scale_factor {
+                aux.scale_factor = next;
+                aux.needs_redraw = true;
             }
         }
     }
@@ -261,6 +430,26 @@ impl LayerShellHandler for WaylandState {
                 self.pending_events.push(Event::PointerGone);
             }
             self.needs_redraw = true;
+            return;
+        }
+        if self
+            .desktop_clock
+            .as_ref()
+            .is_some_and(|a| &a.layer == layer)
+        {
+            self.desktop_clock = None;
+            return;
+        }
+        if self.dock_bar.as_ref().is_some_and(|a| &a.layer == layer) {
+            self.dock_bar = None;
+            return;
+        }
+        if self
+            .dock_all_apps
+            .as_ref()
+            .is_some_and(|a| &a.layer == layer)
+        {
+            self.dock_all_apps = None;
         }
     }
 
@@ -282,6 +471,20 @@ impl LayerShellHandler for WaylandState {
             self.configured = true;
             self.ever_configured = true;
             self.needs_redraw = true;
+            return;
+        }
+        for aux in self.aux_surfaces_mut() {
+            if &aux.layer == layer {
+                if configure.new_size.0 > 0 {
+                    aux.logical_w = configure.new_size.0;
+                }
+                if configure.new_size.1 > 0 {
+                    aux.logical_h = configure.new_size.1;
+                }
+                aux.configured = true;
+                aux.needs_redraw = true;
+                return;
+            }
         }
     }
 }
@@ -350,13 +553,24 @@ impl KeyboardHandler for WaylandState {
         _conn: &Connection,
         _qh: &QueueHandle<Self>,
         _keyboard: &wl_keyboard::WlKeyboard,
-        _surface: &wl_surface::WlSurface,
+        surface: &wl_surface::WlSurface,
         _serial: u32,
         _raw: &[u32],
         _keysyms: &[Keysym],
     ) {
-        self.pending_events.push(Event::WindowFocused(true));
-        self.needs_redraw = true;
+        self.kbd_target_all_apps = self
+            .dock_all_apps
+            .as_ref()
+            .is_some_and(|a| a.layer.wl_surface() == surface);
+        if self.kbd_target_all_apps
+            && let Some(aux) = self.dock_all_apps.as_mut()
+        {
+            aux.pending_events.push(Event::WindowFocused(true));
+            aux.needs_redraw = true;
+        } else {
+            self.pending_events.push(Event::WindowFocused(true));
+            self.needs_redraw = true;
+        }
     }
 
     fn leave(
@@ -364,12 +578,23 @@ impl KeyboardHandler for WaylandState {
         _conn: &Connection,
         _qh: &QueueHandle<Self>,
         _keyboard: &wl_keyboard::WlKeyboard,
-        _surface: &wl_surface::WlSurface,
+        surface: &wl_surface::WlSurface,
         _serial: u32,
     ) {
         self.modifiers = Modifiers::NONE;
-        self.pending_events.push(Event::WindowFocused(false));
-        self.needs_redraw = true;
+        if self
+            .dock_all_apps
+            .as_ref()
+            .is_some_and(|a| a.layer.wl_surface() == surface)
+            && let Some(aux) = self.dock_all_apps.as_mut()
+        {
+            self.kbd_target_all_apps = false;
+            aux.pending_events.push(Event::WindowFocused(false));
+            aux.needs_redraw = true;
+        } else {
+            self.pending_events.push(Event::WindowFocused(false));
+            self.needs_redraw = true;
+        }
     }
 
     fn press_key(
@@ -423,82 +648,246 @@ impl PointerHandler for WaylandState {
         _pointer: &wl_pointer::WlPointer,
         events: &[PointerEvent],
     ) {
-        let Some(active_surface) = self.layer.as_ref().map(|layer| layer.wl_surface()) else {
-            return;
-        };
         for event in events {
-            if &event.surface != active_surface {
+            let pos = Pos2::new(event.position.0 as f32, event.position.1 as f32);
+            if self
+                .layer
+                .as_ref()
+                .is_some_and(|layer| layer.wl_surface() == &event.surface)
+            {
+                match event.kind {
+                    PointerEventKind::Enter { .. } => {
+                        self.pointer_inside = true;
+                        self.last_pointer_pos = pos;
+                        self.pending_events.push(Event::PointerMoved(pos));
+                        self.needs_redraw = true;
+                    }
+                    PointerEventKind::Leave { .. } => {
+                        self.pointer_inside = false;
+                        self.pending_events.push(Event::PointerGone);
+                        self.needs_redraw = true;
+                    }
+                    PointerEventKind::Motion { .. } => {
+                        self.pointer_inside = true;
+                        self.last_pointer_pos = pos;
+                        self.pending_events.push(Event::PointerMoved(pos));
+                        self.needs_redraw = true;
+                    }
+                    PointerEventKind::Press { button, .. } => {
+                        if let Some(btn) = map_wayland_button(button) {
+                            self.last_pointer_pos = pos;
+                            self.pending_events.push(Event::PointerButton {
+                                pos,
+                                button: btn,
+                                pressed: true,
+                                modifiers: Modifiers::NONE,
+                            });
+                            self.needs_redraw = true;
+                        }
+                    }
+                    PointerEventKind::Release { button, .. } => {
+                        if let Some(btn) = map_wayland_button(button) {
+                            self.last_pointer_pos = pos;
+                            self.pending_events.push(Event::PointerButton {
+                                pos,
+                                button: btn,
+                                pressed: false,
+                                modifiers: Modifiers::NONE,
+                            });
+                            self.needs_redraw = true;
+                        }
+                    }
+                    PointerEventKind::Axis {
+                        horizontal,
+                        vertical,
+                        ..
+                    } => {
+                        let dx = if horizontal.absolute.abs() > 0.0 {
+                            -(horizontal.absolute as f32)
+                        } else {
+                            -(horizontal.discrete as f32) * 20.0
+                        };
+                        let dy = if vertical.absolute.abs() > 0.0 {
+                            -(vertical.absolute as f32)
+                        } else {
+                            -(vertical.discrete as f32) * 20.0
+                        };
+                        if dx != 0.0 || dy != 0.0 {
+                            self.pending_events.push(Event::MouseWheel {
+                                unit: egui::MouseWheelUnit::Point,
+                                delta: Vec2::new(dx, dy),
+                                phase: egui::TouchPhase::Move,
+                                source: egui::MouseWheelSource::Unknown,
+                                modifiers: Modifiers::NONE,
+                            });
+                            self.needs_redraw = true;
+                        }
+                    }
+                }
                 continue;
             }
-            let pos = Pos2::new(event.position.0 as f32, event.position.1 as f32);
-            match event.kind {
-                PointerEventKind::Enter { .. } => {
-                    self.pointer_inside = true;
-                    self.last_pointer_pos = pos;
-                    self.pending_events.push(Event::PointerMoved(pos));
-                    self.needs_redraw = true;
-                }
-                PointerEventKind::Leave { .. } => {
-                    self.pointer_inside = false;
-                    self.pending_events.push(Event::PointerGone);
-                    self.needs_redraw = true;
-                }
-                PointerEventKind::Motion { .. } => {
-                    self.pointer_inside = true;
-                    self.last_pointer_pos = pos;
-                    self.pending_events.push(Event::PointerMoved(pos));
-                    self.needs_redraw = true;
-                }
-                PointerEventKind::Press { button, .. } => {
-                    if let Some(btn) = map_wayland_button(button) {
-                        self.last_pointer_pos = pos;
-                        self.pending_events.push(Event::PointerButton {
-                            pos,
-                            button: btn,
-                            pressed: true,
-                            modifiers: Modifiers::NONE,
-                        });
-                        self.needs_redraw = true;
+
+            if self
+                .desktop_clock
+                .as_ref()
+                .is_some_and(|a| a.layer.wl_surface() == &event.surface)
+            {
+                let mut moved_to: Option<(f32, f32)> = None;
+                match event.kind {
+                    PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                        if self.clock_dragging && !self.clock_locked {
+                            if let Some((cx, cy)) = linux::hypr_cursor_pos() {
+                                moved_to = Some((
+                                    (cx - self.clock_drag_offset.x).max(0.0),
+                                    (cy - self.clock_drag_offset.y).max(0.0),
+                                ));
+                            } else {
+                                let dx = pos.x - self.clock_drag_offset.x;
+                                let dy = pos.y - self.clock_drag_offset.y;
+                                if dx.abs() >= 1.0 || dy.abs() >= 1.0 {
+                                    moved_to = Some((
+                                        (self.clock_pos.0 + dx).max(0.0),
+                                        (self.clock_pos.1 + dy).max(0.0),
+                                    ));
+                                }
+                            }
+                        }
+                        if let Some(aux) = self.desktop_clock.as_mut() {
+                            aux.pointer_inside = true;
+                            let ev_pos = if self.clock_dragging {
+                                self.clock_drag_offset
+                            } else {
+                                pos
+                            };
+                            aux.pending_events.push(Event::PointerMoved(ev_pos));
+                            aux.needs_redraw = true;
+                        }
                     }
-                }
-                PointerEventKind::Release { button, .. } => {
-                    if let Some(btn) = map_wayland_button(button) {
-                        self.last_pointer_pos = pos;
-                        self.pending_events.push(Event::PointerButton {
-                            pos,
-                            button: btn,
-                            pressed: false,
-                            modifiers: Modifiers::NONE,
-                        });
-                        self.needs_redraw = true;
+                    PointerEventKind::Leave { .. } => {
+                        if !self.clock_dragging
+                            && let Some(aux) = self.desktop_clock.as_mut()
+                        {
+                            aux.pointer_inside = false;
+                            aux.pending_events.push(Event::PointerGone);
+                            aux.needs_redraw = true;
+                        }
                     }
-                }
-                PointerEventKind::Axis {
-                    horizontal,
-                    vertical,
-                    ..
-                } => {
-                    let dx = if horizontal.absolute.abs() > 0.0 {
-                        -(horizontal.absolute as f32)
-                    } else {
-                        -(horizontal.discrete as f32) * 20.0
-                    };
-                    let dy = if vertical.absolute.abs() > 0.0 {
-                        -(vertical.absolute as f32)
-                    } else {
-                        -(vertical.discrete as f32) * 20.0
-                    };
-                    if dx != 0.0 || dy != 0.0 {
-                        self.pending_events.push(Event::MouseWheel {
-                            unit: egui::MouseWheelUnit::Point,
-                            delta: Vec2::new(dx, dy),
-                            phase: egui::TouchPhase::Move,
-                            source: egui::MouseWheelSource::Unknown,
-                            modifiers: Modifiers::NONE,
-                        });
-                        self.needs_redraw = true;
+                    PointerEventKind::Press { button, .. } => {
+                        if button == BTN_LEFT && !self.clock_locked {
+                            self.clock_dragging = true;
+                            self.clock_drag_offset = pos;
+                        }
+                        if let (Some(btn), Some(aux)) =
+                            (map_wayland_button(button), self.desktop_clock.as_mut())
+                        {
+                            aux.pending_events.push(Event::PointerButton {
+                                pos,
+                                button: btn,
+                                pressed: true,
+                                modifiers: Modifiers::NONE,
+                            });
+                            aux.needs_redraw = true;
+                        }
                     }
+                    PointerEventKind::Release { button, .. } => {
+                        if button == BTN_LEFT && self.clock_dragging {
+                            self.clock_dragging = false;
+                            self.clock_drag_save_pending = true;
+                        }
+                        if let (Some(btn), Some(aux)) =
+                            (map_wayland_button(button), self.desktop_clock.as_mut())
+                        {
+                            aux.pending_events.push(Event::PointerButton {
+                                pos,
+                                button: btn,
+                                pressed: false,
+                                modifiers: Modifiers::NONE,
+                            });
+                            aux.needs_redraw = true;
+                        }
+                    }
+                    PointerEventKind::Axis { .. } => {}
                 }
+                if let (Some((nx, ny)), Some(aux)) = (moved_to, self.desktop_clock.as_ref()) {
+                    self.clock_pos = (nx, ny);
+                    aux.layer
+                        .set_margin(ny.round() as i32, 0, 0, nx.round() as i32);
+                    aux.layer.commit();
+                }
+                continue;
+            }
+
+            for slot in [self.dock_bar.as_mut(), self.dock_all_apps.as_mut()]
+                .into_iter()
+                .flatten()
+            {
+                if slot.layer.wl_surface() == &event.surface {
+                    push_pointer_to_aux(slot, event, pos);
+                    break;
+                }
+            }
+        }
+    }
+}
+
+fn push_pointer_to_aux(aux: &mut AuxSurface, event: &PointerEvent, pos: Pos2) {
+    match event.kind {
+        PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+            aux.pointer_inside = true;
+            aux.pending_events.push(Event::PointerMoved(pos));
+            aux.needs_redraw = true;
+        }
+        PointerEventKind::Leave { .. } => {
+            aux.pointer_inside = false;
+            aux.pending_events.push(Event::PointerGone);
+            aux.needs_redraw = true;
+        }
+        PointerEventKind::Press { button, .. } => {
+            if let Some(btn) = map_wayland_button(button) {
+                aux.pending_events.push(Event::PointerButton {
+                    pos,
+                    button: btn,
+                    pressed: true,
+                    modifiers: Modifiers::NONE,
+                });
+                aux.needs_redraw = true;
+            }
+        }
+        PointerEventKind::Release { button, .. } => {
+            if let Some(btn) = map_wayland_button(button) {
+                aux.pending_events.push(Event::PointerButton {
+                    pos,
+                    button: btn,
+                    pressed: false,
+                    modifiers: Modifiers::NONE,
+                });
+                aux.needs_redraw = true;
+            }
+        }
+        PointerEventKind::Axis {
+            horizontal,
+            vertical,
+            ..
+        } => {
+            let dx = if horizontal.absolute.abs() > 0.0 {
+                -(horizontal.absolute as f32)
+            } else {
+                -(horizontal.discrete as f32) * 20.0
+            };
+            let dy = if vertical.absolute.abs() > 0.0 {
+                -(vertical.absolute as f32)
+            } else {
+                -(vertical.discrete as f32) * 20.0
+            };
+            if dx != 0.0 || dy != 0.0 {
+                aux.pending_events.push(Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: Vec2::new(dx, dy),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: Modifiers::NONE,
+                });
+                aux.needs_redraw = true;
             }
         }
     }
@@ -669,6 +1058,15 @@ pub fn try_run_layer_shell(
         modifiers: Modifiers::NONE,
         loop_handle: loop_handle.clone(),
         pending_events: Vec::new(),
+        desktop_clock: None,
+        dock_bar: None,
+        dock_all_apps: None,
+        kbd_target_all_apps: false,
+        clock_locked: config.desktop_clock_locked,
+        clock_dragging: false,
+        clock_drag_offset: Pos2::ZERO,
+        clock_pos: (config.desktop_clock_x, config.desktop_clock_y),
+        clock_drag_save_pending: false,
     };
     wl_state.create_layer_surface(
         &qh,
@@ -778,13 +1176,31 @@ pub fn try_run_layer_shell(
     let mut last_draw = Instant::now();
     let mut last_recreate_attempt = Instant::now() - Duration::from_secs(5);
     let mut recreate_backoff = Duration::from_millis(120);
+    let mut clock_host = AuxRenderHost::new();
+    let mut dock_host = AuxRenderHost::new();
+    let mut all_apps_host = AuxRenderHost::new();
+    let mut dock_state = DockRuntimeState::default();
 
     loop {
         let mut quit_for_update = false;
         while let Ok(cmd) = settings_rx.try_recv() {
             match cmd {
                 SettingsIpcCmd::ConfigUpdated => {
-                    app.apply_external_config(Config::load(), &egui_ctx);
+                    let loaded = Config::load();
+                    wl_state.clock_locked = loaded.desktop_clock_locked;
+                    if !wl_state.clock_dragging {
+                        wl_state.clock_pos = (loaded.desktop_clock_x, loaded.desktop_clock_y);
+                    }
+                    if let Some(aux) = wl_state.desktop_clock.as_mut() {
+                        aux.needs_redraw = true;
+                    }
+                    if let Some(aux) = wl_state.dock_bar.as_mut() {
+                        aux.needs_redraw = true;
+                    }
+                    if let Some(aux) = wl_state.dock_all_apps.as_mut() {
+                        aux.needs_redraw = true;
+                    }
+                    app.apply_external_config(loaded, &egui_ctx);
                 }
                 SettingsIpcCmd::TodosUpdated => {
                     app.reload_todos(&egui_ctx);
@@ -826,6 +1242,18 @@ pub fn try_run_layer_shell(
         if step.open_settings_requested {
             launch_or_focus_settings(&mut cleanup.1, cleanup.0.as_deref());
         }
+
+        sync_wayland_aux_widgets(
+            &qh,
+            &conn,
+            &mut wl_state,
+            &mut app,
+            &mut clock_host,
+            &mut dock_host,
+            &mut all_apps_host,
+            &mut dock_state,
+            &start_time,
+        );
 
         let want_w = if step.visible {
             step.size.x.round().max(1.0) as u32
@@ -1070,9 +1498,452 @@ pub fn try_run_layer_shell(
     }
 
     drop(active_buffer);
+    clock_host.clear();
+    dock_host.clear();
+    all_apps_host.clear();
     match fallback_reason {
         Some(reason) => Err(reason),
         None => Ok(()),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sync_wayland_aux_widgets(
+    qh: &QueueHandle<WaylandState>,
+    conn: &Connection,
+    wl_state: &mut WaylandState,
+    app: &mut IslandApp,
+    clock_host: &mut AuxRenderHost,
+    dock_host: &mut AuxRenderHost,
+    all_apps_host: &mut AuxRenderHost,
+    dock_state: &mut DockRuntimeState,
+    start_time: &Instant,
+) {
+    let now = Instant::now();
+    let mut flushed = false;
+    let screen_w = platform::primary_monitor_logical_width(1.0).max(640.0);
+
+    // 1. Desktop Clock Widget (Layer::Bottom)
+    if app.config().desktop_clock_enabled {
+        let want_sz = estimate_desktop_clock_size(app.config());
+        let want_w = want_sz.x.round().max(40.0) as u32;
+        let want_h = want_sz.y.round().max(24.0) as u32;
+        if wl_state.desktop_clock.is_none() {
+            let aux = wl_state.create_aux_surface(
+                qh,
+                AuxSurfaceSpec {
+                    layer_level: Layer::Bottom,
+                    anchor: Anchor::TOP | Anchor::LEFT,
+                    kbd: KeyboardInteractivity::None,
+                    namespace: CLOCK_NAMESPACE,
+                    width: want_w,
+                    height: want_h,
+                    margin_top: wl_state.clock_pos.1.round().max(0.0) as i32,
+                    margin_bottom: 0,
+                    margin_left: wl_state.clock_pos.0.round().max(0.0) as i32,
+                },
+            );
+            wl_state.desktop_clock = Some(aux);
+            flushed = true;
+        }
+        if wl_state.clock_drag_save_pending {
+            wl_state.clock_drag_save_pending = false;
+            let nx = wl_state
+                .clock_pos
+                .0
+                .clamp(0.0, (screen_w - want_w as f32).max(0.0));
+            let ny = wl_state.clock_pos.1.max(0.0);
+            wl_state.clock_pos = (nx, ny);
+            let cfg = app.config_mut();
+            cfg.desktop_clock_x = nx;
+            cfg.desktop_clock_y = ny;
+            let _ = cfg.save();
+        }
+        if let Some(aux) = wl_state.desktop_clock.as_mut()
+            && aux.configured
+        {
+            let x_i = wl_state.clock_pos.0.round().max(0.0) as i32;
+            let y_i = wl_state.clock_pos.1.round().max(0.0) as i32;
+            let pos_or_size_changed = want_w != clock_host.committed_w
+                || want_h != clock_host.committed_h
+                || x_i != clock_host.committed_x
+                || y_i != clock_host.committed_y
+                || aux.scale_factor != clock_host.committed_scale;
+            let time_due = now >= clock_host.next_repaint
+                || (app.config().desktop_clock_show_seconds
+                    && clock_host.last_draw.elapsed() >= Duration::from_millis(500));
+            if pos_or_size_changed || aux.needs_redraw || time_due {
+                let font_name = app.config().font_name.clone();
+                let cfg_snap = app.config().clone();
+                let scale = aux.scale_factor.max(1);
+                let ppp = scale as f32;
+                let events = std::mem::take(&mut aux.pending_events);
+                let raw_input = RawInput {
+                    screen_rect: Some(Rect::from_min_size(
+                        Pos2::ZERO,
+                        Vec2::new(want_w as f32, want_h as f32),
+                    )),
+                    max_texture_side: Some(1024),
+                    time: Some(start_time.elapsed().as_secs_f64()),
+                    events,
+                    ..Default::default()
+                };
+                let ctx = clock_host.ensure_ctx(&font_name).clone();
+                ctx.set_pixels_per_point(ppp);
+                let mut out_action = Default::default();
+                let mut full_output = ctx.run_ui(raw_input, |ui| {
+                    out_action = render_desktop_clock_ui(ui, &cfg_snap);
+                });
+                let _ = out_action;
+                let clipped = ctx.tessellate(full_output.shapes, ppp);
+                clock_host
+                    .soft
+                    .update_textures_before_paint(&mut full_output.textures_delta);
+                let phys_w = (want_w * scale as u32).max(1);
+                let phys_h = (want_h * scale as u32).max(1);
+                let byte_len = (phys_w as usize) * (phys_h as usize) * 4;
+                if clock_host.pool.is_none()
+                    || clock_host
+                        .pool
+                        .as_ref()
+                        .is_some_and(|p| p.len() < byte_len.max(4096))
+                {
+                    clock_host.active_buffer = None;
+                    clock_host.pool =
+                        SlotPool::new((byte_len * 2).max(64 * 1024), &wl_state.shm_state).ok();
+                }
+                if let Some(pool) = clock_host.pool.as_mut()
+                    && let Ok((buf, bytes)) = pool.create_buffer(
+                        phys_w as i32,
+                        phys_h as i32,
+                        (phys_w * 4) as i32,
+                        wl_shm::Format::Argb8888,
+                    )
+                {
+                    clock_host
+                        .soft
+                        .rasterize(phys_w, phys_h, ppp, &clipped, bytes, true);
+                    let wl_surf = aux.layer.wl_surface();
+                    if want_w != clock_host.committed_w || want_h != clock_host.committed_h {
+                        aux.layer.set_size(want_w, want_h);
+                    }
+                    if x_i != clock_host.committed_x || y_i != clock_host.committed_y {
+                        aux.layer.set_margin(y_i, 0, 0, x_i);
+                    }
+                    if scale != clock_host.committed_scale {
+                        wl_surf.set_buffer_scale(scale);
+                    }
+                    let _ = buf.attach_to(wl_surf);
+                    wl_surf.damage_buffer(0, 0, phys_w as i32, phys_h as i32);
+                    wl_surf.commit();
+                    clock_host.active_buffer = Some(buf);
+                    clock_host.committed_w = want_w;
+                    clock_host.committed_h = want_h;
+                    clock_host.committed_x = x_i;
+                    clock_host.committed_y = y_i;
+                    clock_host.committed_scale = scale;
+                    flushed = true;
+                }
+                clock_host
+                    .soft
+                    .free_textures_after_paint(full_output.textures_delta);
+                aux.needs_redraw = false;
+                clock_host.last_draw = now;
+                let step_ms = if cfg_snap.desktop_clock_show_seconds {
+                    500
+                } else {
+                    5000
+                };
+                clock_host.next_repaint = now + Duration::from_millis(step_ms);
+            }
+        }
+    } else if wl_state.desktop_clock.is_some() {
+        wl_state.desktop_clock = None;
+        wl_state.clock_dragging = false;
+        clock_host.clear();
+        platform::trim_heap();
+        flushed = true;
+    }
+
+    // 2. Desktop Dock (Layer::Top) + All Apps Floating Popup (Layer::Overlay)
+    if app.config().dock_enabled {
+        let running_changed = dock_state.refresh_running_if_due(now);
+        let dock_sz = estimate_dock_bar_size(app.config(), dock_state);
+        let want_w = dock_sz.x.round().max(64.0) as u32;
+        let want_h = dock_sz.y.round().max(32.0) as u32;
+        if wl_state.dock_bar.is_none() {
+            let aux = wl_state.create_aux_surface(
+                qh,
+                AuxSurfaceSpec {
+                    layer_level: Layer::Top,
+                    anchor: Anchor::BOTTOM,
+                    kbd: KeyboardInteractivity::None,
+                    namespace: DOCK_NAMESPACE,
+                    width: want_w,
+                    height: want_h,
+                    margin_top: 0,
+                    margin_bottom: 8,
+                    margin_left: 0,
+                },
+            );
+            wl_state.dock_bar = Some(aux);
+            flushed = true;
+        }
+        if let Some(aux) = wl_state.dock_bar.as_mut()
+            && aux.configured
+        {
+            let size_changed = want_w != dock_host.committed_w
+                || want_h != dock_host.committed_h
+                || aux.scale_factor != dock_host.committed_scale;
+            if size_changed || aux.needs_redraw || running_changed {
+                let font_name = app.config().font_name.clone();
+                let scale = aux.scale_factor.max(1);
+                let ppp = scale as f32;
+                let events = std::mem::take(&mut aux.pending_events);
+                let raw_input = RawInput {
+                    screen_rect: Some(Rect::from_min_size(
+                        Pos2::ZERO,
+                        Vec2::new(want_w as f32, want_h as f32),
+                    )),
+                    max_texture_side: Some(1024),
+                    time: Some(start_time.elapsed().as_secs_f64()),
+                    events,
+                    ..Default::default()
+                };
+                let ctx = dock_host.ensure_ctx(&font_name).clone();
+                ctx.set_pixels_per_point(ppp);
+                let mut dock_action = Default::default();
+                let mut full_output = ctx.run_ui(raw_input, |ui| {
+                    dock_action = render_dock_bar(ui, app.config_mut(), dock_state);
+                });
+                if dock_action.toggle_all_apps {
+                    dock_state.all_apps_open = !dock_state.all_apps_open;
+                    if !dock_state.all_apps_open {
+                        dock_state.free_popup_cache();
+                    }
+                }
+                if let Some(win_id) = dock_action.focus_window {
+                    focus_running_app(&win_id);
+                }
+                if let Some(exec) = dock_action.launch_exec {
+                    launch_app(&exec);
+                }
+                if dock_action.config_changed {
+                    let _ = app.config().save();
+                }
+
+                let clipped = ctx.tessellate(full_output.shapes, ppp);
+                dock_host
+                    .soft
+                    .update_textures_before_paint(&mut full_output.textures_delta);
+                let phys_w = (want_w * scale as u32).max(1);
+                let phys_h = (want_h * scale as u32).max(1);
+                let byte_len = (phys_w as usize) * (phys_h as usize) * 4;
+                if dock_host.pool.is_none()
+                    || dock_host
+                        .pool
+                        .as_ref()
+                        .is_some_and(|p| p.len() < byte_len.max(4096))
+                {
+                    dock_host.active_buffer = None;
+                    dock_host.pool =
+                        SlotPool::new((byte_len * 2).max(96 * 1024), &wl_state.shm_state).ok();
+                }
+                if let Some(pool) = dock_host.pool.as_mut()
+                    && let Ok((buf, bytes)) = pool.create_buffer(
+                        phys_w as i32,
+                        phys_h as i32,
+                        (phys_w * 4) as i32,
+                        wl_shm::Format::Argb8888,
+                    )
+                {
+                    dock_host
+                        .soft
+                        .rasterize(phys_w, phys_h, ppp, &clipped, bytes, true);
+                    let wl_surf = aux.layer.wl_surface();
+                    if want_w != dock_host.committed_w || want_h != dock_host.committed_h {
+                        aux.layer.set_size(want_w, want_h);
+                    }
+                    if scale != dock_host.committed_scale {
+                        wl_surf.set_buffer_scale(scale);
+                    }
+                    let _ = buf.attach_to(wl_surf);
+                    wl_surf.damage_buffer(0, 0, phys_w as i32, phys_h as i32);
+                    wl_surf.commit();
+                    dock_host.active_buffer = Some(buf);
+                    dock_host.committed_w = want_w;
+                    dock_host.committed_h = want_h;
+                    dock_host.committed_scale = scale;
+                    flushed = true;
+                }
+                dock_host
+                    .soft
+                    .free_textures_after_paint(full_output.textures_delta);
+                aux.needs_redraw = false;
+                dock_host.last_draw = now;
+            }
+        }
+
+        if dock_state.all_apps_open {
+            let pop_w = ALL_APPS_POPUP_SIZE.x.round() as u32;
+            let pop_h = ALL_APPS_POPUP_SIZE.y.round() as u32;
+            let left_m = ((screen_w - dock_sz.x) * 0.5).max(8.0).round() as i32;
+            let bot_m = (app.config().dock_icon_size + 34.0).round() as i32;
+            if wl_state.dock_all_apps.is_none() {
+                let aux = wl_state.create_aux_surface(
+                    qh,
+                    AuxSurfaceSpec {
+                        layer_level: Layer::Overlay,
+                        anchor: Anchor::BOTTOM | Anchor::LEFT,
+                        kbd: KeyboardInteractivity::OnDemand,
+                        namespace: ALL_APPS_NAMESPACE,
+                        width: pop_w,
+                        height: pop_h,
+                        margin_top: 0,
+                        margin_bottom: bot_m,
+                        margin_left: left_m,
+                    },
+                );
+                wl_state.dock_all_apps = Some(aux);
+                flushed = true;
+            }
+            if let Some(aux) = wl_state.dock_all_apps.as_mut()
+                && aux.configured
+            {
+                let moved = left_m != all_apps_host.committed_x
+                    || bot_m != all_apps_host.committed_y
+                    || aux.scale_factor != all_apps_host.committed_scale;
+                if moved || aux.needs_redraw || all_apps_host.committed_w == 0 {
+                    let font_name = app.config().font_name.clone();
+                    let scale = aux.scale_factor.max(1);
+                    let ppp = scale as f32;
+                    let events = std::mem::take(&mut aux.pending_events);
+                    let esc_pressed = events.iter().any(|e| {
+                        matches!(
+                            e,
+                            Event::Key {
+                                key: egui::Key::Escape,
+                                pressed: true,
+                                ..
+                            }
+                        )
+                    });
+                    let raw_input = RawInput {
+                        screen_rect: Some(Rect::from_min_size(
+                            Pos2::ZERO,
+                            Vec2::new(pop_w as f32, pop_h as f32),
+                        )),
+                        max_texture_side: Some(1024),
+                        time: Some(start_time.elapsed().as_secs_f64()),
+                        events,
+                        ..Default::default()
+                    };
+                    let ctx = all_apps_host.ensure_ctx(&font_name).clone();
+                    ctx.set_pixels_per_point(ppp);
+                    let mut pop_action = Default::default();
+                    let mut full_output = ctx.run_ui(raw_input, |ui| {
+                        pop_action = render_all_apps_popup(ui, app.config_mut(), dock_state);
+                    });
+                    if esc_pressed || pop_action.toggle_all_apps {
+                        dock_state.all_apps_open = false;
+                    }
+                    if let Some(exec) = pop_action.launch_exec {
+                        launch_app(&exec);
+                    }
+                    if pop_action.config_changed {
+                        let _ = app.config().save();
+                        if let Some(d_aux) = wl_state.dock_bar.as_mut() {
+                            d_aux.needs_redraw = true;
+                        }
+                    }
+                    if let Some(pwr) = pop_action.power_action {
+                        execute_power_action(pwr);
+                    }
+
+                    if dock_state.all_apps_open {
+                        let clipped = ctx.tessellate(full_output.shapes, ppp);
+                        all_apps_host
+                            .soft
+                            .update_textures_before_paint(&mut full_output.textures_delta);
+                        let phys_w = (pop_w * scale as u32).max(1);
+                        let phys_h = (pop_h * scale as u32).max(1);
+                        let byte_len = (phys_w as usize) * (phys_h as usize) * 4;
+                        if all_apps_host.pool.is_none()
+                            || all_apps_host
+                                .pool
+                                .as_ref()
+                                .is_some_and(|p| p.len() < byte_len.max(4096))
+                        {
+                            all_apps_host.active_buffer = None;
+                            all_apps_host.pool =
+                                SlotPool::new((byte_len * 2).max(256 * 1024), &wl_state.shm_state)
+                                    .ok();
+                        }
+                        if let Some(pool) = all_apps_host.pool.as_mut()
+                            && let Ok((buf, bytes)) = pool.create_buffer(
+                                phys_w as i32,
+                                phys_h as i32,
+                                (phys_w * 4) as i32,
+                                wl_shm::Format::Argb8888,
+                            )
+                        {
+                            all_apps_host
+                                .soft
+                                .rasterize(phys_w, phys_h, ppp, &clipped, bytes, true);
+                            let wl_surf = aux.layer.wl_surface();
+                            if left_m != all_apps_host.committed_x
+                                || bot_m != all_apps_host.committed_y
+                            {
+                                aux.layer.set_margin(0, 0, bot_m, left_m);
+                            }
+                            if scale != all_apps_host.committed_scale {
+                                wl_surf.set_buffer_scale(scale);
+                            }
+                            let _ = buf.attach_to(wl_surf);
+                            wl_surf.damage_buffer(0, 0, phys_w as i32, phys_h as i32);
+                            wl_surf.commit();
+                            all_apps_host.active_buffer = Some(buf);
+                            all_apps_host.committed_w = pop_w;
+                            all_apps_host.committed_h = pop_h;
+                            all_apps_host.committed_x = left_m;
+                            all_apps_host.committed_y = bot_m;
+                            all_apps_host.committed_scale = scale;
+                            flushed = true;
+                        }
+                        all_apps_host
+                            .soft
+                            .free_textures_after_paint(full_output.textures_delta);
+                        aux.needs_redraw = false;
+                        all_apps_host.last_draw = now;
+                    } else {
+                        all_apps_host
+                            .soft
+                            .free_textures_after_paint(full_output.textures_delta);
+                    }
+                }
+            }
+        } else if wl_state.dock_all_apps.is_some() {
+            wl_state.dock_all_apps = None;
+            wl_state.kbd_target_all_apps = false;
+            dock_state.free_popup_cache();
+            all_apps_host.clear();
+            platform::trim_heap();
+            flushed = true;
+        }
+    } else if wl_state.dock_bar.is_some() || wl_state.dock_all_apps.is_some() {
+        wl_state.dock_bar = None;
+        wl_state.dock_all_apps = None;
+        wl_state.kbd_target_all_apps = false;
+        dock_state.all_apps_open = false;
+        dock_state.free_popup_cache();
+        dock_host.clear();
+        all_apps_host.clear();
+        platform::trim_heap();
+        flushed = true;
+    }
+
+    if flushed {
+        let _ = conn.flush();
     }
 }
 

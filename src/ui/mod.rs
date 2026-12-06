@@ -1,3 +1,5 @@
+pub mod desktop_clock;
+pub mod dock;
 pub mod fonts;
 mod icons;
 mod settings;
@@ -5,7 +7,6 @@ mod settings;
 pub mod settings_eframe;
 #[cfg(test)]
 pub use fonts::apply_configured_fonts;
-#[cfg(windows)]
 pub use fonts::apply_taskbar_fonts_light;
 pub use fonts::{
     apply_configured_fonts_light, find_bold_sibling_font, load_font_blob, load_font_spec,
@@ -40,8 +41,8 @@ use crate::calendar::{
 };
 use crate::clock::format_clock_with_date;
 use crate::config::{
-    BackgroundMaterial, Config, IdleDisplayMode, IdlePillIcon, KaraokeAnimation, KaraokeLyricMode,
-    LyricLayout, SliderShape, TextAlign, ThemeMode,
+    BackgroundMaterial, Config, IdleDisplayMode, IdlePillIcon, IdlePillModule, KaraokeAnimation,
+    KaraokeLyricMode, LyricLayout, SliderShape, TextAlign, ThemeMode,
 };
 use crate::controls::{ControlsCommand, SystemControlsSnapshot};
 use crate::game_guide::{
@@ -450,6 +451,11 @@ pub struct IslandApp {
     sys_storage_expanded: bool,
     last_config_idle_display: IdleDisplayMode,
     last_sysmon_enabled: Option<bool>,
+    privacy_badge_hovered: bool,
+    uses_permanent_canvas: bool,
+    tab_swipe_origin: Option<Pos2>,
+    #[cfg(not(windows))]
+    dock_state: dock::DockRuntimeState,
     guide_game: GameGuideGame,
     guide_genshin_region: usize,
     guide_genshin_marker_query: String,
@@ -659,6 +665,11 @@ impl IslandApp {
             sys_storage_expanded: false,
             last_config_idle_display,
             last_sysmon_enabled: None,
+            privacy_badge_hovered: false,
+            uses_permanent_canvas: false,
+            tab_swipe_origin: None,
+            #[cfg(not(windows))]
+            dock_state: dock::DockRuntimeState::default(),
             guide_game: GameGuideGame::default(),
             guide_genshin_region: 0,
             guide_genshin_marker_query: String::new(),
@@ -696,6 +707,13 @@ impl IslandApp {
                     && !self.state.paused
                     && self.config.show_lyrics
                     && self.media.as_ref().is_some_and(|m| m.is_playing)
+            }
+            IdleDisplayMode::Custom => {
+                !self.state.paused
+                    && self
+                        .config
+                        .idle_custom_modules
+                        .contains(&IdlePillModule::Mascot)
             }
             _ => false,
         }
@@ -960,6 +978,28 @@ impl IslandApp {
         }
     }
 
+    fn external_privacy_padding(&self) -> (f32, f32) {
+        let mic = self.system_metrics.mic_active;
+        let cam = self.system_metrics.camera_active;
+        if (!mic && !cam)
+            || self.state.paused
+            || self.state.visual == IslandVisualState::Expanded
+            || self.is_fullscreen_peek_strip()
+        {
+            return (0.0, 0.0);
+        }
+        let s = self.config.scale;
+        let badge_w = if mic && cam { 48.0 * s } else { 26.0 * s };
+        let gap = 6.0 * s;
+        let pad_x = gap + badge_w + 4.0 * s;
+        let pad_y = if self.privacy_badge_hovered {
+            26.0 * s
+        } else {
+            0.0
+        };
+        (pad_x, pad_y)
+    }
+
     fn is_fullscreen_peek_strip(&self) -> bool {
         self.state.fullscreen_peek
             && self.state.fullscreen_active
@@ -1042,9 +1082,7 @@ impl IslandApp {
                                 Vec2::new(self.config.idle_width.max(158.0) * s, 30.0 * s)
                             }
                         }
-                        IdleDisplayMode::Custom => {
-                            Vec2::new(self.config.idle_width.max(120.0) * s, 30.0 * s)
-                        }
+                        IdleDisplayMode::Custom => self.custom_pill_target_size(s),
                         _ => Vec2::new(self.config.idle_width * s, 30.0 * s),
                     }
                 }
@@ -1062,9 +1100,9 @@ impl IslandApp {
                     230.0
                 } else if self.active_tab == IslandTab::System {
                     if self.sys_storage_expanded {
-                        356.0
+                        372.0
                     } else {
-                        244.0
+                        260.0
                     }
                 } else if self.active_tab == IslandTab::GameGuide {
                     if self.guide_browser.is_some() {
@@ -1259,9 +1297,14 @@ impl IslandApp {
         &self.system_metrics
     }
 
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
     pub fn config(&self) -> &Config {
         &self.config
+    }
+
+    #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+    pub fn config_mut(&mut self) -> &mut Config {
+        &mut self.config
     }
 
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -1544,6 +1587,13 @@ impl IslandApp {
                         );
                     }
                     self.system_metrics = metrics;
+                }
+                PlatformEvent::PrivacyActivity {
+                    mic_active,
+                    camera_active,
+                } => {
+                    self.system_metrics.mic_active = mic_active;
+                    self.system_metrics.camera_active = camera_active;
                 }
             }
         }
@@ -2031,7 +2081,19 @@ impl IslandApp {
     }
 
     fn sysmon_should_poll(&self) -> bool {
+        let custom_needs_sysmon = self.effective_idle_mode() == IdleDisplayMode::Custom
+            && self.config.idle_custom_modules.iter().any(|m| {
+                matches!(
+                    m,
+                    IdlePillModule::Battery
+                        | IdlePillModule::Temperature
+                        | IdlePillModule::Usage
+                        | IdlePillModule::Fps
+                        | IdlePillModule::Network
+                )
+            });
         self.config.taskbar_monitor_enabled
+            || custom_needs_sysmon
             || matches!(
                 self.effective_idle_mode(),
                 IdleDisplayMode::System | IdleDisplayMode::Battery
@@ -2428,9 +2490,13 @@ impl IslandApp {
             }
         } else {
             let pointer_busy = ctx.input(|i| i.pointer.any_down());
-            let ctx_hovered = external_hovered
-                || self.last_egui_hovered
-                || ctx.input(|i| i.pointer.hover_pos().is_some());
+            let privacy_only_hover = self.privacy_badge_hovered
+                && !self.last_egui_hovered
+                && self.state.visual == IslandVisualState::Idle;
+            let ctx_hovered = !privacy_only_hover
+                && (external_hovered
+                    || self.last_egui_hovered
+                    || ctx.input(|i| i.pointer.hover_pos().is_some()));
             let over = platform::detect_overlay_hover(HoverPollInput {
                 window_title: WINDOW_TITLE,
                 ctx_hovered,
@@ -2608,7 +2674,12 @@ impl IslandApp {
             self.size_velocity = Vec2::ZERO;
         }
 
-        let rounded_size = Vec2::new(self.current_size.x.round(), self.current_size.y.round());
+        self.uses_permanent_canvas = mode == OverlayBackendMode::Eframe && cfg!(windows);
+        let (priv_pad_x, priv_pad_y) = self.external_privacy_padding();
+        let rounded_size = Vec2::new(
+            (self.current_size.x + priv_pad_x * 2.0).round(),
+            (self.current_size.y + priv_pad_y).round(),
+        );
         if mode == OverlayBackendMode::Eframe {
             if cfg!(windows) {
                 // On Windows, keep one permanent transparent canvas at y = 0: opening, closing and
@@ -2781,7 +2852,12 @@ impl IslandApp {
             false
         };
         let showing_live_seconds = self.state.visual == IslandVisualState::Idle
-            && self.effective_idle_mode() == IdleDisplayMode::Clock
+            && (self.effective_idle_mode() == IdleDisplayMode::Clock
+                || (self.effective_idle_mode() == IdleDisplayMode::Custom
+                    && self
+                        .config
+                        .idle_custom_modules
+                        .contains(&IdlePillModule::Clock)))
             && self.config.clock_show_seconds;
         let pomodoro_running = self.pomodoro.running;
         let battery_charging_animating = self.active_tab == IslandTab::Battery
@@ -3012,8 +3088,14 @@ impl IslandApp {
             self.sync_album_art_texture(&ctx);
         }
 
+        if !allow_inline_settings {
+            self.installed_fonts = None;
+        }
         let ear_w = self.notch_ear_width();
         let vis = self.visibility_anim.clamp(0.0, 1.0);
+        if vis <= 0.005 {
+            self.privacy_badge_hovered = false;
+        }
         if vis > 0.005 {
             let top_y = self.effective_top_offset();
             let slide_y = -((self.current_size.y + top_y) * (1.0 - vis)) * 0.65;
@@ -3027,7 +3109,11 @@ impl IslandApp {
                     {
                         let card_x =
                             canvas.left() + ((canvas.width() - self.current_size.x) * 0.5).max(0.0);
-                        let card_y = canvas.top() + top_y + slide_y;
+                        let card_y = if self.uses_permanent_canvas {
+                            canvas.top() + top_y + slide_y
+                        } else {
+                            canvas.top() + slide_y
+                        };
                         Rect::from_min_size(Pos2::new(card_x, card_y), self.current_size)
                     } else {
                         canvas
@@ -3240,7 +3326,7 @@ impl IslandApp {
                                 IslandVisualState::Idle => self.render_idle(ui, &ctx, now),
                             }
                         });
-                        self.paint_privacy_indicator(ui.painter(), card_rect, now);
+                        self.render_external_privacy_indicator(ui, card_rect, vis, now);
                     }
                 });
         }
@@ -3256,6 +3342,7 @@ impl IslandApp {
         let prev_lyric_opts = self.lyric_fetch_opts();
         let mut config_dirty = false;
         let mut test_notif_req = false;
+        let mut exit_for_update = false;
         render_settings_viewport(
             &ctx,
             SettingsWindowState {
@@ -3273,8 +3360,16 @@ impl IslandApp {
                 test_notification_requested: &mut test_notif_req,
                 installed_fonts: &mut self.installed_fonts,
                 font_search: &mut self.font_search,
+                exit_for_update: &mut exit_for_update,
             },
         );
+        if exit_for_update {
+            self.allow_close = true;
+            if let Some(tx) = &self.channels.daemon_tx {
+                let _ = tx.send(UiToDaemon::ExitDaemon);
+            }
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
         if test_notif_req {
             self.push_test_notification(now);
             ctx.request_repaint();
@@ -3293,6 +3388,152 @@ impl IslandApp {
                 }
             }
             ctx.request_repaint();
+        }
+
+        #[cfg(not(windows))]
+        self.render_eframe_aux_widgets(&ctx, now);
+    }
+}
+
+#[cfg(not(windows))]
+impl IslandApp {
+    fn render_eframe_aux_widgets(&mut self, ctx: &egui::Context, now: Instant) {
+        let mut aux_config_dirty = false;
+        let ppp = ctx.pixels_per_point().max(1.0);
+        let mon_size = ctx
+            .input(|i| i.viewport().monitor_size)
+            .unwrap_or_else(|| Vec2::new(platform::primary_monitor_logical_width(ppp), 900.0));
+
+        if self.config.desktop_clock_enabled {
+            let sz = desktop_clock::estimate_desktop_clock_size(&self.config);
+            let vp_id = egui::ViewportId::from_hash_of("liebert_desktop_clock");
+            let builder = egui::ViewportBuilder::default()
+                .with_title("Liebert Desktop Clock")
+                .with_app_id("liebert-desktop-clock")
+                .with_decorations(false)
+                .with_transparent(true)
+                .with_taskbar(false)
+                .with_active(false)
+                .with_resizable(false)
+                .with_window_level(egui::WindowLevel::AlwaysOnBottom)
+                .with_inner_size(sz)
+                .with_position(Pos2::new(
+                    self.config.desktop_clock_x,
+                    self.config.desktop_clock_y,
+                ));
+            let cfg_ref = &mut self.config;
+            ctx.show_viewport_immediate(vp_id, builder, |ui, _| {
+                let out = desktop_clock::render_desktop_clock_ui(ui, cfg_ref);
+                if let Some(delta) = out.drag_delta {
+                    cfg_ref.desktop_clock_x = (cfg_ref.desktop_clock_x + delta.x)
+                        .clamp(0.0, (mon_size.x - sz.x).max(0.0));
+                    cfg_ref.desktop_clock_y = (cfg_ref.desktop_clock_y + delta.y)
+                        .clamp(0.0, (mon_size.y - sz.y).max(0.0));
+                    ui.ctx()
+                        .send_viewport_cmd(ViewportCommand::OuterPosition(Pos2::new(
+                            cfg_ref.desktop_clock_x,
+                            cfg_ref.desktop_clock_y,
+                        )));
+                }
+                if out.drag_stopped {
+                    aux_config_dirty = true;
+                }
+                ui.ctx().request_repaint_after(Duration::from_millis(
+                    if cfg_ref.desktop_clock_show_seconds {
+                        500
+                    } else {
+                        5000
+                    },
+                ));
+            });
+        }
+
+        if self.config.dock_enabled {
+            self.dock_state.refresh_running_if_due(now);
+            let sz = dock::estimate_dock_bar_size(&self.config, &self.dock_state);
+            let dock_x = ((mon_size.x - sz.x) * 0.5).max(0.0);
+            let dock_y = (mon_size.y - sz.y - 8.0).max(0.0);
+            let vp_id = egui::ViewportId::from_hash_of("liebert_dock");
+            let builder = egui::ViewportBuilder::default()
+                .with_title("Liebert Dock")
+                .with_app_id("liebert-dock")
+                .with_decorations(false)
+                .with_transparent(true)
+                .with_taskbar(false)
+                .with_active(false)
+                .with_resizable(false)
+                .with_window_level(egui::WindowLevel::AlwaysOnTop)
+                .with_inner_size(sz)
+                .with_position(Pos2::new(dock_x, dock_y));
+            let cfg_ref = &mut self.config;
+            let ds_ref = &mut self.dock_state;
+            ctx.show_viewport_immediate(vp_id, builder, |ui, _| {
+                let act = dock::render_dock_bar(ui, cfg_ref, ds_ref);
+                if act.toggle_all_apps {
+                    ds_ref.all_apps_open = !ds_ref.all_apps_open;
+                    if !ds_ref.all_apps_open {
+                        ds_ref.free_popup_cache();
+                    }
+                }
+                if let Some(id) = act.focus_window {
+                    crate::dock::focus_running_app(&id);
+                }
+                if let Some(exec) = act.launch_exec {
+                    crate::dock::launch_app(&exec);
+                }
+                if act.config_changed {
+                    aux_config_dirty = true;
+                }
+                ui.ctx().request_repaint_after(Duration::from_millis(900));
+            });
+
+            if self.dock_state.all_apps_open {
+                let pop_sz = dock::ALL_APPS_POPUP_SIZE;
+                let pop_x = dock_x.clamp(8.0, (mon_size.x - pop_sz.x - 8.0).max(8.0));
+                let pop_y =
+                    (mon_size.y - (self.config.dock_icon_size + 26.0) - pop_sz.y - 12.0).max(8.0);
+                let pop_id = egui::ViewportId::from_hash_of("liebert_dock_apps");
+                let pop_builder = egui::ViewportBuilder::default()
+                    .with_title("Liebert All Apps")
+                    .with_app_id("liebert-dock-apps")
+                    .with_decorations(false)
+                    .with_transparent(true)
+                    .with_taskbar(false)
+                    .with_active(true)
+                    .with_resizable(false)
+                    .with_window_level(egui::WindowLevel::AlwaysOnTop)
+                    .with_inner_size(pop_sz)
+                    .with_position(Pos2::new(pop_x, pop_y));
+                let cfg_ref = &mut self.config;
+                let ds_ref = &mut self.dock_state;
+                ctx.show_viewport_immediate(pop_id, pop_builder, |ui, _| {
+                    let act = dock::render_all_apps_popup(ui, cfg_ref, ds_ref);
+                    if act.toggle_all_apps || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        ds_ref.all_apps_open = false;
+                        ds_ref.free_popup_cache();
+                    }
+                    if let Some(exec) = act.launch_exec {
+                        crate::dock::launch_app(&exec);
+                    }
+                    if act.config_changed {
+                        aux_config_dirty = true;
+                    }
+                    if let Some(pwr) = act.power_action {
+                        crate::dock::execute_power_action(pwr);
+                    }
+                });
+            }
+        } else if self.dock_state.all_apps_open {
+            self.dock_state.all_apps_open = false;
+            self.dock_state.free_popup_cache();
+        }
+
+        if aux_config_dirty {
+            if let Some(tx) = &self.channels.daemon_tx {
+                let _ = tx.send(UiToDaemon::ConfigSaved(self.config.clone()));
+            } else {
+                let _ = self.config.save();
+            }
         }
     }
 }
@@ -3778,7 +4019,7 @@ impl IslandApp {
                 return;
             }
             IdleDisplayMode::Custom => {
-                self.render_idle_custom_pill(ui, accent, text_col, s);
+                self.render_idle_custom_pill(ui, [accent, text_col, muted], align, s, now);
                 return;
             }
             IdleDisplayMode::System => {
@@ -4071,44 +4312,484 @@ impl IslandApp {
         }
     }
 
+    fn custom_pill_modules(&self) -> &[IdlePillModule] {
+        const FALLBACK: &[IdlePillModule] = &[IdlePillModule::CustomText];
+        if self.config.idle_custom_modules.is_empty() {
+            FALLBACK
+        } else {
+            &self.config.idle_custom_modules
+        }
+    }
+
+    fn custom_pill_target_size(&self, s: f32) -> Vec2 {
+        let modules = self.custom_pill_modules();
+        let has_mascot = modules.contains(&IdlePillModule::Mascot) && !self.state.paused;
+        let mut content_w = 0.0_f32;
+        for (idx, &module) in modules.iter().enumerate() {
+            if idx > 0 {
+                content_w += 10.0 * s;
+            }
+            let mw = match module {
+                IdlePillModule::Mascot => 20.0 * s,
+                IdlePillModule::Clock => {
+                    let (t, tz) = clock_display_parts(&self.config);
+                    let len = stabilized_clock_measure_text(&t).len()
+                        + tz.as_ref().map_or(0, |z| z.len() + 1);
+                    (len as f32 * 6.8 + 14.0) * s
+                }
+                IdlePillModule::Battery => 50.0 * s,
+                IdlePillModule::Temperature => {
+                    if self.system_metrics.cpu_temp_c.is_some()
+                        && self.system_metrics.gpu_temp_c.is_some()
+                    {
+                        72.0 * s
+                    } else {
+                        48.0 * s
+                    }
+                }
+                IdlePillModule::Usage => 78.0 * s,
+                IdlePillModule::Fps => {
+                    if self.system_metrics.game_active && self.system_metrics.fps.is_some() {
+                        62.0 * s
+                    } else {
+                        54.0 * s
+                    }
+                }
+                IdlePillModule::Network => 86.0 * s,
+                IdlePillModule::Pomodoro => 54.0 * s,
+                IdlePillModule::Music => {
+                    if self.media.is_some() {
+                        116.0 * s
+                    } else {
+                        62.0 * s
+                    }
+                }
+                IdlePillModule::NextEvent => 92.0 * s,
+                IdlePillModule::Todo => 58.0 * s,
+                IdlePillModule::CustomText => {
+                    let txt = self.config.idle_custom_text.trim();
+                    let chars = if txt.is_empty() {
+                        7
+                    } else {
+                        txt.chars().count()
+                    };
+                    (18.0 + chars.min(20) as f32 * 6.2) * s
+                }
+            };
+            content_w += mw;
+        }
+        let w = (content_w + 30.0 * s)
+            .max(self.config.idle_width * s)
+            .clamp(112.0 * s, 540.0 * s);
+        let h = if has_mascot { 34.0 * s } else { 30.0 * s };
+        Vec2::new(w, h)
+    }
+
     fn render_idle_custom_pill(
         &self,
         ui: &mut egui::Ui,
-        accent: Color32,
-        text_col: Color32,
+        palette: [Color32; 3],
+        align: egui::Align,
         s: f32,
+        now: Instant,
     ) {
-        let label = if self.config.idle_custom_text.trim().is_empty() {
-            "Liebert"
-        } else {
-            self.config.idle_custom_text.trim()
-        };
-        let galley =
-            ui.painter()
-                .layout_no_wrap(label.to_owned(), FontId::proportional(11.0 * s), text_col);
-        let icon_sz = 14.0 * s;
-        let gap = 7.0 * s;
-        let total_w = icon_sz + gap + galley.size().x;
+        let [accent, text_col, muted] = palette;
+        #[derive(Clone)]
+        enum Seg {
+            Mascot,
+            IconText {
+                icon: IconKind,
+                icon_col: Color32,
+                text: String,
+                bold: bool,
+                mono: bool,
+                text_col: Color32,
+            },
+        }
+
+        let m = &self.system_metrics;
+        let modules = self.custom_pill_modules();
+        let mut segs: Vec<Seg> = Vec::with_capacity(modules.len());
+
+        for &module in modules {
+            match module {
+                IdlePillModule::Mascot => {
+                    if !self.state.paused {
+                        segs.push(Seg::Mascot);
+                    }
+                }
+                IdlePillModule::Clock => {
+                    let (t, tz) = clock_display_parts(&self.config);
+                    let txt = if let Some(z) = tz {
+                        format!("{t} {z}")
+                    } else {
+                        t
+                    };
+                    segs.push(Seg::IconText {
+                        icon: IconKind::Clock,
+                        icon_col: accent,
+                        text: txt,
+                        bold: true,
+                        mono: true,
+                        text_col,
+                    });
+                }
+                IdlePillModule::Battery => {
+                    let (txt, col) = match m.battery {
+                        Some(bat) => {
+                            let col = match bat.status {
+                                crate::battery::BatteryStatus::Charging
+                                | crate::battery::BatteryStatus::Full => {
+                                    Color32::from_rgb(96, 206, 146)
+                                }
+                                _ if bat.percent <= self.config.battery_critical_pct => {
+                                    Color32::from_rgb(226, 102, 108)
+                                }
+                                _ if bat.percent <= self.config.battery_warn_pct => {
+                                    Color32::from_rgb(232, 184, 92)
+                                }
+                                _ => accent,
+                            };
+                            let bolt =
+                                if matches!(bat.status, crate::battery::BatteryStatus::Charging) {
+                                    "+"
+                                } else {
+                                    ""
+                                };
+                            (format!("{}%{bolt}", bat.percent), col)
+                        }
+                        None => ("AC".to_owned(), muted),
+                    };
+                    segs.push(Seg::IconText {
+                        icon: IconKind::Battery,
+                        icon_col: col,
+                        text: txt,
+                        bold: false,
+                        mono: true,
+                        text_col,
+                    });
+                }
+                IdlePillModule::Temperature => {
+                    let txt = match (m.cpu_temp_c, m.gpu_temp_c) {
+                        (Some(c), Some(g)) => format!("{c:.0}°/{g:.0}°"),
+                        (Some(c), None) => format!("{c:.0}°C"),
+                        (None, Some(g)) => format!("{g:.0}°C"),
+                        (None, None) => "--°C".to_owned(),
+                    };
+                    let peak = match (m.cpu_temp_c, m.gpu_temp_c) {
+                        (Some(c), Some(g)) => Some(c.max(g)),
+                        (c, g) => c.or(g),
+                    };
+                    let col = match peak {
+                        Some(v) if v >= 83.0 => Color32::from_rgb(232, 98, 102),
+                        Some(v) if v >= 66.0 => Color32::from_rgb(236, 178, 84),
+                        Some(_) => Color32::from_rgb(98, 214, 146),
+                        None => muted,
+                    };
+                    segs.push(Seg::IconText {
+                        icon: IconKind::Thermometer,
+                        icon_col: col,
+                        text: txt,
+                        bold: false,
+                        mono: true,
+                        text_col,
+                    });
+                }
+                IdlePillModule::Usage => {
+                    let col = if m.cpu_pct >= 85.0 || m.ram_pct >= 90.0 {
+                        Color32::from_rgb(226, 110, 108)
+                    } else {
+                        Color32::from_rgb(104, 152, 245)
+                    };
+                    segs.push(Seg::IconText {
+                        icon: IconKind::Cpu,
+                        icon_col: col,
+                        text: format!("{:.0}%/{:.0}%", m.cpu_pct, m.ram_pct),
+                        bold: false,
+                        mono: true,
+                        text_col,
+                    });
+                }
+                IdlePillModule::Fps => {
+                    let (txt, col) = if let Some(fps) = m.fps.filter(|_| m.game_active) {
+                        let col = if fps >= 55.0 {
+                            Color32::from_rgb(86, 206, 134)
+                        } else if fps >= 30.0 {
+                            Color32::from_rgb(232, 184, 92)
+                        } else {
+                            Color32::from_rgb(226, 102, 108)
+                        };
+                        (format!("{fps:.0} FPS"), col)
+                    } else if let Some(gpu) = m.gpu_pct {
+                        (format!("GPU {gpu:.0}%"), accent)
+                    } else {
+                        ("-- FPS".to_owned(), muted)
+                    };
+                    segs.push(Seg::IconText {
+                        icon: IconKind::Gamepad,
+                        icon_col: col,
+                        text: txt,
+                        bold: true,
+                        mono: true,
+                        text_col,
+                    });
+                }
+                IdlePillModule::Network => {
+                    segs.push(Seg::IconText {
+                        icon: IconKind::Wifi,
+                        icon_col: Color32::from_rgb(84, 194, 212),
+                        text: format!(
+                            "↓{} ↑{}",
+                            crate::sysmon::format_speed_bps(m.net_down_bps),
+                            crate::sysmon::format_speed_bps(m.net_up_bps)
+                        ),
+                        bold: false,
+                        mono: true,
+                        text_col,
+                    });
+                }
+                IdlePillModule::Pomodoro => {
+                    let secs = self.pomodoro.remaining_secs;
+                    let txt = format!("{:02}:{:02}", secs / 60, secs % 60);
+                    segs.push(Seg::IconText {
+                        icon: IconKind::Timer,
+                        icon_col: if self.pomodoro.running { accent } else { muted },
+                        text: txt,
+                        bold: self.pomodoro.running,
+                        mono: true,
+                        text_col: if self.pomodoro.running {
+                            text_col
+                        } else {
+                            muted
+                        },
+                    });
+                }
+                IdlePillModule::Music => {
+                    let txt = if let Some(track) = &self.media {
+                        let lyric = active_karaoke(&self.lyrics, self.current_lyric_ms(now))
+                            .map(|k| k.text)
+                            .unwrap_or("");
+                        let raw = if !lyric.is_empty() {
+                            lyric.to_owned()
+                        } else if !track.title.is_empty() {
+                            track.title.clone()
+                        } else {
+                            "Playing".to_owned()
+                        };
+                        truncate_with_ellipsis(&raw, |c| c.chars().count() <= 18)
+                    } else {
+                        "Idle".to_owned()
+                    };
+                    segs.push(Seg::IconText {
+                        icon: IconKind::MusicNote,
+                        icon_col: if self.media.as_ref().is_some_and(|t| t.is_playing) {
+                            accent
+                        } else {
+                            muted
+                        },
+                        text: txt,
+                        bold: false,
+                        mono: false,
+                        text_col: if self.media.is_some() {
+                            text_col
+                        } else {
+                            muted
+                        },
+                    });
+                }
+                IdlePillModule::NextEvent => {
+                    let now_utc = chrono::Utc::now().timestamp();
+                    let txt = if let Some(ev) =
+                        upcoming_events(&self.calendar_events, now_utc, 1).first()
+                    {
+                        format!(
+                            "{} {}",
+                            truncate_with_ellipsis(&ev.summary, |c| c.chars().count() <= 10),
+                            format_countdown(ev.start_utc, ev.end_utc, now_utc)
+                        )
+                    } else {
+                        "No events".to_owned()
+                    };
+                    segs.push(Seg::IconText {
+                        icon: IconKind::Calendar,
+                        icon_col: accent,
+                        text: txt,
+                        bold: false,
+                        mono: false,
+                        text_col,
+                    });
+                }
+                IdlePillModule::Todo => {
+                    let pending = self.todos.pending_count();
+                    segs.push(Seg::IconText {
+                        icon: IconKind::TodoCheck,
+                        icon_col: if pending > 0 { accent } else { muted },
+                        text: format!("{pending} todo"),
+                        bold: false,
+                        mono: true,
+                        text_col: if pending > 0 { text_col } else { muted },
+                    });
+                }
+                IdlePillModule::CustomText => {
+                    let label = if self.config.idle_custom_text.trim().is_empty() {
+                        "Liebert".to_owned()
+                    } else {
+                        truncate_with_ellipsis(self.config.idle_custom_text.trim(), |c| {
+                            c.chars().count() <= 20
+                        })
+                    };
+                    segs.push(Seg::IconText {
+                        icon: idle_pill_icon_kind(self.config.idle_custom_icon),
+                        icon_col: accent,
+                        text: label,
+                        bold: false,
+                        mono: false,
+                        text_col,
+                    });
+                }
+            }
+        }
+
         let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
-        let start_x = aligned_galley_x(rect.left(), rect.width(), total_w, egui::Align::Center);
+        let p = ui.painter();
+        let icon_sz = 11.5 * s;
+        let icon_gap = 4.0 * s;
+        let seg_gap = 10.0 * s;
+        let mascot_sz = 18.0 * s;
+
+        enum Measured {
+            Mascot(f32),
+            IconText {
+                icon: IconKind,
+                icon_col: Color32,
+                galley: Arc<egui::Galley>,
+                total_w: f32,
+            },
+        }
+        let mut measured: Vec<Measured> = Vec::with_capacity(segs.len());
+        let mut total_w = 0.0_f32;
+        for (i, seg) in segs.into_iter().enumerate() {
+            if i > 0 {
+                total_w += seg_gap;
+            }
+            match seg {
+                Seg::Mascot => {
+                    total_w += mascot_sz;
+                    measured.push(Measured::Mascot(mascot_sz));
+                }
+                Seg::IconText {
+                    icon,
+                    icon_col,
+                    text,
+                    bold,
+                    mono,
+                    text_col: col,
+                } => {
+                    let font = if mono {
+                        FontId::monospace(10.2 * s)
+                    } else if bold {
+                        ui_bold_font(10.4 * s)
+                    } else {
+                        FontId::proportional(10.4 * s)
+                    };
+                    let galley = p.layout_no_wrap(text, font, col);
+                    let w = icon_sz + icon_gap + galley.size().x;
+                    total_w += w;
+                    measured.push(Measured::IconText {
+                        icon,
+                        icon_col,
+                        galley,
+                        total_w: w,
+                    });
+                }
+            }
+        }
+
+        let mut x = aligned_galley_x(rect.left(), rect.width(), total_w, align);
         let cy = rect.center().y;
-        paint_icon(
-            ui.painter(),
-            Rect::from_center_size(Pos2::new(start_x + icon_sz * 0.5, cy), Vec2::splat(icon_sz)),
-            idle_pill_icon_kind(self.config.idle_custom_icon),
-            accent,
-        );
-        ui.painter().galley(
-            Pos2::new(start_x + icon_sz + gap, cy - galley.size().y * 0.5),
-            galley,
-            Color32::TRANSPARENT,
-        );
+        let play_secs = self.play_elapsed_secs(now);
+        let music = self
+            .media
+            .as_ref()
+            .is_some_and(|t| t.is_playing)
+            .then(|| mascot_music_motion(play_secs));
+
+        for (i, item) in measured.into_iter().enumerate() {
+            if i > 0 {
+                p.circle_filled(
+                    Pos2::new(x + seg_gap * 0.5, cy),
+                    1.2 * s,
+                    scale_color_alpha(muted, 0.55),
+                );
+                x += seg_gap;
+            }
+            match item {
+                Measured::Mascot(w) => {
+                    let m_rect = Rect::from_center_size(Pos2::new(x + w * 0.5, cy), Vec2::splat(w));
+                    let glow = music.is_some().then(|| mascot_glow_color(accent, text_col));
+                    if let Some(motion) = music {
+                        paint_mascot_music(
+                            p,
+                            m_rect,
+                            self.mascot_eye_offset,
+                            self.mascot_eye_open,
+                            glow,
+                            text_col,
+                            motion,
+                        );
+                    } else {
+                        paint_mascot_fx(
+                            p,
+                            m_rect,
+                            self.mascot_eye_offset,
+                            self.mascot_eye_open,
+                            glow,
+                            text_col,
+                        );
+                    }
+                    x += w;
+                }
+                Measured::IconText {
+                    icon,
+                    icon_col,
+                    galley,
+                    total_w: w,
+                } => {
+                    paint_icon(
+                        p,
+                        Rect::from_center_size(
+                            Pos2::new(x + icon_sz * 0.5, cy),
+                            Vec2::splat(icon_sz),
+                        ),
+                        icon,
+                        icon_col,
+                    );
+                    p.galley(
+                        Pos2::new(x + icon_sz + icon_gap, cy - galley.size().y * 0.5),
+                        galley,
+                        Color32::TRANSPARENT,
+                    );
+                    x += w;
+                }
+            }
+        }
     }
 
-    fn paint_privacy_indicator(&self, painter: &egui::Painter, card_rect: Rect, _now: Instant) {
+    fn render_external_privacy_indicator(
+        &mut self,
+        ui: &mut egui::Ui,
+        card_rect: Rect,
+        vis: f32,
+        _now: Instant,
+    ) {
         let mic = self.system_metrics.mic_active;
         let cam = self.system_metrics.camera_active;
-        if (!mic && !cam) || self.state.paused {
+        if (!mic && !cam)
+            || self.state.paused
+            || self.state.visual == IslandVisualState::Expanded
+            || self.is_fullscreen_peek_strip()
+        {
+            self.privacy_badge_hovered = false;
             return;
         }
         let s = self.config.scale;
@@ -4116,50 +4797,128 @@ impl IslandApp {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs_f32();
-        let pulse = 0.72 + 0.28 * ((t * 4.8).sin() * 0.5 + 0.5);
-        let r = 4.6 * s;
-        let gap = 4.0 * s;
-        let (mut x, y) = match self.state.visual {
-            IslandVisualState::Expanded => (
-                card_rect.right() - 56.0 * s - if mic && cam { r * 2.0 + gap } else { 0.0 },
-                card_rect.top() + 13.0 * s,
-            ),
-            _ => (
-                card_rect.right()
-                    - 8.0 * s
-                    - r * 2.0
-                    - if mic && cam { r * 2.0 + gap } else { 0.0 },
+        let pulse = 0.76 + 0.24 * ((t * 4.6).sin() * 0.5 + 0.5);
+        let gap = 6.0 * s;
+        let badge_w = if mic && cam { 48.0 * s } else { 26.0 * s };
+        let badge_h = 24.0 * s.min(card_rect.height()).max(18.0 * s);
+        let badge_rect = Rect::from_center_size(
+            Pos2::new(
+                card_rect.right() + gap + badge_w * 0.5,
                 card_rect.center().y,
             ),
+            Vec2::new(badge_w, badge_h),
+        );
+        let max_rect = ui.max_rect();
+        if badge_rect.right() > max_rect.right() + 1.0 {
+            self.privacy_badge_hovered = false;
+            return;
+        }
+
+        let resp = ui
+            .interact(
+                badge_rect,
+                ui.scope_id().with("privacy_ext_badge"),
+                Sense::hover(),
+            )
+            .on_hover_cursor(CursorIcon::Default);
+        self.privacy_badge_hovered = resp.hovered();
+
+        let is_light = self.is_light_surface();
+        let [br, bg, bb, ba] = self.config.bg_color;
+        let fill =
+            Color32::from_rgba_unmultiplied(br, bg, bb, ((ba.max(210) as f32) * vis).round() as u8);
+        let border_col = if is_light {
+            Color32::from_rgba_unmultiplied(20, 24, 34, (40.0 * vis).round() as u8)
+        } else {
+            Color32::from_rgba_unmultiplied(255, 255, 255, (36.0 * vis).round() as u8)
         };
+        let badge_r = CornerRadius::same((badge_h * 0.5).round().clamp(6.0, 14.0) as u8);
+        let p = ui.painter();
+        p.rect_filled(badge_rect, badge_r, fill);
+        p.rect_stroke(
+            badge_rect,
+            badge_r,
+            Stroke::new(1.0, border_col),
+            egui::StrokeKind::Inside,
+        );
+
+        let icon_sz = 12.5 * s;
+        let icon_gap = 20.0 * s;
+        let mut cx = if mic && cam {
+            badge_rect.center().x - icon_gap * 0.5
+        } else {
+            badge_rect.center().x
+        };
+        let cy = badge_rect.center().y;
         if mic {
-            let rect = Rect::from_center_size(Pos2::new(x + r, y), Vec2::splat(r * 2.0));
-            painter.circle_filled(
-                rect.center(),
-                r * 1.5,
-                scale_color_alpha(Color32::from_rgb(255, 110, 110), 0.16 * pulse),
+            let mic_col = scale_color_alpha(Color32::from_rgb(255, 114, 114), pulse * vis);
+            p.circle_filled(
+                Pos2::new(cx, cy),
+                8.5 * s,
+                scale_color_alpha(Color32::from_rgb(255, 100, 100), 0.14 * pulse * vis),
             );
             paint_icon(
-                painter,
-                rect.shrink(1.2 * s),
+                p,
+                Rect::from_center_size(Pos2::new(cx, cy), Vec2::splat(icon_sz)),
                 IconKind::Microphone,
-                scale_color_alpha(Color32::from_rgb(255, 122, 122), pulse),
+                mic_col,
             );
-            x += r * 2.0 + gap;
+            cx += icon_gap;
         }
         if cam {
-            let rect = Rect::from_center_size(Pos2::new(x + r, y), Vec2::splat(r * 2.0));
-            painter.circle_filled(
-                rect.center(),
-                r * 1.5,
-                scale_color_alpha(Color32::from_rgb(120, 210, 255), 0.16 * pulse),
+            let cam_col = scale_color_alpha(Color32::from_rgb(96, 214, 152), pulse * vis);
+            p.circle_filled(
+                Pos2::new(cx, cy),
+                8.5 * s,
+                scale_color_alpha(Color32::from_rgb(96, 214, 152), 0.14 * pulse * vis),
             );
             paint_icon(
-                painter,
-                rect.shrink(1.2 * s),
+                p,
+                Rect::from_center_size(Pos2::new(cx, cy), Vec2::splat(icon_sz)),
                 IconKind::Camera,
-                scale_color_alpha(Color32::from_rgb(120, 210, 255), pulse),
+                cam_col,
             );
+        }
+
+        if resp.hovered() {
+            let tip = match (mic, cam) {
+                (true, true) => "Mic & Camera active",
+                (true, false) => "Microphone active",
+                (false, true) => "Camera active",
+                (false, false) => "",
+            };
+            if !tip.is_empty() {
+                let text_col = self.text_color32();
+                let galley =
+                    p.layout_no_wrap(tip.to_owned(), FontId::proportional(9.5 * s), text_col);
+                let tip_w = galley.size().x + 12.0 * s;
+                let tip_h = 18.0 * s;
+                let tip_x = (badge_rect.center().x - tip_w * 0.5).clamp(
+                    max_rect.left() + 2.0,
+                    (max_rect.right() - tip_w - 2.0).max(max_rect.left() + 2.0),
+                );
+                let tip_y = badge_rect.bottom() + 4.0 * s;
+                if tip_y + tip_h <= max_rect.bottom() + 1.0 {
+                    let tip_rect =
+                        Rect::from_min_size(Pos2::new(tip_x, tip_y), Vec2::new(tip_w, tip_h));
+                    let tip_r = CornerRadius::same(6);
+                    p.rect_filled(tip_rect, tip_r, fill);
+                    p.rect_stroke(
+                        tip_rect,
+                        tip_r,
+                        Stroke::new(1.0, border_col),
+                        egui::StrokeKind::Inside,
+                    );
+                    p.galley(
+                        Pos2::new(
+                            tip_rect.center().x - galley.size().x * 0.5,
+                            tip_rect.center().y - galley.size().y * 0.5,
+                        ),
+                        galley,
+                        Color32::TRANSPARENT,
+                    );
+                }
+            }
         }
     }
 
@@ -4461,24 +5220,41 @@ impl IslandApp {
         let is_light = self.is_light_surface();
         let s = self.config.scale;
         let nav_card = ui.max_rect();
-        let swipe = ui.interact(
-            nav_card,
-            ui.scope_id().with("island_tab_swipe_drag"),
-            egui::Sense::drag(),
-        );
-        if swipe.drag_started() {
-            self.tab_swipe_drag_consumed = false;
-        }
-        if swipe.dragged() && !self.tab_swipe_drag_consumed {
-            let delta = swipe.drag_delta();
-            if delta.x.abs() >= 56.0 * s && delta.x.abs() >= delta.y.abs() * 1.25 {
-                self.tab_swipe_drag_consumed = true;
-                let dir = if delta.x < 0.0 { 1 } else { -1 };
-                let next = navigate_tab(self.active_tab, dir, &self.config);
-                self.switch_tab(next, dir as f32, ctx);
+        let swipe_allowed = self.state.active.is_none()
+            && !(self.active_tab == IslandTab::Controls && self.controls_modal.is_some())
+            && !ctx.egui_wants_keyboard_input();
+        if swipe_allowed {
+            let (pressed, down, press_origin, latest_pos) = ui.input(|i| {
+                (
+                    i.pointer.primary_pressed(),
+                    i.pointer.primary_down(),
+                    i.pointer.press_origin(),
+                    i.pointer.latest_pos(),
+                )
+            });
+            if pressed {
+                self.tab_swipe_origin = press_origin.filter(|p| nav_card.contains(*p));
+                self.tab_swipe_drag_consumed = false;
             }
-        }
-        if swipe.drag_stopped() {
+            if down
+                && !self.tab_swipe_drag_consumed
+                && ctx.dragged_id().is_none()
+                && let (Some(origin), Some(pos)) = (self.tab_swipe_origin, latest_pos)
+            {
+                let delta = pos - origin;
+                if delta.x.abs() >= 44.0 * s && delta.x.abs() >= delta.y.abs() * 1.4 {
+                    self.tab_swipe_drag_consumed = true;
+                    let dir = if delta.x < 0.0 { 1 } else { -1 };
+                    let next = navigate_tab(self.active_tab, dir, &self.config);
+                    self.switch_tab(next, dir as f32, ctx);
+                }
+            }
+            if !down {
+                self.tab_swipe_origin = None;
+                self.tab_swipe_drag_consumed = false;
+            }
+        } else {
+            self.tab_swipe_origin = None;
             self.tab_swipe_drag_consumed = false;
         }
         let (tab_opacity, tab_dx) = match self.tab_switch {
@@ -9069,14 +9845,16 @@ impl IslandApp {
         let cards = [
             (
                 IconKind::Cpu,
-                "CPU",
+                m.cpu_temp_c
+                    .map_or_else(|| "CPU".to_owned(), |t| format!("CPU {t:.0}°")),
                 format!("{:.0}%", m.cpu_pct),
                 (m.cpu_pct / 100.0).clamp(0.0, 1.0),
                 Color32::from_rgb(104, 152, 245),
             ),
             (
                 IconKind::Gpu,
-                "GPU",
+                m.gpu_temp_c
+                    .map_or_else(|| "GPU".to_owned(), |t| format!("GPU {t:.0}°")),
                 m.gpu_pct
                     .map_or_else(|| "N/A".to_owned(), |g| format!("{g:.0}%")),
                 (gpu_pct / 100.0).clamp(0.0, 1.0),
@@ -9084,21 +9862,21 @@ impl IslandApp {
             ),
             (
                 IconKind::Memory,
-                "Memory",
+                "Memory".to_owned(),
                 format!("{:.0}%", m.ram_pct),
                 (m.ram_pct / 100.0).clamp(0.0, 1.0),
                 Color32::from_rgb(84, 194, 212),
             ),
             (
                 IconKind::Disk,
-                storage_lbl,
+                storage_lbl.to_owned(),
                 format!("{disk_pct:.0}%"),
                 (disk_pct / 100.0).clamp(0.0, 1.0),
                 Color32::from_rgb(228, 178, 92),
             ),
             (
                 IconKind::Battery,
-                "Battery",
+                "Battery".to_owned(),
                 m.battery
                     .map_or_else(|| "AC".to_owned(), |b| format!("{}%", b.percent)),
                 (bat_pct / 100.0).clamp(0.0, 1.0),
@@ -9159,7 +9937,7 @@ impl IslandApp {
                 ui.painter().text(
                     Pos2::new(rect.center().x, rect.top() + 42.0 * s),
                     Align2::CENTER_CENTER,
-                    *label,
+                    label.as_str(),
                     FontId::proportional(9.0 * s),
                     muted,
                 );
@@ -9192,9 +9970,11 @@ impl IslandApp {
                     .map_or_else(|| "--°C".to_owned(), |t| format!("{t:.0}°C"))
             ),
             1 => format!(
-                "GPU {} · VRAM {}",
+                "GPU {} · {} · VRAM {}",
                 m.gpu_pct
                     .map_or_else(|| "N/A".to_owned(), |g| format!("{g:.0}%")),
+                m.gpu_temp_c
+                    .map_or_else(|| "--°C".to_owned(), |t| format!("{t:.0}°C")),
                 m.gpu_vram_used_mb.map_or_else(
                     || "N/A".to_owned(),
                     |u| crate::sysmon::format_vram_mb(u, m.gpu_vram_total_mb)
@@ -9391,6 +10171,23 @@ impl IslandApp {
         }
 
         let m = &self.system_metrics;
+        let peak_temp = match (m.cpu_temp_c, m.gpu_temp_c) {
+            (Some(c), Some(g)) => Some(c.max(g)),
+            (c, g) => c.or(g),
+        };
+        let temp_col = match peak_temp {
+            Some(t) if t >= 83.0 => Color32::from_rgb(232, 98, 102),
+            Some(t) if t >= 66.0 => Color32::from_rgb(236, 178, 84),
+            Some(_) => Color32::from_rgb(98, 214, 146),
+            None => muted,
+        };
+        let temp_val = format!(
+            "CPU {} · GPU {}",
+            m.cpu_temp_c
+                .map_or_else(|| "--°C".to_owned(), |t| format!("{t:.0}°C")),
+            m.gpu_temp_c
+                .map_or_else(|| "--°C".to_owned(), |t| format!("{t:.0}°C")),
+        );
         let info_rows = [
             (
                 IconKind::Monitor,
@@ -9403,6 +10200,7 @@ impl IslandApp {
                 .to_owned(),
                 Color32::from_rgb(104, 152, 245),
             ),
+            (IconKind::Thermometer, "Temperature", temp_val, temp_col),
             (
                 IconKind::Cpu,
                 "Processor",
@@ -16621,5 +17419,64 @@ mod tests {
         app.active_tab = IslandTab::Notifications;
         assert_eq!(app.effective_idle_mode(), IdleDisplayMode::Clock);
         assert!(!app.should_hide_active_fullscreen(&video_fs));
+    }
+
+    #[test]
+    fn external_privacy_padding_stays_outside_pill_and_hides_in_expanded() {
+        let mut cfg = Config {
+            idle_display: IdleDisplayMode::Custom,
+            idle_custom_modules: vec![
+                IdlePillModule::Mascot,
+                IdlePillModule::Clock,
+                IdlePillModule::Temperature,
+            ],
+            ..Config::default()
+        };
+        let (_tx, rx) = mpsc::channel();
+        let (l_tx, _l_rx) = mpsc::channel();
+        let (m_tx, _m_rx) = mpsc::channel();
+        let (c_tx, _c_rx) = mpsc::channel();
+        let mut app = IslandApp::new(
+            cfg.clone(),
+            AppChannels {
+                event_rx: rx,
+                lyrics_req_tx: l_tx,
+                media_cmd_tx: m_tx,
+                calendar_cmd_tx: c_tx,
+                ui_ctrl_rx: None,
+                daemon_tx: None,
+                sysmon_cmd_tx: None,
+                controls_cmd_tx: None,
+                controls_snap_rx: None,
+            },
+            None,
+            false,
+        );
+        assert!(app.sysmon_should_poll());
+        assert_eq!(app.external_privacy_padding(), (0.0, 0.0));
+
+        app.system_metrics.mic_active = true;
+        let (pad_x_one, _) = app.external_privacy_padding();
+        assert!(pad_x_one > 20.0);
+
+        app.system_metrics.camera_active = true;
+        let (pad_x_both, _) = app.external_privacy_padding();
+        assert!(pad_x_both > pad_x_one);
+
+        app.privacy_badge_hovered = true;
+        let (_, pad_y_tip) = app.external_privacy_padding();
+        assert!(pad_y_tip > 20.0);
+
+        // Expanded mode must not reserve privacy padding or paint beside Settings icon.
+        app.state.visual = IslandVisualState::Expanded;
+        assert_eq!(app.external_privacy_padding(), (0.0, 0.0));
+
+        // Custom idle pill width scales with selected modules.
+        cfg.idle_custom_modules = vec![IdlePillModule::Battery];
+        let small_custom = app.custom_pill_target_size(1.0);
+        app.config.idle_custom_modules.push(IdlePillModule::Network);
+        app.config.idle_custom_modules.push(IdlePillModule::Usage);
+        let wide_custom = app.custom_pill_target_size(1.0);
+        assert!(wide_custom.x >= small_custom.x);
     }
 }

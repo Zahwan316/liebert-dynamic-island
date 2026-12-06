@@ -126,6 +126,12 @@ pub fn apply_taskbar_fonts_light(ctx: &egui::Context, font_name: &str) {
             spec.face_indices.first().copied().unwrap_or(0),
         );
     }
+    let prop_list = defs
+        .families
+        .get(&egui::FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    defs.families.insert(egui::FontFamily::Monospace, prop_list);
     ctx.set_fonts(defs);
 }
 
@@ -243,6 +249,12 @@ fn apply_configured_fonts_with_options(
         }
     }
 
+    let prop_list = defs
+        .families
+        .get(&egui::FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    defs.families.insert(egui::FontFamily::Monospace, prop_list);
     ctx.set_fonts(defs);
 }
 

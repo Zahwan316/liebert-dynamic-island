@@ -1540,21 +1540,22 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, kind: IconKind, color: Co
             painter.rect_stroke(
                 Rect::from_center_size(
                     Pos2::new(c.x, c.y + s * 0.04),
-                    Vec2::new(s * 0.78, s * 0.52),
+                    Vec2::new(s * 0.78, s * 0.54),
                 ),
-                CornerRadius::same((s * 0.10).round().max(2.0) as u8),
+                CornerRadius::same((s * 0.12).round().max(2.0) as u8),
                 stroke,
                 egui::StrokeKind::Inside,
             );
             painter.rect_filled(
                 Rect::from_center_size(
-                    Pos2::new(c.x - s * 0.18, c.y - s * 0.24),
-                    Vec2::new(s * 0.26, s * 0.12),
+                    Pos2::new(c.x - s * 0.18, c.y - s * 0.25),
+                    Vec2::new(s * 0.28, s * 0.13),
                 ),
                 CornerRadius::same(1),
                 color,
             );
-            painter.circle_stroke(c, s * 0.14, stroke);
+            painter.circle_stroke(Pos2::new(c.x, c.y + s * 0.04), s * 0.15, stroke);
+            painter.circle_filled(Pos2::new(c.x, c.y + s * 0.04), (s * 0.06).max(1.0), color);
         }
         IconKind::Spark => {
             let pts = vec![

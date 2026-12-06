@@ -490,6 +490,10 @@ pub enum PlatformEvent {
     CalendarUpdated(Result<Vec<CalendarEvent>, String>),
     #[cfg_attr(not(windows), allow(dead_code))]
     SystemMetrics(crate::sysmon::SystemMetrics),
+    PrivacyActivity {
+        mic_active: bool,
+        camera_active: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]

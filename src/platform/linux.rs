@@ -119,7 +119,7 @@ fn hypr_focused_monitor_cached() -> Option<MonitorInfo> {
     Some(info)
 }
 
-fn hypr_cursor_pos() -> Option<(f32, f32)> {
+pub(crate) fn hypr_cursor_pos() -> Option<(f32, f32)> {
     let raw = hypr_ipc("cursorpos")?;
     let (xs, ys) = raw.trim().split_once(',')?;
     let x = xs.trim().parse::<f32>().ok()?;
@@ -1119,7 +1119,7 @@ impl NotificationServer {
     }
 
     fn get_server_information(&self) -> (&'static str, &'static str, &'static str, &'static str) {
-        ("liebert-dynamic-island", "Liebert", "0.4.8", "1.2")
+        ("liebert-dynamic-island", "Liebert", "0.4.9", "1.2")
     }
 }
 

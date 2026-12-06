@@ -1,8 +1,6 @@
 use std::fs;
 use std::io::{Read, Write};
-use std::path::Path;
-#[cfg(target_os = "linux")]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -440,6 +438,18 @@ fn stream_download(
         let _ = fs::remove_file(&tmp);
         return Err("Downloaded asset unexpectedly small".to_owned());
     }
+    if let Ok(mut check) = fs::File::open(&tmp) {
+        let mut head = [0u8; 64];
+        if let Ok(n) = check.read(&mut head) {
+            let prefix = String::from_utf8_lossy(&head[..n])
+                .trim_start()
+                .to_ascii_lowercase();
+            if prefix.starts_with("<!doctype") || prefix.starts_with("<html") {
+                let _ = fs::remove_file(&tmp);
+                return Err("Release asset returned an HTML page instead of binary".to_owned());
+            }
+        }
+    }
     fs::rename(&tmp, dest).map_err(|e| format!("Finalize downloaded file failed: {e}"))?;
     Ok(bytes)
 }
@@ -481,8 +491,8 @@ pub fn open_release_url(url: &str) {
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let _ = Command::new("cmd")
-            .args(["/C", "start", "", url])
+        let _ = Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", url])
             .creation_flags(CREATE_NO_WINDOW)
             .spawn();
     }
@@ -538,6 +548,77 @@ pub fn download_and_apply_update(
 }
 
 #[cfg(target_os = "linux")]
+fn normalize_linux_path(raw: &std::ffi::OsStr) -> PathBuf {
+    let s = raw.to_string_lossy();
+    let mut out = String::with_capacity(s.len());
+    let mut prev_slash = false;
+    for ch in s.chars() {
+        if ch == '/' {
+            if !prev_slash {
+                out.push('/');
+            }
+            prev_slash = true;
+        } else {
+            prev_slash = false;
+            out.push(ch);
+        }
+    }
+    if out.is_empty() {
+        PathBuf::from(raw)
+    } else {
+        PathBuf::from(out)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn spawn_linux_detached_replace(
+    staged: &Path,
+    target: &Path,
+    work_dir: &Path,
+    clear_appimage_env: bool,
+) -> Result<(), String> {
+    use std::process::Stdio;
+    let script = if clear_appimage_env {
+        r#"pid="$1"; staged="$2"; target="$3"; wdir="$4"
+i=0
+while [ "$i" -lt 50 ] && kill -0 "$pid" 2>/dev/null; do
+  sleep 0.12
+  i=$((i + 1))
+done
+sleep 0.25
+mv -f "$staged" "$target" && chmod 755 "$target" || exit 1
+rm -rf "$wdir"
+unset APPIMAGE APPDIR ARGV0 OWD
+exec "$target" </dev/null >/dev/null 2>&1"#
+    } else {
+        r#"pid="$1"; staged="$2"; target="$3"; wdir="$4"
+i=0
+while [ "$i" -lt 50 ] && kill -0 "$pid" 2>/dev/null; do
+  sleep 0.12
+  i=$((i + 1))
+done
+sleep 0.25
+mv -f "$staged" "$target" && chmod 755 "$target" || exit 1
+rm -rf "$wdir"
+exec "$target" </dev/null >/dev/null 2>&1"#
+    };
+    Command::new("sh")
+        .arg("-c")
+        .arg(script)
+        .arg("liebert-updater")
+        .arg(std::process::id().to_string())
+        .arg(staged)
+        .arg(target)
+        .arg(work_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Failed to spawn updater helper: {e}"))?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
 fn apply_linux_update(
     info: &UpdateReleaseInfo,
     downloaded: &Path,
@@ -551,24 +632,32 @@ fn apply_linux_update(
             .and_then(|n| n.to_str())
             .is_some_and(|n| n.ends_with(".AppImage"))
     {
-        let target = PathBuf::from(appimage_os);
+        let target = normalize_linux_path(&appimage_os);
         let parent = target.parent().unwrap_or(work_dir);
-        let staged = parent.join(".liebert-dynamic-island.AppImage.new");
-        fs::copy(downloaded, &staged).map_err(|e| format!("Stage AppImage failed: {e}"))?;
-        let mut perms = fs::metadata(&staged)
-            .map_err(|e| format!("Stat staged AppImage failed: {e}"))?
-            .permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&staged, perms)
-            .map_err(|e| format!("Chmod staged AppImage failed: {e}"))?;
-        fs::rename(&staged, &target).map_err(|e| format!("Replace AppImage failed: {e}"))?;
-        let _ = fs::remove_file(downloaded);
-        Command::new(&target)
-            .spawn()
-            .map_err(|e| format!("Relaunch AppImage failed: {e}"))?;
-        return Ok(UpdateInstallAction::RelaunchedAndShouldExit(format!(
-            "Updated AppImage to v{}",
-            info.version
+        let probe = parent.join(".liebert-write-check.tmp");
+        if fs::File::create(&probe).is_ok() {
+            let _ = fs::remove_file(&probe);
+            let staged = parent.join(".liebert-dynamic-island.AppImage.new");
+            fs::copy(downloaded, &staged).map_err(|e| format!("Stage AppImage failed: {e}"))?;
+            let mut perms = fs::metadata(&staged)
+                .map_err(|e| format!("Stat staged AppImage failed: {e}"))?
+                .permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(&staged, perms)
+                .map_err(|e| format!("Chmod staged AppImage failed: {e}"))?;
+            let _ = fs::remove_file(downloaded);
+            spawn_linux_detached_replace(&staged, &target, work_dir, true)?;
+            return Ok(UpdateInstallAction::RelaunchedAndShouldExit(format!(
+                "Updating AppImage to v{}...",
+                info.version
+            )));
+        }
+        open_release_url(&info.html_url);
+        return Ok(UpdateInstallAction::DownloadedOrOpened(format!(
+            "Downloaded v{} to {} (AppImage folder {} is read-only)",
+            info.version,
+            downloaded.display(),
+            parent.display()
         )));
     }
 
@@ -591,32 +680,26 @@ fn apply_linux_update(
         }
         let bin_path = find_file_named(&extract_dir, "liebert-dynamic-island")
             .ok_or_else(|| "Updated binary not found in archive".to_owned())?;
-        if let Ok(cur_exe) = std::env::current_exe()
-            && let Some(exe_dir) = cur_exe.parent()
-        {
-            let probe = exe_dir.join(".liebert-write-check.tmp");
-            if fs::File::create(&probe).is_ok() {
-                let _ = fs::remove_file(&probe);
-                let staged = exe_dir.join(".liebert-dynamic-island.new");
-                fs::copy(&bin_path, &staged)
-                    .map_err(|e| format!("Stage updated binary failed: {e}"))?;
-                let mut perms = fs::metadata(&staged)
-                    .map_err(|e| format!("Stat binary failed: {e}"))?
-                    .permissions();
-                perms.set_mode(0o755);
-                let _ = fs::set_permissions(&staged, perms);
-                Command::new("sh")
-                    .arg("-c")
-                    .arg("sleep 0.5; mv -f \"$1\" \"$2\" && exec \"$2\"")
-                    .arg("liebert-updater")
-                    .arg(&staged)
-                    .arg(&cur_exe)
-                    .spawn()
-                    .map_err(|e| format!("Failed to spawn updater helper: {e}"))?;
-                return Ok(UpdateInstallAction::RelaunchedAndShouldExit(format!(
-                    "Updated binary to v{}",
-                    info.version
-                )));
+        if let Ok(cur_exe_raw) = std::env::current_exe() {
+            let cur_exe = normalize_linux_path(cur_exe_raw.as_os_str());
+            if let Some(exe_dir) = cur_exe.parent() {
+                let probe = exe_dir.join(".liebert-write-check.tmp");
+                if fs::File::create(&probe).is_ok() {
+                    let _ = fs::remove_file(&probe);
+                    let staged = exe_dir.join(".liebert-dynamic-island.new");
+                    fs::copy(&bin_path, &staged)
+                        .map_err(|e| format!("Stage updated binary failed: {e}"))?;
+                    let mut perms = fs::metadata(&staged)
+                        .map_err(|e| format!("Stat binary failed: {e}"))?
+                        .permissions();
+                    perms.set_mode(0o755);
+                    let _ = fs::set_permissions(&staged, perms);
+                    spawn_linux_detached_replace(&staged, &cur_exe, work_dir, false)?;
+                    return Ok(UpdateInstallAction::RelaunchedAndShouldExit(format!(
+                        "Updating binary to v{}...",
+                        info.version
+                    )));
+                }
             }
         }
         open_release_url(&info.html_url);
@@ -653,6 +736,61 @@ fn find_file_named(dir: &Path, name: &str) -> Option<PathBuf> {
 }
 
 #[cfg(windows)]
+fn windows_path_for_cmd(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    let cleaned = raw
+        .strip_prefix(r"\\?\UNC\")
+        .map(|p| format!(r"\\{p}"))
+        .or_else(|| raw.strip_prefix(r"\\?\").map(str::to_owned))
+        .unwrap_or_else(|| raw.to_string());
+    // Collapse accidental forward-slash UNC-like prefixes (`//?/C:/...` or `//C:/...`) into native paths.
+    let norm = cleaned.replace('/', r"\");
+    if let Some(rest) = norm.strip_prefix(r"\\?\") {
+        rest.to_owned()
+    } else if let Some(rest) = norm.strip_prefix(r"\\")
+        && rest.get(1..3) == Some(r":\")
+    {
+        rest.to_owned()
+    } else {
+        norm
+    }
+}
+
+#[cfg(windows)]
+fn ps_quote(path: &Path) -> String {
+    windows_path_for_cmd(path).replace('\'', "''")
+}
+
+#[cfg(windows)]
+fn spawn_windows_ps_updater(script_body: &str, work_dir: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Stdio;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let ps1_path = work_dir.join("apply-update.ps1");
+    fs::write(&ps1_path, script_body)
+        .map_err(|e| format!("Failed to write Windows updater script: {e}"))?;
+    let ps1_arg = windows_path_for_cmd(&ps1_path);
+    Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-WindowStyle",
+            "Hidden",
+            "-File",
+            &ps1_arg,
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| format!("Failed to launch Windows updater: {e}"))?;
+    Ok(())
+}
+
+#[cfg(windows)]
 fn apply_windows_update(
     info: &UpdateReleaseInfo,
     downloaded: &Path,
@@ -661,25 +799,57 @@ fn apply_windows_update(
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-    let cur_exe =
+    let cur_exe_raw =
         std::env::current_exe().map_err(|e| format!("Resolve current exe failed: {e}"))?;
+    let cur_exe = PathBuf::from(windows_path_for_cmd(&cur_exe_raw));
+    let downloaded = PathBuf::from(windows_path_for_cmd(downloaded));
+    let work_dir = PathBuf::from(windows_path_for_cmd(work_dir));
+    let cur_dir = cur_exe
+        .parent()
+        .map(windows_path_for_cmd)
+        .unwrap_or_else(|| ".".to_owned());
     let name_lower = downloaded
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
+    let self_pid = std::process::id();
 
     if name_lower.ends_with(".exe") {
         let script = format!(
-            "ping 127.0.0.1 -n 2 >nul & \"{}\" /S & start \"\" \"{}\"",
-            downloaded.display(),
-            cur_exe.display()
+            concat!(
+                "$ErrorActionPreference = 'Stop'\r\n",
+                "$selfPid = {pid}\r\n",
+                "$curExe = '{cur_exe}'\r\n",
+                "$curDir = '{cur_dir}'\r\n",
+                "$installer = '{installer}'\r\n",
+                "$workDir = '{work_dir}'\r\n",
+                "$deadline = (Get-Date).AddSeconds(15)\r\n",
+                "while ((Get-Date) -lt $deadline) {{\r\n",
+                "  $procs = @(Get-Process -Name 'liebert-dynamic-island','liebert-settings' -ErrorAction SilentlyContinue)\r\n",
+                "  if ($procs.Count -eq 0) {{ break }}\r\n",
+                "  Wait-Process -Id $selfPid -Timeout 1 -ErrorAction SilentlyContinue\r\n",
+                "  Start-Sleep -Milliseconds 250\r\n",
+                "}}\r\n",
+                "Start-Sleep -Milliseconds 350\r\n",
+                "$psi = New-Object System.Diagnostics.ProcessStartInfo\r\n",
+                "$psi.FileName = $installer\r\n",
+                "$psi.Arguments = \"/S /D=$curDir\"\r\n",
+                "$psi.UseShellExecute = $true\r\n",
+                "$p = [System.Diagnostics.Process]::Start($psi)\r\n",
+                "if ($p) {{ $p.WaitForExit() }}\r\n",
+                "if (Test-Path -LiteralPath $curExe) {{\r\n",
+                "  Start-Process -FilePath $curExe -WorkingDirectory $curDir\r\n",
+                "}}\r\n",
+                "Remove-Item -LiteralPath $workDir -Recurse -Force -ErrorAction SilentlyContinue\r\n",
+            ),
+            pid = self_pid,
+            cur_exe = ps_quote(&cur_exe),
+            cur_dir = cur_dir.replace('\'', "''"),
+            installer = ps_quote(&downloaded),
+            work_dir = ps_quote(&work_dir),
         );
-        Command::new("cmd")
-            .args(["/C", &script])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-            .map_err(|e| format!("Failed to launch Windows installer: {e}"))?;
+        spawn_windows_ps_updater(&script, &work_dir)?;
         return Ok(UpdateInstallAction::RelaunchedAndShouldExit(format!(
             "Installing v{} via setup...",
             info.version
@@ -691,32 +861,62 @@ fn apply_windows_update(
         let _ = fs::create_dir_all(&extract_dir);
         let ps_cmd = format!(
             "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
-            downloaded.display().to_string().replace('\'', "''"),
-            extract_dir.display().to_string().replace('\'', "''")
+            ps_quote(&downloaded),
+            ps_quote(&extract_dir)
         );
         let status = Command::new("powershell")
-            .args(["-NoProfile", "-Command", &ps_cmd])
+            .args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                &ps_cmd,
+            ])
             .creation_flags(CREATE_NO_WINDOW)
             .status()
             .map_err(|e| format!("Failed to expand update zip: {e}"))?;
         if !status.success() {
             return Err("Update zip extraction failed".to_owned());
         }
-        let new_exe = extract_dir.join("liebert-dynamic-island.exe");
-        if !new_exe.is_file() {
-            return Err("liebert-dynamic-island.exe missing in update archive".to_owned());
-        }
+        let new_exe = find_file_named_win(&extract_dir, "liebert-dynamic-island.exe")
+            .ok_or_else(|| "liebert-dynamic-island.exe missing in update archive".to_owned())?;
         let script = format!(
-            "ping 127.0.0.1 -n 2 >nul & move /Y \"{}\" \"{}\" & start \"\" \"{}\"",
-            new_exe.display(),
-            cur_exe.display(),
-            cur_exe.display()
+            concat!(
+                "$ErrorActionPreference = 'Stop'\r\n",
+                "$selfPid = {pid}\r\n",
+                "$curExe = '{cur_exe}'\r\n",
+                "$curDir = '{cur_dir}'\r\n",
+                "$newExe = '{new_exe}'\r\n",
+                "$workDir = '{work_dir}'\r\n",
+                "$deadline = (Get-Date).AddSeconds(15)\r\n",
+                "while ((Get-Date) -lt $deadline) {{\r\n",
+                "  $procs = @(Get-Process -Name 'liebert-dynamic-island','liebert-settings' -ErrorAction SilentlyContinue)\r\n",
+                "  if ($procs.Count -eq 0) {{ break }}\r\n",
+                "  Wait-Process -Id $selfPid -Timeout 1 -ErrorAction SilentlyContinue\r\n",
+                "  Start-Sleep -Milliseconds 250\r\n",
+                "}}\r\n",
+                "$copied = $false\r\n",
+                "for ($i = 0; $i -lt 12; $i++) {{\r\n",
+                "  try {{\r\n",
+                "    Copy-Item -LiteralPath $newExe -Destination $curExe -Force\r\n",
+                "    $copied = $true\r\n",
+                "    break\r\n",
+                "  }} catch {{\r\n",
+                "    Start-Sleep -Milliseconds 350\r\n",
+                "  }}\r\n",
+                "}}\r\n",
+                "if ($copied -and (Test-Path -LiteralPath $curExe)) {{\r\n",
+                "  Start-Process -FilePath $curExe -WorkingDirectory $curDir\r\n",
+                "}}\r\n",
+                "Remove-Item -LiteralPath $workDir -Recurse -Force -ErrorAction SilentlyContinue\r\n",
+            ),
+            pid = self_pid,
+            cur_exe = ps_quote(&cur_exe),
+            cur_dir = cur_dir.replace('\'', "''"),
+            new_exe = ps_quote(&new_exe),
+            work_dir = ps_quote(&work_dir),
         );
-        Command::new("cmd")
-            .args(["/C", &script])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-            .map_err(|e| format!("Failed to launch binary swapper: {e}"))?;
+        spawn_windows_ps_updater(&script, &work_dir)?;
         return Ok(UpdateInstallAction::RelaunchedAndShouldExit(format!(
             "Updating portable binary to v{}...",
             info.version
@@ -729,6 +929,27 @@ fn apply_windows_update(
         info.version,
         downloaded.display()
     )))
+}
+
+#[cfg(windows)]
+fn find_file_named_win(dir: &Path, name: &str) -> Option<PathBuf> {
+    let entries = fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_file()
+            && p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case(name))
+        {
+            return Some(p);
+        }
+        if p.is_dir()
+            && let Some(found) = find_file_named_win(&p, name)
+        {
+            return Some(found);
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -856,5 +1077,12 @@ mod tests {
                 .name,
             "liebert-dynamic-island-linux-x86_64.tar.gz"
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn normalize_linux_path_collapses_leading_double_slashes() {
+        let cleaned = normalize_linux_path(std::ffi::OsStr::new("//opt//liebert//app.AppImage"));
+        assert_eq!(cleaned, PathBuf::from("/opt/liebert/app.AppImage"));
     }
 }

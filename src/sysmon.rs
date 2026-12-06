@@ -2319,24 +2319,44 @@ pub fn spawn_sysmon_worker(
             let mut collect_disk = initial_disk;
             let mut collect_net = initial_net;
             let mut sampler = imp::Sampler::new();
+            let mut last_privacy: Option<(bool, bool)> = None;
 
             loop {
-                let metrics = sampler.sample(enabled && collect_disk, enabled && collect_net);
-                let is_gaming = metrics.game_active;
-                if event_tx
-                    .send(PlatformEvent::SystemMetrics(metrics))
-                    .is_err()
-                {
-                    break;
+                let mut is_gaming = false;
+                if enabled {
+                    let metrics = sampler.sample(enabled && collect_disk, enabled && collect_net);
+                    is_gaming = metrics.game_active;
+                    last_privacy = Some((metrics.mic_active, metrics.camera_active));
+                    if event_tx
+                        .send(PlatformEvent::SystemMetrics(metrics))
+                        .is_err()
+                    {
+                        break;
+                    }
+                    on_wake();
+                } else {
+                    let (mic_active, camera_active) = detect_privacy_activity();
+                    if last_privacy != Some((mic_active, camera_active)) {
+                        last_privacy = Some((mic_active, camera_active));
+                        if event_tx
+                            .send(PlatformEvent::PrivacyActivity {
+                                mic_active,
+                                camera_active,
+                            })
+                            .is_err()
+                        {
+                            break;
+                        }
+                        on_wake();
+                    }
                 }
-                on_wake();
 
                 let wait = if is_gaming {
                     Duration::from_millis(interval_ms.min(250))
                 } else if enabled {
                     Duration::from_millis(interval_ms)
                 } else {
-                    Duration::from_secs(4)
+                    Duration::from_millis(1800)
                 };
 
                 match cmd_rx.recv_timeout(wait) {

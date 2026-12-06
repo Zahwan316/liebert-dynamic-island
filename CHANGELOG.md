@@ -5,6 +5,30 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.4.9] - 2026-12-06
+
+### Added
+- **Modular Custom Idle Pill (`src/config.rs`, `src/ui/mod.rs`, `src/ui/settings.rs`):** Expanded `IdleDisplayMode::Custom` into a composable multi-module pill (`IdlePillModule`: `Mascot`, `Clock`, `Battery`, `Temperature`, `Usage`, `Fps`, `Network`, `Pomodoro`, `Music`, `NextEvent`, `Todo`, `CustomText`). Users can enable, disable, and reorder modules in Settings (`Appearance`) to summarize features from other tabs directly inside the idle pill.
+- **Desktop Clock Widget (`src/ui/desktop_clock.rs`, `src/config.rs`, `src/ui/settings.rs`, `src/platform/wayland_layer.rs`, `src/platform/windows_overlay.rs`, `src/ui/mod.rs`):** Added a toggleable desktop clock widget (default `false`) rendered on the desktop (`Layer::Bottom` on Wayland/Hyprland, `HWND_BOTTOM` layered window on Windows, secondary viewport on X11) with cursor drag-and-drop repositioning and 5 selectable layouts (`Minimal`, `Stacked`, `SplitCard`, `Editorial`, `CompactPill`), scale, date/seconds/backdrop toggles, and position lock.
+- **Desktop Dock, All Apps Launcher & Power Menu (`src/dock.rs`, `src/ui/dock.rs`, `src/config.rs`, `src/ui/settings.rs`, `src/platform/wayland_layer.rs`, `src/platform/windows_overlay.rs`, `src/ui/mod.rs`):** Added a toggleable desktop dock (default **`false`**) displaying pinned applications alongside live running windows (Hyprland IPC, X11 EWMH, Windows `EnumWindows`), right-click pin/unpin, hover tooltips, and a leftmost **All Apps** launcher button opening a floating search grid with installed app discovery and **Sleep / Restart / Shutdown** actions (with inline confirmation).
+- **System Tab Temperature Details (`src/ui/mod.rs`, `src/ui/icons.rs`):** Added CPU and GPU temperature readouts across the CPU/GPU tiles, GPU summary line, and a dedicated **Temperature** breakdown row (`IconKind::Thermometer`) in the `System` expanded tab.
+- **Settings `NEW` Badges (`src/ui/settings.rs`):** Marked all new controls for the custom idle modules, desktop clock widget, and desktop dock with high-contrast `NEW` pill badges.
+
+### Changed
+- **Version Bump & Packaging (`Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`):** Incremented release version **`0.4.8 -> 0.4.9`**.
+
+### Fixed
+- **Auto-Update Application Failure & Network Path Error (`src/updater.rs`, `src/ui/settings.rs`, `src/platform/wayland_settings.rs`, `src/platform/windows_settings.rs`):** Fixed the bug where clicking **Install update** closed the app without applying the new version and triggered a `//` / `\\` network path error. Settings now downloads/stages the update *before* signaling overlay exit and respects `ViewportCommand::Close`; Windows uses cleaned paths passed via a detached PowerShell updater (instead of quoted `cmd /C` strings) that waits for process exit and runs the NSIS installer or portable swap cleanly; Linux normalizes `//` executable prefixes, verifies target writability before exiting, and clears AppImage mount env vars before relaunching.
+- **Mic & Camera Privacy Overlay Positioning, Icons & Tooltips (`src/ui/mod.rs`, `src/ui/icons.rs`, `src/platform/mod.rs`, `src/daemon.rs`, `src/sysmon.rs`):** Moved the active microphone/camera indicator **outside** the pill in `Idle`/`Compact` modes (hidden in `Expanded` so it never appears beside the Settings icon), rendered explicit microphone & camera glyphs, added hover tooltips, and kept privacy polling active in `sysmon` even when System tab metrics are disabled.
+- **Cursor Swipe Tab Navigation (`src/ui/mod.rs`):** Fixed Expanded tab switching via horizontal cursor drag (`tab_swipe_origin`) when dragging anywhere across non-widget card areas.
+
+### Measured
+- `cargo fmt --all -- --check`, `cargo test` (**146 passed, 0 failed**), and `cargo clippy --all-targets -- -D warnings` clean on Linux; Windows compile/clippy verification delegated to GitHub Actions (`windows-latest`) since `x86_64-w64-mingw32-gcc`/`makensis` are absent on this host.
+- Release binary `12,230,952 B` (`Liebert_Dynamic_Island-0.4.9-x86_64.AppImage` `5.6 MB`, `liebert-dynamic-island-linux-x86_64.tar.gz` `5.2 MB`).
+- Wayland `--release` (`/proc/<pid>/smaps_rollup`): overlay `--demo` **`17,304 kB` RSS / `14,644 kB` PSS** (`3,308 kB` `Pss_Anon`), Settings `--settings` **`17,592 kB` RSS / `13,636 kB` PSS** (`2,668 kB` `Pss_Anon`). Total `< 10 MB` RSS/PSS target remains technical debt on monolithic binary `Pss_File`; Windows RSS not measured locally.
+
+---
+
 ## [0.4.8] - 2026-12-05
 
 ### Added

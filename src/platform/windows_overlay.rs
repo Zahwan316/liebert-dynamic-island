@@ -20,29 +20,36 @@ use windows::Win32::Graphics::Gdi::{
     GetDeviceCaps, HBITMAP, HDC, HGDIOBJ, LOGPIXELSX, ReleaseDC, SelectObject,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_LEFT, VK_RIGHT,
+    MOD_NOREPEAT, RegisterHotKey, ReleaseCapture, SetCapture, UnregisterHotKey, VK_LEFT, VK_RIGHT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-    GWL_EXSTYLE, GWLP_USERDATA, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, HWND_TOPMOST,
-    IDC_ARROW, KillTimer, LoadCursorW, MSG, PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage,
-    RegisterClassW, SM_CXSCREEN, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SetForegroundWindow, SetProcessDPIAware, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    TranslateMessage, ULW_ALPHA, UpdateLayeredWindow, WHEEL_DELTA, WM_APP, WM_CHAR, WM_CLOSE,
-    WM_DESTROY, WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    GWL_EXSTYLE, GWLP_USERDATA, GetCursorPos, GetMessageW, GetSystemMetrics, GetWindowLongPtrW,
+    HWND_BOTTOM, HWND_TOPMOST, IDC_ARROW, KillTimer, LoadCursorW, MSG, PM_REMOVE, PeekMessageW,
+    PostMessageW, PostQuitMessage, RegisterClassW, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE,
+    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow,
+    SetProcessDPIAware, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage,
+    ULW_ALPHA, UpdateLayeredWindow, WHEEL_DELTA, WM_APP, WM_CHAR, WM_CLOSE, WM_DESTROY,
+    WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::{HSTRING, PCWSTR};
 
 use crate::calendar::{self, CalendarCommand};
 use crate::config::Config;
+use crate::dock::{execute_power_action, focus_running_app, launch_app};
 use crate::ipc::DaemonSnapshot;
 use crate::lyrics;
 use crate::platform::{self};
 use crate::sysmon::{self, SystemMetrics};
 use crate::tray::TrayController;
+use crate::ui::desktop_clock::{estimate_desktop_clock_size, render_desktop_clock_ui};
+use crate::ui::dock::{
+    ALL_APPS_POPUP_SIZE, DockRuntimeState, estimate_dock_bar_size, render_all_apps_popup,
+    render_dock_bar,
+};
 use crate::ui::soft_render::SoftCanvas;
 use crate::ui::{
     self, AppChannels, IslandApp, OverlayBackendMode, SETTINGS_WINDOW_TITLE, WINDOW_TITLE,
@@ -69,6 +76,12 @@ struct OverlayWndState {
     urgent_redraw: bool,
     pointer_dirty: bool,
     allow_focus_activation: bool,
+    quit_on_destroy: bool,
+    drag_screen_enabled: bool,
+    dragging_screen: bool,
+    drag_last_cursor_px: POINT,
+    drag_delta_px: (i32, i32),
+    drag_finished: bool,
     quit: bool,
 }
 
@@ -99,6 +112,16 @@ unsafe extern "system" fn layered_wnd_proc(
         let state = unsafe { &mut *ptr };
         match msg {
             WM_MOUSEMOVE => {
+                if state.dragging_screen {
+                    let mut pt = POINT::default();
+                    if unsafe { GetCursorPos(&mut pt) }.is_ok() {
+                        state.drag_delta_px.0 += pt.x - state.drag_last_cursor_px.x;
+                        state.drag_delta_px.1 += pt.y - state.drag_last_cursor_px.y;
+                        state.drag_last_cursor_px = pt;
+                        state.urgent_redraw = true;
+                    }
+                    return LRESULT(0);
+                }
                 let pos = lparam_to_logical_pos(lparam, state.ppp);
                 if let Some(Event::PointerMoved(last)) = state.pending_events.last_mut() {
                     *last = pos;
@@ -112,6 +135,16 @@ unsafe extern "system" fn layered_wnd_proc(
                 if msg == WM_LBUTTONDOWN && state.allow_focus_activation {
                     unsafe {
                         let _ = SetForegroundWindow(hwnd);
+                    }
+                }
+                if msg == WM_LBUTTONDOWN && state.drag_screen_enabled {
+                    let mut pt = POINT::default();
+                    if unsafe { GetCursorPos(&mut pt) }.is_ok() {
+                        state.dragging_screen = true;
+                        state.drag_last_cursor_px = pt;
+                        unsafe {
+                            SetCapture(hwnd);
+                        }
                     }
                 }
                 let btn = match msg {
@@ -129,6 +162,13 @@ unsafe extern "system" fn layered_wnd_proc(
                 return LRESULT(0);
             }
             WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP => {
+                if msg == WM_LBUTTONUP && state.dragging_screen {
+                    state.dragging_screen = false;
+                    state.drag_finished = true;
+                    unsafe {
+                        let _ = ReleaseCapture();
+                    }
+                }
                 let btn = match msg {
                     WM_LBUTTONUP => PointerButton::Primary,
                     WM_RBUTTONUP => PointerButton::Secondary,
@@ -248,7 +288,9 @@ unsafe extern "system" fn layered_wnd_proc(
             }
             WM_DESTROY => {
                 state.quit = true;
-                unsafe { PostQuitMessage(0) };
+                if state.quit_on_destroy {
+                    unsafe { PostQuitMessage(0) };
+                }
                 return LRESULT(0);
             }
             _ => {}
@@ -632,6 +674,12 @@ fn run_layered_loop(
         urgent_redraw: true,
         pointer_dirty: false,
         allow_focus_activation: false,
+        quit_on_destroy: true,
+        drag_screen_enabled: false,
+        dragging_screen: false,
+        drag_last_cursor_px: POINT::default(),
+        drag_delta_px: (0, 0),
+        drag_finished: false,
         quit: false,
     });
     let state_ptr = Box::into_raw(state_box);
@@ -661,6 +709,10 @@ fn run_layered_loop(
         }
     };
     let mut taskbar_win = TaskbarLayeredWindow::default();
+    let mut clock_win = DesktopClockLayeredWindow::default();
+    let mut dock_win = DockLayeredWindow::default();
+    let mut all_apps_win = AllAppsLayeredWindow::default();
+    let mut dock_state = DockRuntimeState::default();
     unsafe { ReleaseDC(None, screen_dc) };
 
     let egui_ctx = egui::Context::default();
@@ -981,6 +1033,19 @@ fn run_layered_loop(
             app.is_fullscreen_hidden(),
             &start_time,
         );
+        clock_win.sync(app.config_mut(), wnd_state.ppp, &start_time);
+        dock_win.sync(
+            app.config_mut(),
+            &mut dock_state,
+            wnd_state.ppp,
+            &start_time,
+        );
+        all_apps_win.sync(
+            app.config_mut(),
+            &mut dock_state,
+            wnd_state.ppp,
+            &start_time,
+        );
 
         if step.repaint_after.is_zero() {
             if active_timer_ms != 0 {
@@ -1235,5 +1300,580 @@ impl TaskbarLayeredWindow {
         }
         self.last_metrics = Some(metrics.clone());
         self.last_cfg_key = Some(cfg_key);
+    }
+}
+
+fn create_aux_layered_window(
+    title: &str,
+    ex_style: windows::Win32::UI::WindowsAndMessaging::WINDOW_EX_STYLE,
+    ppp: f32,
+    allow_focus: bool,
+    drag_screen: bool,
+    font_name: &str,
+) -> Option<(
+    HWND,
+    *mut OverlayWndState,
+    LayeredDib,
+    SoftCanvas,
+    egui::Context,
+)> {
+    let class_name = HSTRING::from(OVERLAY_CLASS_NAME);
+    let title_w = HSTRING::from(title);
+    let hwnd = unsafe {
+        CreateWindowExW(
+            ex_style,
+            PCWSTR(class_name.as_ptr()),
+            PCWSTR(title_w.as_ptr()),
+            WS_POPUP,
+            0,
+            0,
+            1,
+            1,
+            None,
+            None,
+            None,
+            None,
+        )
+    }
+    .ok()?;
+    if hwnd.is_invalid() {
+        return None;
+    }
+    let screen_dc = unsafe { GetDC(None) };
+    if screen_dc.is_invalid() {
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+        return None;
+    }
+    let dib = LayeredDib::new(screen_dc);
+    unsafe { ReleaseDC(None, screen_dc) };
+    let Ok(dib) = dib else {
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+        return None;
+    };
+    let state_ptr = Box::into_raw(Box::new(OverlayWndState {
+        ppp,
+        pending_events: Vec::new(),
+        urgent_redraw: true,
+        pointer_dirty: false,
+        allow_focus_activation: allow_focus,
+        quit_on_destroy: false,
+        drag_screen_enabled: drag_screen,
+        dragging_screen: false,
+        drag_last_cursor_px: POINT::default(),
+        drag_delta_px: (0, 0),
+        drag_finished: false,
+        quit: false,
+    }));
+    unsafe {
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, state_ptr as isize);
+    }
+    let ctx = egui::Context::default();
+    ui::apply_taskbar_fonts_light(&ctx, font_name);
+    Some((hwnd, state_ptr, dib, SoftCanvas::new(), ctx))
+}
+
+unsafe fn destroy_aux_layered_window(
+    hwnd_opt: &mut Option<HWND>,
+    state_ptr_opt: &mut Option<*mut OverlayWndState>,
+) {
+    if let Some(hwnd) = hwnd_opt.take()
+        && !hwnd.is_invalid()
+    {
+        unsafe {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+    if let Some(ptr) = state_ptr_opt.take()
+        && !ptr.is_null()
+    {
+        unsafe {
+            drop(Box::from_raw(ptr));
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn present_aux_layered(
+    hwnd: HWND,
+    dib: &mut LayeredDib,
+    canvas: &mut SoftCanvas,
+    ctx: &egui::Context,
+    ppp: f32,
+    x_px: i32,
+    y_px: i32,
+    logical_size: Vec2,
+    events: Vec<Event>,
+    start_time: &Instant,
+    z_insert: HWND,
+    visible: &mut bool,
+    render_fn: impl FnOnce(&mut egui::Ui),
+) {
+    let phys_w = (logical_size.x * ppp).round().max(1.0) as u32;
+    let phys_h = (logical_size.y * ppp).round().max(1.0) as u32;
+    let raw_input = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, logical_size)),
+        max_texture_side: Some(1024),
+        time: Some(start_time.elapsed().as_secs_f64()),
+        events,
+        ..Default::default()
+    };
+    ctx.set_pixels_per_point(ppp);
+    let mut full_output = ctx.run_ui(raw_input, render_fn);
+    let clipped = ctx.tessellate(full_output.shapes, ppp);
+    canvas.update_textures_before_paint(&mut full_output.textures_delta);
+
+    let screen_dc = unsafe { GetDC(None) };
+    if !screen_dc.is_invalid() {
+        if let Ok((pixels, stride_px)) = dib.ensure_capacity(screen_dc, phys_w, phys_h, true) {
+            canvas.rasterize_with_stride(phys_w, phys_h, stride_px, ppp, &clipped, pixels, true);
+            let pt_dst = POINT { x: x_px, y: y_px };
+            let sz = SIZE {
+                cx: phys_w as i32,
+                cy: phys_h as i32,
+            };
+            let pt_src = POINT { x: 0, y: 0 };
+            let blend = BLENDFUNCTION {
+                BlendOp: AC_SRC_OVER as u8,
+                BlendFlags: 0,
+                SourceConstantAlpha: 255,
+                AlphaFormat: AC_SRC_ALPHA as u8,
+            };
+            let _ = unsafe {
+                UpdateLayeredWindow(
+                    hwnd,
+                    Some(screen_dc),
+                    Some(&pt_dst),
+                    Some(&sz),
+                    Some(dib.mem_dc),
+                    Some(&pt_src),
+                    COLORREF(0),
+                    Some(&blend),
+                    ULW_ALPHA,
+                )
+            };
+        }
+        unsafe { ReleaseDC(None, screen_dc) };
+    }
+    canvas.free_textures_after_paint(full_output.textures_delta);
+
+    if !*visible {
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
+        *visible = true;
+    }
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            Some(z_insert),
+            x_px,
+            y_px,
+            phys_w as i32,
+            phys_h as i32,
+            SWP_NOACTIVATE,
+        );
+    }
+}
+
+#[derive(Default)]
+struct DesktopClockLayeredWindow {
+    hwnd: Option<HWND>,
+    state_ptr: Option<*mut OverlayWndState>,
+    dib: Option<LayeredDib>,
+    canvas: Option<SoftCanvas>,
+    egui_ctx: Option<egui::Context>,
+    visible: bool,
+    last_draw: Option<Instant>,
+    last_cfg_sig: Option<(
+        crate::config::DesktopClockLayout,
+        u32,
+        bool,
+        bool,
+        bool,
+        bool,
+        [u8; 4],
+        [u8; 3],
+        [u8; 3],
+    )>,
+}
+
+impl Drop for DesktopClockLayeredWindow {
+    fn drop(&mut self) {
+        unsafe { destroy_aux_layered_window(&mut self.hwnd, &mut self.state_ptr) };
+    }
+}
+
+impl DesktopClockLayeredWindow {
+    fn sync(&mut self, config: &mut Config, ppp: f32, start_time: &Instant) {
+        if !config.desktop_clock_enabled {
+            if self.hwnd.is_some() {
+                unsafe { destroy_aux_layered_window(&mut self.hwnd, &mut self.state_ptr) };
+                self.dib = None;
+                self.canvas = None;
+                self.egui_ctx = None;
+                self.visible = false;
+                self.last_draw = None;
+                self.last_cfg_sig = None;
+                crate::platform::light::trim_heap();
+            }
+            return;
+        }
+        if self.hwnd.is_none() {
+            let Some((hwnd, ptr, dib, canvas, ctx)) = create_aux_layered_window(
+                "Liebert Desktop Clock",
+                WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                ppp,
+                false,
+                !config.desktop_clock_locked,
+                &config.font_name,
+            ) else {
+                return;
+            };
+            self.hwnd = Some(hwnd);
+            self.state_ptr = Some(ptr);
+            self.dib = Some(dib);
+            self.canvas = Some(canvas);
+            self.egui_ctx = Some(ctx);
+        }
+
+        let Some(hwnd) = self.hwnd else { return };
+        let Some(ptr) = self.state_ptr else { return };
+        let wnd = unsafe { &mut *ptr };
+        wnd.ppp = ppp;
+        wnd.drag_screen_enabled = !config.desktop_clock_locked;
+
+        let logical_size = estimate_desktop_clock_size(config);
+        let screen_w = (unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(1) as f32) / ppp.max(1.0);
+        let screen_h = (unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(1) as f32) / ppp.max(1.0);
+
+        if wnd.drag_delta_px != (0, 0) {
+            let dx = wnd.drag_delta_px.0 as f32 / ppp.max(1.0);
+            let dy = wnd.drag_delta_px.1 as f32 / ppp.max(1.0);
+            wnd.drag_delta_px = (0, 0);
+            config.desktop_clock_x =
+                (config.desktop_clock_x + dx).clamp(0.0, (screen_w - logical_size.x).max(0.0));
+            config.desktop_clock_y =
+                (config.desktop_clock_y + dy).clamp(0.0, (screen_h - logical_size.y).max(0.0));
+        }
+        if wnd.drag_finished {
+            wnd.drag_finished = false;
+            let _ = config.save();
+        }
+
+        let sig = (
+            config.desktop_clock_layout,
+            (config.desktop_clock_scale * 100.0).round() as u32,
+            config.desktop_clock_show_date,
+            config.desktop_clock_show_seconds,
+            config.desktop_clock_show_background,
+            config.desktop_clock_locked,
+            config.bg_color,
+            config.accent_color,
+            config.text_color,
+        );
+        let cadence = if config.desktop_clock_show_seconds {
+            Duration::from_millis(450)
+        } else {
+            Duration::from_millis(2500)
+        };
+        let due = self.last_draw.is_none_or(|t| t.elapsed() >= cadence)
+            || wnd.urgent_redraw
+            || wnd.pointer_dirty
+            || !wnd.pending_events.is_empty()
+            || self.last_cfg_sig.as_ref() != Some(&sig);
+        if !due {
+            return;
+        }
+
+        let events = std::mem::take(&mut wnd.pending_events);
+        wnd.urgent_redraw = false;
+        wnd.pointer_dirty = false;
+
+        let x_px = (config.desktop_clock_x * ppp).round() as i32;
+        let y_px = (config.desktop_clock_y * ppp).round() as i32;
+        let Some(dib) = self.dib.as_mut() else { return };
+        let Some(canvas) = self.canvas.as_mut() else {
+            return;
+        };
+        let Some(ctx) = self.egui_ctx.as_ref() else {
+            return;
+        };
+        present_aux_layered(
+            hwnd,
+            dib,
+            canvas,
+            ctx,
+            ppp,
+            x_px,
+            y_px,
+            logical_size,
+            events,
+            start_time,
+            HWND_BOTTOM,
+            &mut self.visible,
+            |ui| {
+                let _ = render_desktop_clock_ui(ui, config);
+            },
+        );
+        self.last_draw = Some(Instant::now());
+        self.last_cfg_sig = Some(sig);
+    }
+}
+
+#[derive(Default)]
+struct DockLayeredWindow {
+    hwnd: Option<HWND>,
+    state_ptr: Option<*mut OverlayWndState>,
+    dib: Option<LayeredDib>,
+    canvas: Option<SoftCanvas>,
+    egui_ctx: Option<egui::Context>,
+    visible: bool,
+    last_draw: Option<Instant>,
+}
+
+impl Drop for DockLayeredWindow {
+    fn drop(&mut self) {
+        unsafe { destroy_aux_layered_window(&mut self.hwnd, &mut self.state_ptr) };
+    }
+}
+
+impl DockLayeredWindow {
+    fn sync(
+        &mut self,
+        config: &mut Config,
+        dock_state: &mut DockRuntimeState,
+        ppp: f32,
+        start_time: &Instant,
+    ) {
+        if !config.dock_enabled {
+            if self.hwnd.is_some() {
+                unsafe { destroy_aux_layered_window(&mut self.hwnd, &mut self.state_ptr) };
+                self.dib = None;
+                self.canvas = None;
+                self.egui_ctx = None;
+                self.visible = false;
+                self.last_draw = None;
+                dock_state.all_apps_open = false;
+                dock_state.free_popup_cache();
+                crate::platform::light::trim_heap();
+            }
+            return;
+        }
+        if self.hwnd.is_none() {
+            let Some((hwnd, ptr, dib, canvas, ctx)) = create_aux_layered_window(
+                "Liebert Dock",
+                WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+                ppp,
+                false,
+                false,
+                &config.font_name,
+            ) else {
+                return;
+            };
+            self.hwnd = Some(hwnd);
+            self.state_ptr = Some(ptr);
+            self.dib = Some(dib);
+            self.canvas = Some(canvas);
+            self.egui_ctx = Some(ctx);
+        }
+
+        let now = Instant::now();
+        let running_changed = dock_state.refresh_running_if_due(now);
+        let Some(hwnd) = self.hwnd else { return };
+        let Some(ptr) = self.state_ptr else { return };
+        let wnd = unsafe { &mut *ptr };
+        wnd.ppp = ppp;
+
+        let due = running_changed
+            || wnd.urgent_redraw
+            || wnd.pointer_dirty
+            || !wnd.pending_events.is_empty()
+            || self.last_draw.is_none();
+        if !due {
+            return;
+        }
+
+        let events = std::mem::take(&mut wnd.pending_events);
+        wnd.urgent_redraw = false;
+        wnd.pointer_dirty = false;
+
+        let logical_size = estimate_dock_bar_size(config, dock_state);
+        let screen_w_px = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(1);
+        let screen_h_px = unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(1);
+        let dock_bottom_px = platform::query_taskbar_geometry()
+            .map_or(screen_h_px - 48, |t| t.top)
+            .min(screen_h_px);
+        let phys_w = (logical_size.x * ppp).round() as i32;
+        let phys_h = (logical_size.y * ppp).round() as i32;
+        let x_px = ((screen_w_px - phys_w) / 2).max(0);
+        let y_px = (dock_bottom_px - phys_h - (6.0 * ppp).round() as i32).max(0);
+
+        let Some(dib) = self.dib.as_mut() else { return };
+        let Some(canvas) = self.canvas.as_mut() else {
+            return;
+        };
+        let Some(ctx) = self.egui_ctx.as_ref() else {
+            return;
+        };
+        let mut dock_action = Default::default();
+        present_aux_layered(
+            hwnd,
+            dib,
+            canvas,
+            ctx,
+            ppp,
+            x_px,
+            y_px,
+            logical_size,
+            events,
+            start_time,
+            HWND_TOPMOST,
+            &mut self.visible,
+            |ui| {
+                dock_action = render_dock_bar(ui, config, dock_state);
+            },
+        );
+        if dock_action.toggle_all_apps {
+            dock_state.all_apps_open = !dock_state.all_apps_open;
+            if !dock_state.all_apps_open {
+                dock_state.free_popup_cache();
+            }
+        }
+        if let Some(id) = dock_action.focus_window {
+            focus_running_app(&id);
+        }
+        if let Some(exec) = dock_action.launch_exec {
+            launch_app(&exec);
+        }
+        if dock_action.config_changed {
+            let _ = config.save();
+        }
+        self.last_draw = Some(now);
+    }
+}
+
+#[derive(Default)]
+struct AllAppsLayeredWindow {
+    hwnd: Option<HWND>,
+    state_ptr: Option<*mut OverlayWndState>,
+    dib: Option<LayeredDib>,
+    canvas: Option<SoftCanvas>,
+    egui_ctx: Option<egui::Context>,
+    visible: bool,
+}
+
+impl Drop for AllAppsLayeredWindow {
+    fn drop(&mut self) {
+        unsafe { destroy_aux_layered_window(&mut self.hwnd, &mut self.state_ptr) };
+    }
+}
+
+impl AllAppsLayeredWindow {
+    fn sync(
+        &mut self,
+        config: &mut Config,
+        dock_state: &mut DockRuntimeState,
+        ppp: f32,
+        start_time: &Instant,
+    ) {
+        if !config.dock_enabled || !dock_state.all_apps_open {
+            if self.hwnd.is_some() {
+                unsafe { destroy_aux_layered_window(&mut self.hwnd, &mut self.state_ptr) };
+                self.dib = None;
+                self.canvas = None;
+                self.egui_ctx = None;
+                self.visible = false;
+                dock_state.free_popup_cache();
+                crate::platform::light::trim_heap();
+            }
+            return;
+        }
+        if self.hwnd.is_none() {
+            let Some((hwnd, ptr, dib, canvas, ctx)) = create_aux_layered_window(
+                "Liebert All Apps",
+                WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+                ppp,
+                true,
+                false,
+                &config.font_name,
+            ) else {
+                return;
+            };
+            self.hwnd = Some(hwnd);
+            self.state_ptr = Some(ptr);
+            self.dib = Some(dib);
+            self.canvas = Some(canvas);
+            self.egui_ctx = Some(ctx);
+        }
+
+        let Some(hwnd) = self.hwnd else { return };
+        let Some(ptr) = self.state_ptr else { return };
+        let wnd = unsafe { &mut *ptr };
+        wnd.ppp = ppp;
+        wnd.allow_focus_activation = true;
+
+        if self.visible && !wnd.urgent_redraw && !wnd.pointer_dirty && wnd.pending_events.is_empty()
+        {
+            return;
+        }
+        let events = std::mem::take(&mut wnd.pending_events);
+        wnd.urgent_redraw = false;
+        wnd.pointer_dirty = false;
+
+        let dock_sz = estimate_dock_bar_size(config, dock_state);
+        let screen_w_px = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(1);
+        let screen_h_px = unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(1);
+        let dock_bottom_px = platform::query_taskbar_geometry()
+            .map_or(screen_h_px - 48, |t| t.top)
+            .min(screen_h_px);
+        let dock_w_px = (dock_sz.x * ppp).round() as i32;
+        let dock_h_px = ((config.dock_icon_size + 18.0) * ppp).round() as i32;
+        let pop_w_px = (ALL_APPS_POPUP_SIZE.x * ppp).round() as i32;
+        let pop_h_px = (ALL_APPS_POPUP_SIZE.y * ppp).round() as i32;
+        let x_px = ((screen_w_px - dock_w_px) / 2).clamp(8, (screen_w_px - pop_w_px - 8).max(8));
+        let y_px = (dock_bottom_px - dock_h_px - pop_h_px - (14.0 * ppp).round() as i32).max(8);
+
+        let Some(dib) = self.dib.as_mut() else { return };
+        let Some(canvas) = self.canvas.as_mut() else {
+            return;
+        };
+        let Some(ctx) = self.egui_ctx.as_ref() else {
+            return;
+        };
+        let mut pop_action = Default::default();
+        present_aux_layered(
+            hwnd,
+            dib,
+            canvas,
+            ctx,
+            ppp,
+            x_px,
+            y_px,
+            ALL_APPS_POPUP_SIZE,
+            events,
+            start_time,
+            HWND_TOPMOST,
+            &mut self.visible,
+            |ui| {
+                pop_action = render_all_apps_popup(ui, config, dock_state);
+            },
+        );
+        if pop_action.toggle_all_apps {
+            dock_state.all_apps_open = false;
+        }
+        if let Some(exec) = pop_action.launch_exec {
+            launch_app(&exec);
+        }
+        if pop_action.config_changed {
+            let _ = config.save();
+        }
+        if let Some(pwr) = pop_action.power_action {
+            execute_power_action(pwr);
+        }
     }
 }

@@ -14,9 +14,9 @@ use crate::calendar_types::{
 };
 use crate::clock_light::{format_clock, is_valid_timezone};
 use crate::config::{
-    BackgroundMaterial, COMMON_TIMEZONES, Config, IdleDisplayMode, IdlePillIcon, KaraokeAnimation,
-    KaraokeLyricMode, LyricLayout, SliderShape, TRANSLATE_LANGUAGES, TaskbarFormat,
-    TaskbarPosition, TextAlign, ThemeMode,
+    BackgroundMaterial, COMMON_TIMEZONES, Config, DesktopClockLayout, IdleDisplayMode,
+    IdlePillIcon, IdlePillModule, KaraokeAnimation, KaraokeLyricMode, LyricLayout, SliderShape,
+    TRANSLATE_LANGUAGES, TaskbarFormat, TaskbarPosition, TextAlign, ThemeMode,
 };
 use crate::discord::{DISCORD_DEFAULT_REDIRECT_URI, run_discord_oauth_browser};
 use crate::platform::light::{self as platform_light, InstalledFont};
@@ -338,6 +338,7 @@ pub(crate) struct UpdateUiState {
     status: String,
     available: Option<UpdateReleaseInfo>,
     progress: Option<UpdateInstallProgress>,
+    exit_requested: bool,
 }
 
 impl Default for UpdateUiState {
@@ -351,12 +352,14 @@ impl Default for UpdateUiState {
             status: concat!("Installed v", env!("CARGO_PKG_VERSION")).to_owned(),
             available: None,
             progress: None,
+            exit_requested: false,
         }
     }
 }
 
 impl UpdateUiState {
-    fn poll(&mut self) {
+    fn poll(&mut self) -> bool {
+        let mut should_exit = false;
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
                 UpdateWorkerMsg::Checked(outcome) => {
@@ -385,7 +388,8 @@ impl UpdateUiState {
                     match res {
                         Ok(UpdateInstallAction::RelaunchedAndShouldExit(msg)) => {
                             self.status = msg;
-                            std::process::exit(0);
+                            self.exit_requested = true;
+                            should_exit = true;
                         }
                         Ok(UpdateInstallAction::DownloadedOrOpened(msg)) => {
                             self.status = msg;
@@ -397,6 +401,7 @@ impl UpdateUiState {
                 }
             }
         }
+        should_exit
     }
 
     fn start_check(&mut self, ctx: &egui::Context) {
@@ -499,6 +504,7 @@ pub struct SettingsWindowState<'a> {
     pub test_notification_requested: &'a mut bool,
     pub installed_fonts: &'a mut Option<Vec<InstalledFont>>,
     pub font_search: &'a mut String,
+    pub exit_for_update: &'a mut bool,
 }
 
 struct DeferredSettingsState {
@@ -523,6 +529,7 @@ struct DeferredSettingsState {
     dirty_from_ui: bool,
     config_dirty_out: bool,
     test_notif_out: bool,
+    exit_for_update_out: bool,
 }
 
 fn shared_settings_state() -> &'static Arc<Mutex<Option<DeferredSettingsState>>> {
@@ -1291,9 +1298,13 @@ pub fn render_settings_viewport(ctx: &egui::Context, st: SettingsWindowState<'_>
                 if ds.test_notif_out {
                     *st.test_notification_requested = true;
                 }
+                if ds.exit_for_update_out {
+                    *st.exit_for_update = true;
+                }
                 ds.dirty_from_ui = false;
                 ds.config_dirty_out = false;
                 ds.test_notif_out = false;
+                ds.exit_for_update_out = false;
             }
             if !*st.open {
                 *guard = None;
@@ -1343,6 +1354,7 @@ pub fn render_settings_viewport(ctx: &egui::Context, st: SettingsWindowState<'_>
                 dirty_from_ui: false,
                 config_dirty_out: false,
                 test_notif_out: false,
+                exit_for_update_out: false,
             });
         }
     }
@@ -1402,7 +1414,14 @@ pub fn render_settings_viewport(ctx: &egui::Context, st: SettingsWindowState<'_>
             let prev_font_search = ds.font_search.clone();
             let prev_todo_len = ds.todos.items.len();
 
-            ds.update_ui.poll();
+            let update_exit = ds.update_ui.poll();
+            if update_exit {
+                ds.open = false;
+                ds.exit_for_update_out = true;
+                ds.dirty_from_ui = true;
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                root_ctx.request_repaint();
+            }
             let ds_cfg = &mut ds.config;
             ds.discord_oauth.poll(|tok, user| {
                 ds_cfg.discord_access_token = tok;
@@ -1511,6 +1530,7 @@ pub struct StandaloneSettingsApp {
     running_apps: Option<Vec<String>>,
     discord_oauth: OAuthBrowserState,
     google_oauth: OAuthBrowserState,
+    pending_quit_for_update: bool,
 }
 
 impl StandaloneSettingsApp {
@@ -1535,6 +1555,7 @@ impl StandaloneSettingsApp {
             running_apps: None,
             discord_oauth: OAuthBrowserState::default(),
             google_oauth: OAuthBrowserState::default(),
+            pending_quit_for_update: false,
         }
     }
 
@@ -1583,7 +1604,13 @@ impl StandaloneSettingsApp {
         let mut cal_refresh = false;
         let mut check_update_requested = false;
         let mut install_update_requested = false;
-        self.update_ui.poll();
+        let update_exit = self.update_ui.poll();
+        if update_exit && self.pending_quit_for_update {
+            self.notify("quit_for_update");
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        } else if update_exit {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         {
             let cfg = &mut self.config;
             self.discord_oauth.poll(|tok, user| {
@@ -1678,9 +1705,7 @@ impl StandaloneSettingsApp {
             self.notify("check_update");
         }
         if install_update_requested {
-            if self.ipc_target.is_some() {
-                self.notify("quit_for_update");
-            }
+            self.pending_quit_for_update = self.ipc_target.is_some();
             self.update_ui.start_install(ui.ctx());
         }
     }
@@ -2049,46 +2074,145 @@ fn render_display_tab(
             );
         }
         if config.idle_display == IdleDisplayMode::Custom {
-            setting_row_new(
+            setting_field_header_with_badge(
                 ui,
-                "Custom pill icon",
-                Some("Icon shown on the idle pill"),
-                accent,
-                |ui| {
-                    egui::ComboBox::from_id_salt("idle_custom_icon")
-                        .width(196.0)
-                        .selected_text(config.idle_custom_icon.label())
-                        .show_ui(ui, |ui| {
-                            for icon in IdlePillIcon::ALL {
-                                if ui
-                                    .selectable_value(
-                                        &mut config.idle_custom_icon,
-                                        icon,
-                                        icon.label(),
-                                    )
-                                    .changed()
-                                {
-                                    changed = true;
+                "Custom pill modules",
+                "Pick & reorder simplified widgets shown in idle pill mode",
+                Some(accent),
+            );
+            let mut move_left: Option<usize> = None;
+            let mut move_right: Option<usize> = None;
+            let mut remove_idx: Option<usize> = None;
+            if config.idle_custom_modules.is_empty() {
+                setting_overview(ui, "No modules selected — showing Custom Text fallback.");
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(SP_1, SP_1);
+                    let len = config.idle_custom_modules.len();
+                    for (idx, &module) in config.idle_custom_modules.iter().enumerate() {
+                        egui::Frame::NONE
+                            .fill(pal.tint(20))
+                            .corner_radius(CornerRadius::same(7))
+                            .inner_margin(egui::Margin::symmetric(7, 4))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                    ui.label(
+                                        RichText::new(module.label())
+                                            .size(11.0)
+                                            .strong()
+                                            .color(pal.text_strong),
+                                    );
+                                    if idx > 0
+                                        && ui.small_button("◀").on_hover_text("Move left").clicked()
+                                    {
+                                        move_left = Some(idx);
+                                    }
+                                    if idx + 1 < len
+                                        && ui
+                                            .small_button("▶")
+                                            .on_hover_text("Move right")
+                                            .clicked()
+                                    {
+                                        move_right = Some(idx);
+                                    }
+                                    if ui
+                                        .small_button("×")
+                                        .on_hover_text("Remove module")
+                                        .clicked()
+                                    {
+                                        remove_idx = Some(idx);
+                                    }
+                                });
+                            });
+                    }
+                });
+            }
+            if let Some(i) = move_left
+                && i > 0
+            {
+                config.idle_custom_modules.swap(i, i - 1);
+                changed = true;
+            }
+            if let Some(i) = move_right
+                && i + 1 < config.idle_custom_modules.len()
+            {
+                config.idle_custom_modules.swap(i, i + 1);
+                changed = true;
+            }
+            if let Some(i) = remove_idx {
+                config.idle_custom_modules.remove(i);
+                changed = true;
+            }
+            ui.add_space(SP_1);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(SP_1, SP_1);
+                for &module in &IdlePillModule::ALL {
+                    let active = config.idle_custom_modules.contains(&module);
+                    let lbl = if active {
+                        format!("✓ {}", module.label())
+                    } else {
+                        format!("+ {}", module.label())
+                    };
+                    if settings_button(ui, &lbl, active, accent).clicked() {
+                        if let Some(pos) =
+                            config.idle_custom_modules.iter().position(|m| *m == module)
+                        {
+                            config.idle_custom_modules.remove(pos);
+                        } else {
+                            config.idle_custom_modules.push(module);
+                        }
+                        changed = true;
+                    }
+                }
+            });
+            if config
+                .idle_custom_modules
+                .contains(&IdlePillModule::CustomText)
+                || config.idle_custom_modules.is_empty()
+            {
+                ui.add_space(SP_1);
+                setting_row_new(
+                    ui,
+                    "Custom pill icon",
+                    Some("Icon shown for Custom Text module"),
+                    accent,
+                    |ui| {
+                        egui::ComboBox::from_id_salt("idle_custom_icon")
+                            .width(196.0)
+                            .selected_text(config.idle_custom_icon.label())
+                            .show_ui(ui, |ui| {
+                                for icon in IdlePillIcon::ALL {
+                                    if ui
+                                        .selectable_value(
+                                            &mut config.idle_custom_icon,
+                                            icon,
+                                            icon.label(),
+                                        )
+                                        .changed()
+                                    {
+                                        changed = true;
+                                    }
                                 }
-                            }
-                        });
-                },
-            );
-            setting_row_new(
-                ui,
-                "Custom pill label",
-                Some("Text shown beside the icon"),
-                accent,
-                |ui| {
-                    changed |= ui
-                        .add(
-                            egui::TextEdit::singleline(&mut config.idle_custom_text)
-                                .hint_text("Liebert")
-                                .desired_width(196.0),
-                        )
-                        .changed();
-                },
-            );
+                            });
+                    },
+                );
+                setting_row_new(
+                    ui,
+                    "Custom pill label",
+                    Some("Text shown for Custom Text module"),
+                    accent,
+                    |ui| {
+                        changed |= ui
+                            .add(
+                                egui::TextEdit::singleline(&mut config.idle_custom_text)
+                                    .hint_text("Liebert")
+                                    .desired_width(196.0),
+                            )
+                            .changed();
+                    },
+                );
+            }
         }
         changed |= setting_toggle_row(
             ui,
@@ -2170,6 +2294,113 @@ fn render_display_tab(
             accent,
         );
     });
+
+    ui.add_space(SP_3);
+
+    settings_section(
+        ui,
+        "Desktop clock widget",
+        Some((
+            if config.desktop_clock_enabled {
+                "Visible"
+            } else {
+                "Off"
+            },
+            pal.muted,
+        )),
+        |ui| {
+            changed |= setting_toggle_row_new(
+                ui,
+                &mut config.desktop_clock_enabled,
+                "Show desktop clock widget",
+                Some(
+                    "Floating clock on desktop (Windows & Linux/Hyprland); drag & drop to position",
+                ),
+                accent,
+            );
+            ui.add_enabled_ui(config.desktop_clock_enabled, |ui| {
+                setting_row_new(
+                    ui,
+                    "Clock layout",
+                    Some("Choose visual arrangement for the desktop clock"),
+                    accent,
+                    |ui| {
+                        egui::ComboBox::from_id_salt("desktop_clock_layout")
+                            .width(196.0)
+                            .selected_text(config.desktop_clock_layout.label())
+                            .show_ui(ui, |ui| {
+                                for layout in DesktopClockLayout::ALL {
+                                    if ui
+                                        .selectable_value(
+                                            &mut config.desktop_clock_layout,
+                                            layout,
+                                            layout.label(),
+                                        )
+                                        .changed()
+                                    {
+                                        changed = true;
+                                    }
+                                }
+                            });
+                    },
+                );
+                changed |= setting_slider_row_new(
+                    ui,
+                    &mut config.desktop_clock_scale,
+                    0.7..=1.8,
+                    Some(0.05),
+                    |v| format!("{v:.2}x"),
+                    "Clock widget scale",
+                    None,
+                    accent,
+                );
+                changed |= setting_toggle_row_new(
+                    ui,
+                    &mut config.desktop_clock_show_date,
+                    "Show date & timezone",
+                    None,
+                    accent,
+                );
+                changed |= setting_toggle_row_new(
+                    ui,
+                    &mut config.desktop_clock_show_seconds,
+                    "Show seconds on desktop clock",
+                    None,
+                    accent,
+                );
+                changed |= setting_toggle_row_new(
+                    ui,
+                    &mut config.desktop_clock_show_background,
+                    "Show backdrop card",
+                    Some("Disable for clean floating text on wallpaper"),
+                    accent,
+                );
+                changed |= setting_toggle_row_new(
+                    ui,
+                    &mut config.desktop_clock_locked,
+                    "Lock widget position",
+                    Some("Prevents accidental drag & drop"),
+                    accent,
+                );
+                setting_row_new(
+                    ui,
+                    "Widget coordinates",
+                    Some(&format!(
+                        "X: {:.0} px · Y: {:.0} px (drag widget directly on desktop)",
+                        config.desktop_clock_x, config.desktop_clock_y
+                    )),
+                    accent,
+                    |ui| {
+                        if settings_button(ui, "Reset position", false, accent).clicked() {
+                            config.desktop_clock_x = 48.0;
+                            config.desktop_clock_y = 64.0;
+                            changed = true;
+                        }
+                    },
+                );
+            });
+        },
+    );
 
     ui.add_space(SP_3);
 
@@ -2738,6 +2969,77 @@ fn render_features_tab(
     let accent = config.accent_color;
     let pal = SettingsPalette::of(ui);
     let accent_col = pal.readable_accent(accent);
+
+    settings_section(
+        ui,
+        "Desktop dock",
+        Some((
+            if config.dock_enabled {
+                "Enabled"
+            } else {
+                "Off"
+            },
+            pal.muted,
+        )),
+        |ui| {
+            changed |= setting_toggle_row_new(
+                ui,
+                &mut config.dock_enabled,
+                "Enable desktop app dock",
+                Some(
+                    "Bottom dock with pinned & active apps, All Apps launcher, and power controls",
+                ),
+                accent,
+            );
+            ui.add_enabled_ui(config.dock_enabled, |ui| {
+                changed |= setting_slider_row_new(
+                    ui,
+                    &mut config.dock_icon_size,
+                    26.0..=48.0,
+                    Some(2.0),
+                    |v| format!("{v:.0} px"),
+                    "Dock icon size",
+                    None,
+                    accent,
+                );
+                if !config.dock_pinned_apps.is_empty() {
+                    setting_field_header_with_badge(
+                        ui,
+                        "Pinned dock apps",
+                        "Right-click dock icons or use All Apps to pin/unpin",
+                        Some(accent),
+                    );
+                    let mut remove_pin: Option<usize> = None;
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                        for (idx, app) in config.dock_pinned_apps.iter().enumerate() {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new(format!("{}  ×", app.name))
+                                            .size(10.5)
+                                            .color(pal.contrast_on(accent_col)),
+                                    )
+                                    .fill(accent_col)
+                                    .corner_radius(CornerRadius::same(10)),
+                                )
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                remove_pin = Some(idx);
+                            }
+                        }
+                    });
+                    if let Some(idx) = remove_pin {
+                        config.dock_pinned_apps.remove(idx);
+                        changed = true;
+                    }
+                }
+            });
+        },
+    );
+
+    ui.add_space(SP_3);
 
     settings_section(ui, "Visibility & fullscreen", None, |ui| {
         changed |= setting_toggle_row(

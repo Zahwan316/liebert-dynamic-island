@@ -43,41 +43,44 @@ liebert-dynamic-island/
     ├── main.rs                  # Entry point, CLI flags (--ui, --settings, --ipc-addr/--ipc-sock, --spike-notifications)
     ├── daemon.rs                  # Headless background daemon & on-demand UI spawner (fallback X11 / --ui + sinkronisasi re-fetch lirik ConfigSaved)
     ├── ipc.rs                   # Protokol IPC JSON-lines via TCP loopback (DaemonToUi incl. FullscreenState / UiToDaemon)
-    ├── config.rs                # Load/save config.toml (8 LyricLayout, IdleDisplayMode::System, fullscreen exclusions + fullscreen_peek, show_game_guide, discord_auto_link/redirect_uri/username, google_oauth_redirect_uri/email, CustomTheme, 50 presets, Dark/Light ThemeMode, 10 KaraokeAnimation, slider_shape, blur/dim)
+    ├── config.rs                # Load/save config.toml (8 LyricLayout, IdleDisplayMode::System + modular IdlePillModule list, DesktopClockLayout + posisi/scale widget, DockPinnedApp + dock_enabled, fullscreen exclusions + fullscreen_peek, show_game_guide, CustomTheme, 50 presets, Dark/Light ThemeMode)
     ├── state.rs                 # Island state machine (Idle, Compact, Expanded), queue, hover peek/collapse hold, fullscreen peek strip, countdown shrink frac, filter Brave + HTML/entitas, & auto-hide delay
     ├── sound.rs                 # Pemutar chime assets/new-notification.mp3 (Win32 MCI multimedia & Linux CLI fallback)
+    ├── dock.rs                  # Penemuan aplikasi terinstal (.desktop / Start Menu .lnk), pelacakan jendela aktif (Hyprland/X11/Win32), fokus/launch, & Sleep/Restart/Shutdown
     ├── controls.rs              # Worker OS Quick Controls: volume/mute, brightness, radio & ConnectWifiSecured (nmcli + Win32 WLAN/Radio), audio output, Wayland/Win32 night light, screenshot/recording
     ├── discord.rs               # Worker Discord Local IPC (named pipe / Unix socket) + SHA-256 PKCE OAuth2 loopback helpers (dipakai bersama Discord & Google) & kontrol voice/speakers real-time
-    ├── updater.rs               # Pengecekan & installer otomatis GitHub Releases lintas OS
+    ├── updater.rs               # Pengecekan & installer otomatis GitHub Releases lintas OS (normalisasi path `//`/`\\`, script PowerShell detached Windows, cleanup env AppImage Linux)
     ├── net.rs                   # Agent HTTP `ureq` bersama (`OnceLock`) + `url_encode()` untuk kalender, Discord, lirik, controls, updater, & Game Guide
     ├── game_guide.rs            # Tab Game Guide: URL/preset Genshin Teyvat, pencarian & parser hasil lineup Valorant (YouTube/Web/Fandom), jendela Chromium `--app=` terisolasi yang menempel di Expanded card, pelacakan HWND/X11/Hyprland, buka browser/copy
     ├── tz.rs                    # Pembaca biner TZif `/usr/share/zoneinfo` + fixed offset UTC pure-Rust (pengganti chrono-tz)
-    ├── clock.rs                 # Jam digital & formatter zona waktu IANA (via tz.rs) untuk overlay
+    ├── clock.rs                 # Jam digital & formatter zona waktu IANA (via tz.rs) untuk overlay & desktop clock widget
     ├── clock_light.rs           # Formatter jam/validasi zona ringan (via tz.rs) untuk Settings
     ├── lyrics.rs                # LRC / Enhanced LRC parser, karaoke progress, duration-aware bounded cache & validated LRCLIB matcher, Revised Romanization Korea lokal + romaji `sl`-aware, batch gabungan `dt=t`+`dt=rm` paralel dari baris awal, event `LyricsLoaded` parsial progresif, cache fallback tanpa durasi, deduplikasi request, translate worker terindeks `⟪k⟫` + biseksi fallback + `trim_heap()` (stack 256 KiB)
     ├── todo.rs                  # TodoStore & persistensi todos.toml
     ├── pomodoro.rs              # PomodoroTimer (Focus/Short/Long Break, set_phase/add_minutes & siklus 4 sesi)
     ├── calendar.rs              # RFC 5545 .ics parser & Google Calendar OAuth PKCE S256 (`run_google_oauth_flow`) + sync worker
     ├── calendar_types.rs        # CalendarEvent/CalendarCommand & helper horizon tanpa memuat parser .ics ke Settings
-    ├── sysmon.rs                # Sampler CPU/RAM/disk/net, GPU/VRAM, daftar partisi semua disk, & live Game FPS/Frametime telemetry (RTSS/DWM Win32 + XDamage Linux via FpsTracker)
+    ├── sysmon.rs                # Sampler CPU/RAM/disk/net, GPU/VRAM, suhu CPU/GPU, daftar partisi semua disk, live Game FPS/Frametime, & polling privasi mic/kamera independen
     ├── battery.rs               # Baterai Win32 GetSystemPowerStatus / sysfs power_supply
     ├── tray.rs                  # System tray menu & lifecycle control
     ├── ui/
-    │   ├── mod.rs               # Overlay pill (idle mengikuti tab aktif + IdleDisplayMode::System FPS pill + fullscreen peek strip) & Expanded Asymmetric Precision HUD (8 LyricLayout full-height bebas kotak hitam, swipe/drag tab, Tasks 2-col, grouped Notifications, Game Guide + browser tab menempel, Discord OAuth, Controls modal, 16-shape playbars, ekspansi Storage semua disk), spring physics
+    │   ├── mod.rs               # Overlay pill (modular Custom IdlePillModule + external privacy indicator + tooltip, live tab/System FPS pill, peek strip) & Expanded HUD (suhu System tab, swipe tab kursor, 8 LyricLayout, Tasks 2-col, grouped Notifications, Game Guide, Discord, Controls, Desktop Clock/Dock fallback X11)
+    │   ├── desktop_clock.rs     # Widget Desktop Clock (5 layout, drag-and-drop koordinat, toggle date/seconds/backdrop)
+    │   ├── dock.rs              # Bar Dock (tombol All Apps, pinned + active apps, tooltip, right-click pin) & floating launcher window (search, Sleep/Restart/Shutdown)
     │   ├── soft_render.rs       # Pure-Rust CPU egui ClippedPrimitive rasterizer (premultiplied BGRA/RGBA dengan evaluasi edge_fn per scanline bebas seam)
-    │   ├── icons.rs             # Vector icons (curved arcs Volume/Wifi, crescent Moon mesh, U-cradle Mic, Headphones arch, Discord silhouette, Refresh), maskot idle & musik, & token NeutralRamp/SP_1..6
-    │   ├── fonts.rs             # Font blob `mmap` bersama + registrasi Bold ringan tanpa default fonts
+    │   ├── icons.rs             # Vector icons (Microphone, Camera dengan lensa, Thermometer, curved arcs Volume/Wifi, crescent Moon mesh, dll.), maskot idle & musik, & token NeutralRamp/SP_1..6
+    │   ├── fonts.rs             # Font blob `mmap` bersama + registrasi Bold & Monospace ringan tanpa default fonts
     │   ├── settings_eframe.rs   # Host X11 `--settings` berbasis eframe/Glow (hanya bukan Windows)
-    │   └── settings.rs          # Dashboard Settings matte borderless responsif (rail kiri, `OAuthBrowserState` Discord & Google, badge pill `NEW` pada setting baru, 8-layout Lyrics wireframe, Fullscreen app exclusions + Scan apps, Discord OAuth/Auto-link, Updates, About Changelogs)
+    │   └── settings.rs          # Dashboard Settings matte borderless responsif (rail kiri, builder modul idle pill `NEW`, kontrol Desktop Clock & Dock `NEW`, updater `exit_for_update` pasca-download)
     └── platform/
-        ├── mod.rs               # Facade lintas OS, `FullscreenState` + game detection (judul/kelas foreground, `.exe` windowed/borderless) & app exclusion matching, & dekoder ikon notifikasi 28×28
+        ├── mod.rs               # Facade lintas OS (`PlatformEvent::PrivacyActivity`), `FullscreenState` + game detection & app exclusion matching, & dekoder ikon notifikasi 28×28
         ├── light.rs             # Font discovery, lazy extra scripts, `list_running_apps()`, autostart, `configure_low_ram_allocator` & `trim_heap`
         ├── windows.rs           # Win32 hover/cursor/no-activate/DWM, `detect_fullscreen_state` + proses name, WinRT Notifications (+ AppDisplayInfo logo) & SMTC, HKCU Run autostart
-        ├── windows_overlay.rs   # Native Win32 UpdateLayeredWindow + DIB SoftCanvas overlay runner & Settings TCP IPC (`check_update`, `install_update`)
-        ├── windows_settings.rs  # Native Win32 borderless (WS_POPUP/WM_NCCALCSIZE/WM_NCHITTEST + custom controls + DWM round) CreateDIBSection SoftCanvas standalone Settings runner
-        ├── linux.rs             # D-Bus Notifications + passive monitor fallback, MPRIS2 cached proxy, Hyprland/X11 IPC (termasuk docking browser guide via `pid:`) & `detect_fullscreen_state`, XDG autostart, & fontconfig lookup
-        ├── wayland_layer.rs     # Native Wayland wlr-layer-shell wl_shm + SoftCanvas overlay & recovery loop + Settings UNIX IPC
-        └── wayland_settings.rs  # Native Wayland xdg_shell wl_shm + SoftCanvas standalone Settings runner (tanpa OpenGL/LLVM)
+        ├── windows_overlay.rs   # Native Win32 UpdateLayeredWindow + DIB SoftCanvas overlay runner, DesktopClockLayeredWindow (`HWND_BOTTOM` drag-drop), DockLayeredWindow, AllAppsLayeredWindow, & Settings TCP IPC (`check_update`, `install_update`)
+        ├── windows_settings.rs  # Native Win32 borderless CreateDIBSection SoftCanvas standalone Settings runner (menghormati `ViewportCommand::Close`)
+        ├── linux.rs             # D-Bus Notifications + passive monitor fallback, MPRIS2 cached proxy, Hyprland/X11 IPC + `hypr_cursor_pos`, `detect_fullscreen_state`, XDG autostart, & fontconfig lookup
+        ├── wayland_layer.rs     # Native Wayland wlr-layer-shell wl_shm + SoftCanvas overlay + `AuxSurface` (`DesktopClock`, `Dock`, `AllApps`) & recovery loop + Settings UNIX IPC
+        └── wayland_settings.rs  # Native Wayland xdg_shell wl_shm + SoftCanvas standalone Settings runner (menghormati `ViewportCommand::Close`)
 ```
 
 ### Distribusi & Rilis
@@ -119,6 +122,6 @@ pub struct NotificationItem {
 ## Target Non-Fungsional
 - **Startup Time:** `< 500 ms` hingga pill tampil.
 - **Notification Latency:** `< 150 ms` dari event OS hingga frame animasi masuk.
-- **Resource Footprint:** Permintaan pengguna adalah **`< 10 MB` RAM** untuk overlay dan Settings (`< 0.5%` CPU idle). Pada **v0.4.5**, biner rilis Linux `12,070,032 B` (`11,51 MiB`). Pengukuran langsung pada Wayland (`--release`, `/proc/<pid>/smaps_rollup`, 22 s settled) mencatat: overlay `--demo` **`17,204 kB` RSS / `12,820 kB` PSS** (`3,220 kB` `Pss_Anon`, `9,396 kB` `Pss_File`) dan Settings `--settings` **`20,840 kB` RSS / `13,950 kB` PSS** (`2,404 kB` `Pss_Anon`, `3,728 kB` `Pss_Shmem`, `7,818 kB` `Pss_File`). Target total `< 10 MB` **belum tercapai** karena `Pss_File` halaman `.text`/`.rodata`/`.eh_frame` biner monolitik dan `Pss_Shmem` Wayland masih dominan. Jendela browser guide berjalan sebagai proses Chromium terpisah sehingga RAM-nya di luar anggaran overlay; pengukuran Windows belum tersedia di host Linux. Lihat utang teknis ADR-033 sampai ADR-051.
+- **Resource Footprint:** Permintaan pengguna adalah **`< 10 MB` RAM** untuk overlay dan Settings (`< 0.5%` CPU idle). Pada **v0.4.9**, biner rilis Linux `12,230,952 B` (`11,66 MiB`). Pengukuran langsung pada Wayland (`--release`, `/proc/<pid>/smaps_rollup`) mencatat: overlay `--demo` **`17,304 kB` RSS / `14,644 kB` PSS** (`3,308 kB` `Pss_Anon`, `11,116 kB` `Pss_File`, `220 kB` `Pss_Shmem`) dan Settings `--settings` **`17,592 kB` RSS / `13,636 kB` PSS** (`2,668 kB` `Pss_Anon`, `1,888 kB` `Pss_Shmem`, `9,080 kB` `Pss_File`). `FontFamily::Monospace` di `src/ui/fonts.rs` kini memakai ulang daftar font UI tanpa memuat blob font tambahan. Target total `< 10 MB` **belum tercapai** karena `Pss_File` halaman `.text`/`.rodata`/`.eh_frame` biner monolitik masih dominan; pengukuran Windows belum tersedia di host Linux. Lihat utang teknis ADR-033 sampai ADR-056.
 - **Rendering & DPI:** `>= 60 FPS` saat animasi transisi; Per-Monitor DPI Aware v2 (Windows) & fractional scaling (Linux).
 - **Privasi & Jaringan:** Data notifikasi OS diproses 100% lokal tanpa telemetri maupun log persisten. Permintaan jaringan keluar bersifat opsional dan terbatas pada metadata lagu (`artist`/`title`) ke `lrclib.net` (saat `show_lyrics` aktif) serta fetch URL `.ics` Google Calendar yang dikonfigurasi pengguna.

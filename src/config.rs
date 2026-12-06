@@ -49,6 +49,96 @@ impl IdleDisplayMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+pub enum IdlePillModule {
+    Mascot,
+    Clock,
+    Battery,
+    Temperature,
+    Usage,
+    Fps,
+    Network,
+    Pomodoro,
+    Music,
+    NextEvent,
+    Todo,
+    CustomText,
+}
+
+impl IdlePillModule {
+    pub const ALL: [Self; 12] = [
+        Self::Mascot,
+        Self::Clock,
+        Self::Battery,
+        Self::Temperature,
+        Self::Usage,
+        Self::Fps,
+        Self::Network,
+        Self::Pomodoro,
+        Self::Music,
+        Self::NextEvent,
+        Self::Todo,
+        Self::CustomText,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Mascot => "Mascot",
+            Self::Clock => "Clock",
+            Self::Battery => "Battery",
+            Self::Temperature => "Temperature",
+            Self::Usage => "CPU & RAM",
+            Self::Fps => "FPS",
+            Self::Network => "Network",
+            Self::Pomodoro => "Timer",
+            Self::Music => "Now Playing",
+            Self::NextEvent => "Next Event",
+            Self::Todo => "Tasks",
+            Self::CustomText => "Custom Text",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum DesktopClockLayout {
+    #[default]
+    Minimal,
+    Stacked,
+    SplitCard,
+    Editorial,
+    CompactPill,
+}
+
+impl DesktopClockLayout {
+    pub const ALL: [Self; 5] = [
+        Self::Minimal,
+        Self::Stacked,
+        Self::SplitCard,
+        Self::Editorial,
+        Self::CompactPill,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Minimal => "Minimal",
+            Self::Stacked => "Stacked Big",
+            Self::SplitCard => "Split Card",
+            Self::Editorial => "Editorial",
+            Self::CompactPill => "Compact Pill",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DockPinnedApp {
+    pub name: String,
+    pub exec: String,
+    #[serde(default)]
+    pub icon_name: String,
+    #[serde(default)]
+    pub wm_class: String,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum IdlePillIcon {
     #[default]
@@ -340,6 +430,19 @@ pub struct Config {
     pub swap_pill_mascot_cover: bool,
     pub idle_custom_text: String,
     pub idle_custom_icon: IdlePillIcon,
+    pub idle_custom_modules: Vec<IdlePillModule>,
+    pub desktop_clock_enabled: bool,
+    pub desktop_clock_x: f32,
+    pub desktop_clock_y: f32,
+    pub desktop_clock_layout: DesktopClockLayout,
+    pub desktop_clock_scale: f32,
+    pub desktop_clock_show_date: bool,
+    pub desktop_clock_show_seconds: bool,
+    pub desktop_clock_show_background: bool,
+    pub desktop_clock_locked: bool,
+    pub dock_enabled: bool,
+    pub dock_icon_size: f32,
+    pub dock_pinned_apps: Vec<DockPinnedApp>,
     pub clock_timezone: String,
     pub clock_24h: bool,
     pub clock_show_seconds: bool,
@@ -436,6 +539,24 @@ impl Default for Config {
             swap_pill_mascot_cover: false,
             idle_custom_text: "Liebert".to_owned(),
             idle_custom_icon: IdlePillIcon::Spark,
+            idle_custom_modules: vec![
+                IdlePillModule::Mascot,
+                IdlePillModule::Clock,
+                IdlePillModule::Battery,
+                IdlePillModule::Temperature,
+            ],
+            desktop_clock_enabled: false,
+            desktop_clock_x: 48.0,
+            desktop_clock_y: 64.0,
+            desktop_clock_layout: DesktopClockLayout::Minimal,
+            desktop_clock_scale: 1.0,
+            desktop_clock_show_date: true,
+            desktop_clock_show_seconds: false,
+            desktop_clock_show_background: true,
+            desktop_clock_locked: false,
+            dock_enabled: false,
+            dock_icon_size: 34.0,
+            dock_pinned_apps: Vec::new(),
             clock_timezone: "Local".to_owned(),
             clock_24h: true,
             clock_show_seconds: false,
@@ -1111,6 +1232,10 @@ impl Config {
             .battery_critical_pct
             .clamp(3, 30)
             .min(cfg.battery_warn_pct);
+        cfg.desktop_clock_scale = cfg.desktop_clock_scale.clamp(0.7, 1.8);
+        cfg.desktop_clock_x = cfg.desktop_clock_x.clamp(0.0, 10000.0);
+        cfg.desktop_clock_y = cfg.desktop_clock_y.clamp(0.0, 10000.0);
+        cfg.dock_icon_size = cfg.dock_icon_size.clamp(26.0, 48.0);
         cfg
     }
 
@@ -1199,6 +1324,11 @@ mod tests {
         assert_eq!(cfg.idle_mascot_gap, 7.0);
         assert_eq!(cfg.idle_custom_text, "Liebert");
         assert_eq!(cfg.idle_custom_icon, IdlePillIcon::Spark);
+        assert_eq!(cfg.idle_custom_modules.len(), 4);
+        assert!(!cfg.desktop_clock_enabled);
+        assert_eq!(cfg.desktop_clock_layout, DesktopClockLayout::Minimal);
+        assert!(!cfg.dock_enabled);
+        assert!(cfg.dock_pinned_apps.is_empty());
         assert!(!cfg.swap_pill_mascot_cover);
         assert_eq!(IdleDisplayMode::ALL.len(), 10);
         assert_eq!(IdlePillIcon::ALL.len(), 18);

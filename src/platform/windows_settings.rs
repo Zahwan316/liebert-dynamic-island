@@ -540,6 +540,13 @@ unsafe fn render_to_dib(state: &mut WinSettingsState, ref_dc: HDC) -> HeaderActi
     state.needs_paint = false;
 
     if let Some(vp) = full_output.viewport_output.get(&ViewportId::ROOT) {
+        if vp
+            .commands
+            .iter()
+            .any(|cmd| matches!(cmd, egui::ViewportCommand::Close))
+        {
+            header_action = HeaderAction::Close;
+        }
         let delay = vp.repaint_delay;
         if delay.is_zero() {
             state.next_repaint = Some(Instant::now() + std::time::Duration::from_millis(8));

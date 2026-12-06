@@ -264,7 +264,16 @@ impl WaylandSettingsState {
             app.render_ui(ui);
         });
 
-        if csd_close_clicked {
+        if csd_close_clicked
+            || full_output
+                .viewport_output
+                .get(&ViewportId::ROOT)
+                .is_some_and(|vp| {
+                    vp.commands
+                        .iter()
+                        .any(|cmd| matches!(cmd, egui::ViewportCommand::Close))
+                })
+        {
             self.exit = true;
             return;
         }

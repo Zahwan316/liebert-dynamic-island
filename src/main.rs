@@ -9,6 +9,7 @@ mod config;
 mod controls;
 mod daemon;
 mod discord;
+mod dock;
 mod game_guide;
 mod ipc;
 mod lyrics;
