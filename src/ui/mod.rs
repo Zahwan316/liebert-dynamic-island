@@ -774,6 +774,10 @@ impl IslandApp {
                 snap.position_ms = snap.position_ms.min(m.duration_ms);
             }
             snap.duration_ms = m.duration_ms;
+            snap.updated_epoch_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64);
+            snap.karaoke_anim = self.config.karaoke_animation;
             if let Some(art) = &m.album_art {
                 snap.album_color = art.dominant_rgb;
                 let key = format!("{}|{}|{}x{}", m.artist, m.title, art.width, art.height);
@@ -803,24 +807,27 @@ impl IslandApp {
                 }
             }
             let pos = (snap.position_ms as i64 + self.config.lyric_offset_ms).max(0) as u64;
-            match &self.lyrics {
-                LyricsData::Synced(lines) if !lines.is_empty() => {
-                    let idx = lines.iter().rposition(|l| l.time_ms <= pos).unwrap_or(0);
-                    if idx > 0 {
-                        snap.prev_line = lines[idx - 1].text.clone();
-                    }
-                    snap.current_line = lines[idx].text.clone();
-                    if let Some(next) = lines.get(idx + 1) {
-                        snap.next_line = next.text.clone();
-                    }
+            if let Some(k) = active_karaoke(&self.lyrics, pos) {
+                snap.line_index = k.line_index;
+                snap.line_progress_x1000 = (k.progress.clamp(0.0, 1.0) * 1000.0).round() as u16;
+                snap.current_line = k.text.to_owned();
+                snap.current_romaji = k.romaji.unwrap_or("").to_owned();
+                snap.current_translation = k.translation.unwrap_or("").to_owned();
+                snap.next_line = k.next_text.unwrap_or("").to_owned();
+                if let LyricsData::Synced(lines) = &self.lyrics
+                    && k.line_index > 0
+                {
+                    snap.prev_line = lines[k.line_index - 1].text.clone();
                 }
-                LyricsData::Plain(lines) if !lines.is_empty() => {
-                    snap.current_line = lines[0].text.clone();
-                    if let Some(next) = lines.get(1) {
-                        snap.next_line = next.text.clone();
-                    }
+            } else if let LyricsData::Plain(lines) = &self.lyrics
+                && !lines.is_empty()
+            {
+                snap.current_line = lines[0].text.clone();
+                snap.current_romaji = lines[0].romaji.clone().unwrap_or_default();
+                snap.current_translation = lines[0].translation.clone().unwrap_or_default();
+                if let Some(next) = lines.get(1) {
+                    snap.next_line = next.text.clone();
                 }
-                _ => {}
             }
         }
         desktop_clock::update_shared_widget_media(snap);
@@ -3267,7 +3274,11 @@ impl IslandApp {
                     let idle_w_ref = self.config.idle_width * self.config.scale + ear_w * 2.0;
 
                     let (pad_x, pad_y) = if is_music_card {
-                        let [br, bg, bb, ba] = self.config.bg_color;
+                        let [br, bg, bb, ba] = if self.config.custom_card_bg_enabled {
+                            self.config.custom_card_bg_color
+                        } else {
+                            self.config.bg_color
+                        };
                         let card_a = ((ba.max(228) as f32) * vis).round() as u8;
                         let raw_bg = Color32::from_rgba_unmultiplied(br, bg, bb, card_a);
                         let (fill, _) =
@@ -3357,7 +3368,13 @@ impl IslandApp {
                         }
                         (16.0 + ear_w, 2.0 * self.config.scale)
                     } else {
-                        let [br, bg, bb, ba] = self.config.bg_color;
+                        let [br, bg, bb, ba] = if self.config.custom_card_bg_enabled
+                            && self.state.visual == IslandVisualState::Expanded
+                        {
+                            self.config.custom_card_bg_color
+                        } else {
+                            self.config.bg_color
+                        };
                         let raw_fill = Color32::from_rgba_unmultiplied(
                             br,
                             bg,

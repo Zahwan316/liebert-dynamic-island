@@ -9,7 +9,7 @@ use egui::{
 
 use crate::config::{
     Config, DockAllAppsGrouping, DockAllAppsLayout, DockColorMode, DockLauncherIcon,
-    DockLayoutStyle, DockPinnedApp, DockPopupPosition, DockTheme, ThemeMode,
+    DockLayoutStyle, DockPinnedApp, DockPopupPosition, DockPosition, DockTheme, ThemeMode,
 };
 use crate::controls::{ControlsCommand, dispatch_widget_control};
 use crate::dock::{
@@ -95,6 +95,10 @@ pub struct DockRuntimeState {
     pub hover_scales: Vec<f32>,
     pub hover_vels: Vec<f32>,
     pub hovered_anchor_x: f32,
+    pub hovered_anchor_y: f32,
+    pub preview_spring: f32,
+    pub preview_vel: f32,
+    pub last_preview_slot: Option<usize>,
     pub dock_menu_open: bool,
     pub dock_menu_anchor_x: f32,
     pub auto_hide_reveal: f32,
@@ -154,6 +158,8 @@ impl DockRuntimeState {
             || self.auto_hide_leave_since.is_some()
             || self.hover_vels.iter().any(|v| v.abs() > 0.01)
             || self.hover_scales.iter().any(|s| (*s - 1.0).abs() > 0.01)
+            || (self.hovered_slot.is_some()
+                && ((self.preview_spring - 1.0).abs() > 0.01 || self.preview_vel.abs() > 0.01))
     }
 
     fn get_or_load_icon(
@@ -361,14 +367,23 @@ impl DockPalette {
             }
         };
 
-        let bar_fill =
-            Color32::from_rgba_unmultiplied(base_rgb[0], base_rgb[1], base_rgb[2], blur_alpha);
-        let popup_fill = Color32::from_rgba_unmultiplied(
-            base_rgb[0],
-            base_rgb[1],
-            base_rgb[2],
-            blur_alpha.max(228),
-        );
+        let bar_fill = if config.custom_card_bg_enabled {
+            let [cr, cg, cb, ca] = config.custom_card_bg_color;
+            Color32::from_rgba_unmultiplied(cr, cg, cb, ca)
+        } else {
+            Color32::from_rgba_unmultiplied(base_rgb[0], base_rgb[1], base_rgb[2], blur_alpha)
+        };
+        let popup_fill = if config.custom_card_bg_enabled {
+            let [cr, cg, cb, ca] = config.custom_card_bg_color;
+            Color32::from_rgba_unmultiplied(cr, cg, cb, ca.max(228))
+        } else {
+            Color32::from_rgba_unmultiplied(
+                base_rgb[0],
+                base_rgb[1],
+                base_rgb[2],
+                blur_alpha.max(228),
+            )
+        };
         let glass_sheen = if is_light {
             Color32::from_rgba_unmultiplied(255, 255, 255, 92)
         } else {
@@ -497,7 +512,12 @@ pub fn estimate_dock_bar_size(config: &Config, state: &DockRuntimeState) -> Vec2
             + if has_running_extra { 12.0 } else { 0.0 }
     };
     let tray_extra = if config.dock_show_tray { 76.0 } else { 0.0 };
-    let media_extra = if config.dock_show_media { 176.0 } else { 0.0 };
+    let is_vertical = matches!(config.dock_position, DockPosition::Left | DockPosition::Right);
+    let media_extra = if config.dock_show_media {
+        if is_vertical { 72.0 } else { 176.0 }
+    } else {
+        0.0
+    };
     let split_extra = if config.dock_layout_style == DockLayoutStyle::SplitIsland {
         22.0
     } else if config.dock_layout_style == DockLayoutStyle::CyberRail {
@@ -510,7 +530,12 @@ pub fn estimate_dock_bar_size(config: &Config, state: &DockRuntimeState) -> Vec2
     } else {
         0.0
     };
-    let mut bar_w = (total_items as f32) * icon_sz
+    let deck_extra = if config.dock_layout_style == DockLayoutStyle::CommandDeck {
+        10.0
+    } else {
+        0.0
+    };
+    let span = ((total_items as f32) * icon_sz
         + ((total_items.saturating_sub(1)) as f32) * gap
         + div_extra
         + tray_extra
@@ -518,41 +543,65 @@ pub fn estimate_dock_bar_size(config: &Config, state: &DockRuntimeState) -> Vec2
         + split_extra
         + pin_btn_extra
         + pad_x * 2.0
-        + mag_extra;
+        + mag_extra)
+        .max(260.0);
 
-    // Keep width & height stable when revealed so hovering/unhovering never resizes or jumps the dock.
-    bar_w = bar_w.max(260.0);
-    let deck_extra = if config.dock_layout_style == DockLayoutStyle::CommandDeck {
-        10.0
-    } else {
-        0.0
-    };
+    if is_vertical {
+        let bar_w = if config.dock_auto_hide && state.auto_hide_reveal < 0.05 && !state.all_apps_open
+        {
+            14.0
+        } else {
+            icon_sz + 22.0 + deck_extra + mag_extra * 0.5 + 210.0
+        };
+        return Vec2::new(bar_w.round(), span.clamp(160.0, 960.0).round());
+    }
+
     let bar_h = if config.dock_auto_hide && state.auto_hide_reveal < 0.05 && !state.all_apps_open {
         14.0
     } else {
         icon_sz + 20.0 + deck_extra + mag_extra * 0.5 + 168.0
     };
-    Vec2::new(bar_w.clamp(140.0, 1280.0).round(), bar_h.round())
+    Vec2::new(span.clamp(140.0, 1280.0).round(), bar_h.round())
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn dock_active_input_rects(config: &Config, state: &DockRuntimeState, win_w: f32, win_h: f32) -> Vec<Rect> {
     if config.dock_auto_hide && state.auto_hide_reveal < 0.08 && !state.all_apps_open {
-        return vec![Rect::from_min_max(
-            Pos2::new(((win_w - 140.0) * 0.5).max(0.0), (win_h - 12.0).max(0.0)),
-            Pos2::new(((win_w + 140.0) * 0.5).min(win_w), win_h),
-        )];
+        return match config.dock_position {
+            DockPosition::Bottom => vec![Rect::from_min_max(
+                Pos2::new(((win_w - 140.0) * 0.5).max(0.0), (win_h - 12.0).max(0.0)),
+                Pos2::new(((win_w + 140.0) * 0.5).min(win_w), win_h),
+            )],
+            DockPosition::Left => vec![Rect::from_min_max(
+                Pos2::new(0.0, ((win_h - 140.0) * 0.5).max(0.0)),
+                Pos2::new(12.0, ((win_h + 140.0) * 0.5).min(win_h)),
+            )],
+            DockPosition::Right => vec![Rect::from_min_max(
+                Pos2::new((win_w - 12.0).max(0.0), ((win_h - 140.0) * 0.5).max(0.0)),
+                Pos2::new(win_w, ((win_h + 140.0) * 0.5).min(win_h)),
+            )],
+        };
     }
     let mut rects = Vec::with_capacity(3);
     if let Some(br) = state.last_bar_rect {
         rects.push(br.expand(2.0));
     } else {
         let icon_sz = config.dock_icon_size.clamp(26.0, 52.0);
-        let bar_h = icon_sz + 18.0;
-        rects.push(Rect::from_min_max(
-            Pos2::new(0.0, (win_h - bar_h).max(0.0)),
-            Pos2::new(win_w, win_h),
-        ));
+        let bar_t = icon_sz + 18.0;
+        match config.dock_position {
+            DockPosition::Bottom => rects.push(Rect::from_min_max(
+                Pos2::new(0.0, (win_h - bar_t).max(0.0)),
+                Pos2::new(win_w, win_h),
+            )),
+            DockPosition::Left => rects.push(Rect::from_min_max(
+                Pos2::ZERO,
+                Pos2::new(bar_t, win_h),
+            )),
+            DockPosition::Right => rects.push(Rect::from_min_max(
+                Pos2::new((win_w - bar_t).max(0.0), 0.0),
+                Pos2::new(win_w, win_h),
+            )),
+        }
     }
     if let Some(pr) = state.last_preview_rect {
         rects.push(pr.expand(2.0));
@@ -578,6 +627,15 @@ pub fn compute_all_apps_popup_pos(
     let above_y = (screen_h - dock_h - ph - 16.0).clamp(margin, max_y);
     let center_x = ((screen_w - pw) * 0.5).clamp(margin, max_x);
     let center_y = ((screen_h - ph) * 0.5).clamp(margin, max_y);
+
+    if config.dock_popup_position == DockPopupPosition::AboveDock {
+        let edge_off = config.dock_edge_margin.clamp(0.0, 64.0) + dock_h + 12.0;
+        return match config.dock_position {
+            DockPosition::Bottom => Pos2::new(center_x, above_y),
+            DockPosition::Left => Pos2::new(edge_off.clamp(margin, max_x), center_y),
+            DockPosition::Right => Pos2::new((screen_w - pw - edge_off).clamp(margin, max_x), center_y),
+        };
+    }
 
     match config.dock_popup_position {
         DockPopupPosition::AboveDock => Pos2::new(center_x, above_y),
@@ -648,18 +706,39 @@ pub fn render_dock_bar(
         state.auto_hide_reveal = target_reveal;
     }
 
+    let is_vertical = matches!(config.dock_position, DockPosition::Left | DockPosition::Right);
     if config.dock_auto_hide && state.auto_hide_reveal < 0.08 {
-        // Subtle glowing bottom indicator pill so user always knows where the dock lives
-        let strip = Rect::from_center_size(
-            Pos2::new(canvas.center().x, canvas.bottom() - 4.0),
-            Vec2::new(140.0, 4.5),
-        );
+        // Subtle glowing edge indicator pill so user always knows where the dock lives
+        let strip = match config.dock_position {
+            DockPosition::Bottom => Rect::from_center_size(
+                Pos2::new(canvas.center().x, canvas.bottom() - 4.0),
+                Vec2::new(140.0, 4.5),
+            ),
+            DockPosition::Left => Rect::from_center_size(
+                Pos2::new(canvas.left() + 4.0, canvas.center().y),
+                Vec2::new(4.5, 140.0),
+            ),
+            DockPosition::Right => Rect::from_center_size(
+                Pos2::new(canvas.right() - 4.0, canvas.center().y),
+                Vec2::new(4.5, 140.0),
+            ),
+        };
         ui.painter()
             .rect_filled(strip, CornerRadius::same(3), pal.inner_border);
-        let accent_dot = Rect::from_center_size(
-            Pos2::new(canvas.center().x, canvas.bottom() - 4.0),
-            Vec2::new(36.0, 2.5),
-        );
+        let accent_dot = match config.dock_position {
+            DockPosition::Bottom => Rect::from_center_size(
+                Pos2::new(canvas.center().x, canvas.bottom() - 4.0),
+                Vec2::new(36.0, 2.5),
+            ),
+            DockPosition::Left => Rect::from_center_size(
+                Pos2::new(canvas.left() + 4.0, canvas.center().y),
+                Vec2::new(2.5, 36.0),
+            ),
+            DockPosition::Right => Rect::from_center_size(
+                Pos2::new(canvas.right() - 4.0, canvas.center().y),
+                Vec2::new(2.5, 36.0),
+            ),
+        };
         ui.painter().rect_filled(
             accent_dot,
             CornerRadius::same(2),
@@ -695,7 +774,7 @@ pub fn render_dock_bar(
     } else {
         0.0
     };
-    let bar_h = raw_icon_sz + 20.0 + deck_extra;
+    let bar_t = raw_icon_sz + 20.0 + deck_extra;
     let has_running_extra = slots.len() > pinned_count && pinned_count > 0;
     let show_dividers = layout_style != DockLayoutStyle::MinimalCapsule;
     let total_items = 1 + slots.len();
@@ -706,7 +785,11 @@ pub fn render_dock_bar(
         0.0
     };
     let tray_extra = if config.dock_show_tray { 76.0 } else { 0.0 };
-    let media_extra = if config.dock_show_media { 176.0 } else { 0.0 };
+    let media_extra = if config.dock_show_media {
+        if is_vertical { 72.0 } else { 176.0 }
+    } else {
+        0.0
+    };
     let split_extra = match layout_style {
         DockLayoutStyle::SplitIsland => 22.0,
         DockLayoutStyle::CyberRail => 36.0,
@@ -714,12 +797,13 @@ pub fn render_dock_bar(
     };
     let pin_btn_extra = if pal.is_modernize { 32.0 } else { 0.0 };
 
-    // Responsive fit: scale icon size & gap smoothly if many windows would exceed canvas width
+    // Responsive fit: scale icon size & gap smoothly if many windows would exceed canvas span
     let fixed_extra = div_extra + tray_extra + media_extra + split_extra + pin_btn_extra + raw_pad_x * 2.0;
-    let raw_items_w = (total_items as f32) * raw_icon_sz + ((total_items.saturating_sub(1)) as f32) * raw_gap;
-    let max_items_w = (canvas.width() - fixed_extra - 8.0).max(80.0);
-    let fit_ratio = if raw_items_w > max_items_w && raw_items_w > 0.0 {
-        (max_items_w / raw_items_w).clamp(0.55, 1.0)
+    let raw_items_span = (total_items as f32) * raw_icon_sz + ((total_items.saturating_sub(1)) as f32) * raw_gap;
+    let max_canvas_span = if is_vertical { canvas.height() } else { canvas.width() };
+    let max_items_span = (max_canvas_span - fixed_extra - 8.0).max(80.0);
+    let fit_ratio = if raw_items_span > max_items_span && raw_items_span > 0.0 {
+        (max_items_span / raw_items_span).clamp(0.55, 1.0)
     } else {
         1.0
     };
@@ -727,17 +811,30 @@ pub fn render_dock_bar(
     let gap = (raw_gap * fit_ratio).max(2.0);
     let pad_x = raw_pad_x;
 
-    let bar_w = ((total_items as f32) * icon_sz
+    let bar_span = ((total_items as f32) * icon_sz
         + ((total_items.saturating_sub(1)) as f32) * gap
         + fixed_extra)
-        .min(canvas.width());
+        .min(max_canvas_span);
 
-    let bar_x = canvas.center().x - bar_w * 0.5;
-    let bar_bottom = (canvas.bottom() - 4.0).max(canvas.top() + bar_h);
-    let bar_rect = Rect::from_min_max(
-        Pos2::new(bar_x, (bar_bottom - bar_h).max(canvas.top())),
-        Pos2::new(bar_x + bar_w, bar_bottom),
-    );
+    let bar_h = bar_t;
+    let bar_w = bar_span;
+    let bar_rect = match config.dock_position {
+        DockPosition::Bottom => {
+            let bx = canvas.center().x - bar_span * 0.5;
+            let bb = (canvas.bottom() - 4.0).max(canvas.top() + bar_t);
+            Rect::from_min_max(Pos2::new(bx, (bb - bar_t).max(canvas.top())), Pos2::new(bx + bar_span, bb))
+        }
+        DockPosition::Left => {
+            let by = canvas.center().y - bar_span * 0.5;
+            let bl = canvas.left() + 4.0;
+            Rect::from_min_max(Pos2::new(bl, by.max(canvas.top())), Pos2::new((bl + bar_t).min(canvas.right()), (by + bar_span).min(canvas.bottom())))
+        }
+        DockPosition::Right => {
+            let by = canvas.center().y - bar_span * 0.5;
+            let br = (canvas.right() - 4.0).max(canvas.left() + bar_t);
+            Rect::from_min_max(Pos2::new((br - bar_t).max(canvas.left()), by.max(canvas.top())), Pos2::new(br, (by + bar_span).min(canvas.bottom())))
+        }
+    };
     state.last_bar_rect = Some(bar_rect);
 
     // Background painting per DockLayoutStyle (10 distinct structural layouts)
@@ -851,7 +948,8 @@ pub fn render_dock_bar(
     let bar_bg_resp = ui.interact(bar_rect, ui.scope_id().with("dock_bar_bg_ctx"), Sense::click());
 
     let mut new_tooltip: Option<(String, Pos2)> = None;
-    let pointer_x = ui.input(|i| i.pointer.hover_pos()).map(|pos| pos.x);
+    let pointer_pos = ui.input(|i| i.pointer.hover_pos());
+    let pointer_axis = pointer_pos.map(|pos| if is_vertical { pos.y } else { pos.x });
     let bar_hovered = ui.rect_contains_pointer(bar_rect.expand2(Vec2::new(8.0, 14.0)));
     let mut animating = false;
     let mut hovered_slot_now: Option<(usize, f32)> = None;
@@ -859,14 +957,27 @@ pub fn render_dock_bar(
 
     ui.scope_builder(egui::UiBuilder::new().max_rect(bar_rect), |ui| {
         ui.set_clip_rect(bar_rect);
-        let mut x = bar_rect.left() + pad_x;
-        let cy = if layout_style == DockLayoutStyle::CommandDeck {
+        let mut axis = if is_vertical {
+            bar_rect.top() + pad_x
+        } else {
+            bar_rect.left() + pad_x
+        };
+        let cross_c = if is_vertical {
+            bar_rect.center().x
+        } else if layout_style == DockLayoutStyle::CommandDeck {
             bar_rect.center().y + 1.0
         } else {
             bar_rect.center().y - 1.5
         };
+        let slot_center = |a: f32| -> Pos2 {
+            if is_vertical {
+                Pos2::new(cross_c, a)
+            } else {
+                Pos2::new(a, cross_c)
+            }
+        };
 
-        if layout_style == DockLayoutStyle::CommandDeck {
+        if layout_style == DockLayoutStyle::CommandDeck && !is_vertical {
             ui.painter().text(
                 Pos2::new(bar_rect.left() + pad_x, bar_rect.top() + 7.0),
                 Align2::LEFT_CENTER,
@@ -876,18 +987,18 @@ pub fn render_dock_bar(
             );
         } else if layout_style == DockLayoutStyle::CyberRail {
             ui.painter().text(
-                Pos2::new(x + 12.0, cy),
+                slot_center(axis + 12.0),
                 Align2::CENTER_CENTER,
                 format!("{:02}", state.running.len()),
                 FontId::monospace(11.0),
                 pal.accent,
             );
-            x += 28.0;
+            axis += 28.0;
         }
 
-        // Optional Modernize (Quickshell) Pin / Auto-hide button on left
+        // Optional Modernize (Quickshell) Pin / Auto-hide button
         if pal.is_modernize {
-            let pin_rect = Rect::from_center_size(Pos2::new(x + 12.0, cy), Vec2::splat(24.0));
+            let pin_rect = Rect::from_center_size(slot_center(axis + 12.0), Vec2::splat(24.0));
             let pin_resp = ui
                 .interact(
                     pin_rect,
@@ -927,11 +1038,11 @@ pub fn render_dock_bar(
                 config.dock_auto_hide = !config.dock_auto_hide;
                 action.config_changed = true;
             }
-            x += 32.0;
+            axis += 32.0;
         }
 
         // All Apps button
-        let apps_rect = Rect::from_center_size(Pos2::new(x + icon_sz * 0.5, cy), Vec2::splat(icon_sz));
+        let apps_rect = Rect::from_center_size(slot_center(axis + icon_sz * 0.5), Vec2::splat(icon_sz));
         let apps_resp = ui
             .interact(
                 apps_rect,
@@ -949,7 +1060,12 @@ pub fn render_dock_bar(
             Color32::from_rgba_unmultiplied(255, 255, 255, 16)
         };
         let apps_draw_rect = if apps_resp.hovered() && config.dock_animation_enabled {
-            apps_rect.expand(2.0).translate(Vec2::new(0.0, -2.5))
+            let off = match config.dock_position {
+                DockPosition::Bottom => Vec2::new(0.0, -2.5),
+                DockPosition::Left => Vec2::new(2.5, 0.0),
+                DockPosition::Right => Vec2::new(-2.5, 0.0),
+            };
+            apps_rect.expand(2.0).translate(off)
         } else {
             apps_rect
         };
@@ -978,25 +1094,29 @@ pub fn render_dock_bar(
             state.dock_menu_open = false;
             action.toggle_all_apps = true;
         }
-        x += icon_sz + gap;
+        axis += icon_sz + gap;
 
         if layout_style == DockLayoutStyle::SplitIsland {
-            x += 10.0;
+            axis += 10.0;
         } else if show_dividers && !slots.is_empty() {
-            paint_dock_divider(ui.painter(), x + 3.0, cy, icon_sz * 0.60, pal.divider);
-            x += 12.0;
+            if !is_vertical {
+                paint_dock_divider(ui.painter(), axis + 3.0, cross_c, icon_sz * 0.60, pal.divider);
+            }
+            axis += 12.0;
         }
 
         let dt = ui.input(|i| i.unstable_dt).clamp(0.004, 0.05);
         for (idx, slot) in slots.iter().enumerate() {
             if show_dividers && idx == pinned_count && pinned_count > 0 {
-                paint_dock_divider(ui.painter(), x + 3.0, cy, icon_sz * 0.60, pal.divider);
-                x += 12.0;
+                if !is_vertical {
+                    paint_dock_divider(ui.painter(), axis + 3.0, cross_c, icon_sz * 0.60, pal.divider);
+                }
+                axis += 12.0;
             }
-            let center_x = x + icon_sz * 0.5;
+            let center_axis = axis + icon_sz * 0.5;
             let target_scale = if config.dock_animation_enabled && bar_hovered {
-                if let Some(px) = pointer_x {
-                    let dist = (px - center_x).abs();
+                if let Some(pa) = pointer_axis {
+                    let dist = (pa - center_axis).abs();
                     let radius = (icon_sz + gap) * 1.9;
                     if dist < radius {
                         let t = 1.0 - (dist / radius);
@@ -1035,7 +1155,8 @@ pub fn render_dock_bar(
             state.hover_scales[idx] = next_scale;
             state.hover_vels[idx] = vel;
 
-            let item_rect = Rect::from_center_size(Pos2::new(center_x, cy), Vec2::splat(icon_sz));
+            let item_center = slot_center(center_axis);
+            let item_rect = Rect::from_center_size(item_center, Vec2::splat(icon_sz));
             let resp = ui
                 .interact(
                     item_rect,
@@ -1045,10 +1166,12 @@ pub fn render_dock_bar(
                 .on_hover_cursor(CursorIcon::PointingHand);
 
             let lift = (next_scale - 1.0) * icon_sz * 0.45;
-            let tile_rect = Rect::from_center_size(
-                Pos2::new(center_x, cy - lift),
-                Vec2::splat(icon_sz * next_scale),
-            );
+            let tile_center = match config.dock_position {
+                DockPosition::Bottom => Pos2::new(item_center.x, item_center.y - lift),
+                DockPosition::Left => Pos2::new(item_center.x + lift, item_center.y),
+                DockPosition::Right => Pos2::new(item_center.x - lift, item_center.y),
+            };
+            let tile_rect = Rect::from_center_size(tile_center, Vec2::splat(icon_sz * next_scale));
 
             if layout_style == DockLayoutStyle::BentoTiles {
                 let bento_bg = if resp.hovered() {
@@ -1105,14 +1228,14 @@ pub fn render_dock_bar(
             }
 
             // Active running indicator (styled per DockLayoutStyle)
-            if !slot.windows.is_empty() {
+            if !slot.windows.is_empty() && !is_vertical {
                 let dot_col = if is_focused { pal.accent } else { pal.muted };
                 match layout_style {
                     DockLayoutStyle::Windows11Taskbar | DockLayoutStyle::UbuntuEdge => {
                         let line_w = if is_focused { 16.0 } else { 6.0 };
                         ui.painter().rect_filled(
                             Rect::from_center_size(
-                                Pos2::new(center_x, bar_rect.bottom() - 3.5),
+                                Pos2::new(item_center.x, bar_rect.bottom() - 3.5),
                                 Vec2::new(line_w, 3.0),
                             ),
                             CornerRadius::same(2),
@@ -1123,7 +1246,7 @@ pub fn render_dock_bar(
                         let count = slot.windows.len().min(3);
                         let dot_w = if is_focused { 10.0 } else { 4.0 };
                         let total_dw = (count as f32) * dot_w + ((count.saturating_sub(1)) as f32) * 3.0;
-                        let mut dx = center_x - total_dw * 0.5;
+                        let mut dx = item_center.x - total_dw * 0.5;
                         for _ in 0..count {
                             ui.painter().rect_filled(
                                 Rect::from_min_size(
@@ -1146,7 +1269,7 @@ pub fn render_dock_bar(
                         };
                         ui.painter().rect_filled(
                             Rect::from_center_size(
-                                Pos2::new(center_x, bar_rect.bottom() - 4.5),
+                                Pos2::new(item_center.x, bar_rect.bottom() - 4.5),
                                 Vec2::new(dot_w, 3.0),
                             ),
                             CornerRadius::same(2),
@@ -1154,11 +1277,24 @@ pub fn render_dock_bar(
                         );
                     }
                 }
+            } else if !slot.windows.is_empty() && is_vertical {
+                let dot_col = if is_focused { pal.accent } else { pal.muted };
+                let dot_x = if config.dock_position == DockPosition::Left {
+                    bar_rect.left() + 3.5
+                } else {
+                    bar_rect.right() - 3.5
+                };
+                ui.painter().rect_filled(
+                    Rect::from_center_size(Pos2::new(dot_x, item_center.y), Vec2::new(3.0, if is_focused { 12.0 } else { 5.0 })),
+                    CornerRadius::same(2),
+                    dot_col,
+                );
             }
 
             if resp.hovered() {
-                hovered_slot_now = Some((idx, center_x));
-                state.hovered_anchor_x = center_x;
+                hovered_slot_now = Some((idx, center_axis));
+                state.hovered_anchor_x = item_center.x;
+                state.hovered_anchor_y = item_center.y;
                 new_tooltip = Some((slot.tooltip.clone(), tile_rect.center_top()));
             }
             if resp.clicked() {
@@ -1190,40 +1326,40 @@ pub fn render_dock_bar(
                     pinned_idx: slot.pinned_idx,
                     running_id: primary_win.map(|w| w.id.clone()),
                     running_pid: primary_win.map_or(0, |w| w.pid),
-                    anchor_x: center_x,
+                    anchor_x: item_center.x,
                 });
             }
 
-            x += icon_sz + gap;
+            axis += icon_sz + gap;
         }
 
-        // Integrated Dock Media Widget Wing (album cover, track info, controls, progress bar)
-        if config.dock_show_media && x + 150.0 <= bar_rect.right() - pad_x + 4.0 {
+        // Integrated Dock Media Widget Wing (album cover, track info, controls, interactive progress bar)
+        if config.dock_show_media && !is_vertical && axis + 150.0 <= bar_rect.right() - pad_x + 4.0 {
             if show_dividers {
-                paint_dock_divider(ui.painter(), x + 3.0, cy, icon_sz * 0.60, pal.divider);
-                x += 12.0;
+                paint_dock_divider(ui.painter(), axis + 3.0, cross_c, icon_sz * 0.60, pal.divider);
+                axis += 12.0;
             }
-            let media_w = 160.0_f32.min((bar_rect.right() - pad_x - x - tray_extra).max(120.0));
+            let media_w = 160.0_f32.min((bar_rect.right() - pad_x - axis - tray_extra).max(120.0));
             let media_rect = Rect::from_center_size(
-                Pos2::new(x + media_w * 0.5, cy),
+                Pos2::new(axis + media_w * 0.5, cross_c),
                 Vec2::new(media_w, icon_sz.max(30.0)),
             );
             render_dock_media_wing(ui, media_rect, state, &pal);
-            x += media_w + 6.0;
+            axis += media_w + 6.0;
         }
 
         // Open System Tray section on the right side of the Dock
-        if config.dock_show_tray && x + 44.0 <= bar_rect.right() {
+        if config.dock_show_tray && !is_vertical && axis + 44.0 <= bar_rect.right() {
             if show_dividers {
-                paint_dock_divider(ui.painter(), x + 3.0, cy, icon_sz * 0.60, pal.divider);
-                x += 12.0;
+                paint_dock_divider(ui.painter(), axis + 3.0, cross_c, icon_sz * 0.60, pal.divider);
+                axis += 12.0;
             }
             let tray_items = list_dock_tray_items();
             for (ti, item) in tray_items.iter().enumerate() {
-                if x + 20.0 > bar_rect.right() - 2.0 {
+                if axis + 20.0 > bar_rect.right() - 2.0 {
                     break;
                 }
-                let trect = Rect::from_center_size(Pos2::new(x + 9.0, cy), Vec2::splat(20.0));
+                let trect = Rect::from_center_size(Pos2::new(axis + 9.0, cross_c), Vec2::splat(20.0));
                 let tresp = ui
                     .interact(
                         trect,
@@ -1255,9 +1391,10 @@ pub fn render_dock_bar(
                     };
                     dispatch_widget_control(cmd);
                 }
-                x += 22.0;
+                axis += 22.0;
             }
         }
+        let _ = axis;
     });
 
     if bar_bg_resp.secondary_clicked() {
@@ -1272,16 +1409,23 @@ pub fn render_dock_bar(
         ui.ctx().request_repaint();
     }
 
-    // Hover tracking with 350ms bridge delay; keeps overview anchored over hovered app!
+    // Hover tracking with 350ms bridge delay; keeps overview alive while pointer is pressed so click never misses.
+    let pointer_down = ui.input(|i| i.pointer.primary_down());
     if let Some((idx, cx)) = hovered_slot_now {
+        if state.last_preview_slot != Some(idx) {
+            state.last_preview_slot = Some(idx);
+            state.preview_spring = 0.62;
+            state.preview_vel = 4.2;
+        }
         state.hovered_slot = Some(idx);
         state.hovered_anchor_x = cx;
+        state.hovered_anchor_y = bar_rect.center().y;
         state.hover_leave_since = None;
     } else {
         let over_preview = state
             .last_preview_rect
-            .is_some_and(|r| ui.rect_contains_pointer(r.expand(8.0)));
-        if over_preview {
+            .is_some_and(|r| ui.rect_contains_pointer(r.expand(12.0)));
+        if over_preview || (pointer_down && state.hovered_slot.is_some()) {
             state.hover_leave_since = None;
         } else if state.hovered_slot.is_some() {
             let leave_at = *state.hover_leave_since.get_or_insert(now);
@@ -1289,6 +1433,7 @@ pub fn render_dock_bar(
                 ui.ctx().request_repaint_after(Duration::from_millis(40));
             } else {
                 state.hovered_slot = None;
+                state.last_preview_slot = None;
                 state.hover_leave_since = None;
                 state.preview_cache = None;
                 state.last_preview_rect = None;
@@ -1470,7 +1615,7 @@ pub fn render_dock_bar(
         state.context_menu = None;
     }
 
-    // 2) Hover Window Overview Preview (anchored to hovered_anchor_x, never jumps to center!)
+    // 2) Hover Window Overview Preview (bouncy Dynamic Island spring + reliable click-to-focus)
     let mut showed_preview = false;
     if state.context_menu.is_none()
         && !state.dock_menu_open
@@ -1480,29 +1625,68 @@ pub fn render_dock_bar(
         && !slot.windows.is_empty()
     {
         showed_preview = true;
+        if config.dock_animation_enabled {
+            let dt = ui.input(|i| i.unstable_dt).clamp(0.004, 0.05);
+            let disp = 1.0 - state.preview_spring;
+            if disp.abs() > 0.004 || state.preview_vel.abs() > 0.01 {
+                let accel = disp * 300.0 - state.preview_vel * 14.5;
+                state.preview_vel += accel * dt;
+                state.preview_spring = (state.preview_spring + state.preview_vel * dt).clamp(0.55, 1.12);
+                ui.ctx().request_repaint();
+            } else {
+                state.preview_spring = 1.0;
+                state.preview_vel = 0.0;
+            }
+        } else {
+            state.preview_spring = 1.0;
+            state.preview_vel = 0.0;
+        }
+        let sp = state.preview_spring;
         let wins = &slot.windows;
         let shown_wins = wins.len().min(3);
-        let card_w = if shown_wins == 1 {
-            192.0
+        let base_w = if shown_wins == 1 {
+            196.0
         } else {
             (shown_wins as f32 * 164.0).min(canvas.width() - 12.0)
         };
-        let card_h = 132.0;
+        let base_h = 134.0;
+        let card_w = (base_w * (0.86 + 0.14 * sp)).min(canvas.width() - 8.0);
+        let card_h = base_h * (0.82 + 0.18 * sp);
+        let bounce_y = (1.0 - sp) * 10.0;
         let anchor_x = hovered_slot_now
             .map(|(_, cx)| cx)
             .unwrap_or(state.hovered_anchor_x);
-        let px = (anchor_x - card_w * 0.5).clamp(
-            canvas.left() + 4.0,
-            (canvas.right() - card_w - 4.0).max(canvas.left() + 4.0),
-        );
-        let py = (bar_rect.top() - card_h - 6.0).max(canvas.top() + 2.0);
+        let (px, py) = match config.dock_position {
+            DockPosition::Bottom => (
+                (anchor_x - card_w * 0.5).clamp(
+                    canvas.left() + 4.0,
+                    (canvas.right() - card_w - 4.0).max(canvas.left() + 4.0),
+                ),
+                (bar_rect.top() - card_h - 6.0 + bounce_y).max(canvas.top() + 2.0),
+            ),
+            DockPosition::Left => (
+                (bar_rect.right() + 8.0 - bounce_y).min((canvas.right() - card_w - 4.0).max(bar_rect.right() + 4.0)),
+                (state.hovered_anchor_y - card_h * 0.5).clamp(
+                    canvas.top() + 4.0,
+                    (canvas.bottom() - card_h - 4.0).max(canvas.top() + 4.0),
+                ),
+            ),
+            DockPosition::Right => (
+                (bar_rect.left() - card_w - 8.0 + bounce_y).max(canvas.left() + 4.0),
+                (state.hovered_anchor_y - card_h * 0.5).clamp(
+                    canvas.top() + 4.0,
+                    (canvas.bottom() - card_h - 4.0).max(canvas.top() + 4.0),
+                ),
+            ),
+        };
         let prev_rect = Rect::from_min_size(Pos2::new(px, py), Vec2::new(card_w, card_h));
         state.last_preview_rect = Some(prev_rect);
+        let _ = is_vertical;
         ui.painter()
-            .rect_filled(prev_rect, CornerRadius::same(12), pal.popup_fill);
+            .rect_filled(prev_rect, CornerRadius::same(14), pal.popup_fill);
         ui.painter().rect_stroke(
             prev_rect,
-            CornerRadius::same(12),
+            CornerRadius::same(14),
             Stroke::new(1.0, pal.inner_border),
             egui::StrokeKind::Inside,
         );
@@ -1519,6 +1703,17 @@ pub fn render_dock_bar(
                 Pos2::new(wrect.left(), wrect.top() + 22.0),
                 Pos2::new(wrect.right(), wrect.bottom()),
             );
+            let close_btn_rect = Rect::from_center_size(
+                Pos2::new(wrect.right() - 9.0, wrect.top() + 10.0),
+                Vec2::splat(14.0),
+            );
+            let close_resp = ui
+                .interact(
+                    close_btn_rect,
+                    ui.scope_id().with(("dock_prev_close", h_idx, wi)),
+                    Sense::click(),
+                )
+                .on_hover_cursor(CursorIcon::PointingHand);
             let wresp = ui
                 .interact(
                     wrect,
@@ -1531,6 +1726,7 @@ pub fn render_dock_bar(
                     .rect_filled(wrect, CornerRadius::same(8), pal.glass_sheen);
             }
             let title_short: String = win.title.chars().take(20).collect();
+            crate::ui::fonts::ensure_fallback_fonts_for_text(ui.ctx(), &title_short);
             ui.painter().text(
                 Pos2::new(wrect.left() + 4.0, wrect.top() + 10.0),
                 Align2::LEFT_CENTER,
@@ -1538,17 +1734,6 @@ pub fn render_dock_bar(
                 FontId::proportional(10.5),
                 if win.focused { pal.accent } else { pal.text },
             );
-            let close_btn_rect = Rect::from_center_size(
-                Pos2::new(wrect.right() - 9.0, wrect.top() + 10.0),
-                Vec2::splat(14.0),
-            );
-            let close_resp = ui
-                .interact(
-                    close_btn_rect,
-                    ui.scope_id().with(("dock_prev_close", h_idx, wi)),
-                    Sense::click(),
-                )
-                .on_hover_cursor(CursorIcon::PointingHand);
             if close_resp.hovered() {
                 ui.painter().circle_filled(
                     close_btn_rect.center(),
@@ -1730,6 +1915,17 @@ fn render_dock_media_wing(
     pal: &DockPalette,
 ) {
     let media = read_shared_widget_media();
+    if !media.title.is_empty() {
+        crate::ui::fonts::ensure_fallback_fonts_for_text(ui.ctx(), &media.title);
+    }
+    if !media.artist.is_empty() {
+        crate::ui::fonts::ensure_fallback_fonts_for_text(ui.ctx(), &media.artist);
+    }
+    if media.playing {
+        ui.ctx().request_repaint_after(Duration::from_millis(250));
+    }
+    let eff_pos_ms = media.effective_position_ms();
+
     let bg = if pal.is_light {
         Color32::from_rgba_unmultiplied(20, 24, 34, 16)
     } else {
@@ -1790,7 +1986,7 @@ fn render_dock_media_wing(
         "No Media".to_owned()
     };
     ui.painter().text(
-        Pos2::new(text_left, inner.center().y - 3.0),
+        Pos2::new(text_left, inner.center().y - 3.5),
         Align2::LEFT_CENTER,
         title,
         FontId::proportional(9.5),
@@ -1798,7 +1994,7 @@ fn render_dock_media_wing(
     );
 
     // Controls: Prev, Play/Pause, Next
-    let cy = inner.center().y - 1.5;
+    let cy = inner.center().y - 2.0;
     for (i, (icon, cmd)) in [
         (IconKind::Previous, MediaCommand::Previous),
         (
@@ -1838,22 +2034,37 @@ fn render_dock_media_wing(
         }
     }
 
-    // Bottom progress bar
+    // Interactive bottom progress bar (click or drag to seek!)
     let prog_y = inner.bottom() - 1.5;
     let track = Rect::from_min_max(
-        Pos2::new(text_left, prog_y - 1.0),
-        Pos2::new(inner.right(), prog_y + 1.0),
+        Pos2::new(text_left, prog_y - 1.5),
+        Pos2::new(inner.right(), prog_y + 1.5),
     );
+    let seek_hit = track.expand2(Vec2::new(0.0, 4.0));
+    let seek_resp = ui
+        .interact(
+            seek_hit,
+            ui.scope_id().with("dock_media_seek"),
+            Sense::click_and_drag(),
+        )
+        .on_hover_cursor(CursorIcon::PointingHand);
     ui.painter()
-        .rect_filled(track, CornerRadius::same(1), pal.glass_sheen);
+        .rect_filled(track, CornerRadius::same(2), pal.glass_sheen);
     if media.duration_ms > 0 {
-        let frac = (media.position_ms as f32 / media.duration_ms as f32).clamp(0.0, 1.0);
+        let frac = (eff_pos_ms as f32 / media.duration_ms as f32).clamp(0.0, 1.0);
         if frac > 0.0 {
             ui.painter().rect_filled(
                 Rect::from_min_size(track.min, Vec2::new(track.width() * frac, track.height())),
-                CornerRadius::same(1),
+                CornerRadius::same(2),
                 pal.accent,
             );
+        }
+        if (seek_resp.clicked() || seek_resp.dragged())
+            && let Some(pos) = seek_resp.interact_pointer_pos()
+        {
+            let target_frac = ((pos.x - track.left()) / track.width().max(1.0)).clamp(0.0, 1.0);
+            let target_ms = (target_frac * media.duration_ms as f32).round() as u64;
+            dispatch_shared_media_command(MediaCommand::SeekMs(target_ms));
         }
     }
 }

@@ -5,6 +5,19 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.5.8] - 2026-12-06
+
+### Added
+- **Dock Position (`Bottom`, `Left`, `Right`) & Edge Margin (`src/config.rs`, `src/ui/dock.rs`, `src/platform/{windows_overlay,wayland_layer}.rs`, `src/ui/settings.rs`):** Added `DockPosition` (`Bottom`, `Left`, `Right`) and `dock_edge_margin` slider (Y margin for Bottom, X margin for Left/Right) across Windows and Linux (`NEW`).
+- **Per-Widget Background Toggles (`src/config.rs`, `src/ui/desktop_clock.rs`, `src/ui/settings.rs`):** Added independent background on/off toggles (`widget_visualizer_show_background`, `widget_calendar_show_background`, `widget_lyric_show_background`, `widget_controls_show_background`) for Windows and Linux (`NEW`).
+- **Lyric Widget Translation, Romaji & Karaoke Sweep Animation (`src/ui/desktop_clock.rs`, `src/ui/mod.rs`):** Added romaji, translation, and synced karaoke sweep/highlight animation matching the Expanded Lyric tab (`active_karaoke`) with automatic non-Latin fallback font loading.
+- **Custom Backdrop Card Color (`src/config.rs`, `src/ui/{mod,desktop_clock,dock,settings}.rs`):** Added `custom_card_bg_enabled` and `custom_card_bg_color` (color + opacity) in Settings (`NEW`) for Windows and Linux.
+
+### Fixed
+- **Dock Hover Overview Preview, Click Focus & Bouncy Dynamic Island Animation (`src/dock.rs`, `src/ui/dock.rs`):** Fixed Windows `GetDIBits` bitmap deselection before capture in `capture_windows_preview_rgba`, added X11 live window preview capture (`capture_linux_preview_rgba`), added `SwitchToThisWindow` for reliable Windows focus, kept overview alive while pointer is pressed so clicks reliably focus the running window, and added bouncy spring opening animation (`preview_spring`).
+- **Dock Media Widget Non-Latin Fonts & Interactive Seek Bar (`src/ui/dock.rs`):** Loaded CJK/Thai/Emoji fallback fonts in `render_dock_media_wing`, synced `effective_position_ms()` in real time, and made the progress bar clickable/draggable to seek (`MediaCommand::SeekMs`).
+- **Cross-OS App Icon Detection (`src/dock.rs`):** Added `ExtractIconExW` fallback on Windows and expanded Linux icon size discovery (`22x22`..`512x512`).
+
 ## [0.5.7] - 2026-12-06
 
 ### Added

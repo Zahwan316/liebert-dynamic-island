@@ -274,13 +274,17 @@ pub fn load_app_icon_rgba(
     }
 }
 
-/// Captures a compact live thumbnail (`144x84` RGBA8) for a running window when supported.
+/// Captures a compact live thumbnail (`160x96` RGBA8) for a running window when supported.
 pub fn capture_window_preview_rgba(id: &str) -> Option<(u32, u32, Vec<u8>)> {
     #[cfg(windows)]
     {
         capture_windows_preview_rgba(id)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        capture_linux_preview_rgba(id)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = id;
         None
@@ -1010,7 +1014,7 @@ fn load_linux_icon_rgba(
             .collect();
 
         'outer: for root in &search_roots {
-            for sz in ["48x48", "64x64", "32x32", "128x128", "256x256"] {
+            for sz in ["48x48", "64x64", "128x128", "32x32", "96x96", "256x256", "512x512", "24x24", "22x22"] {
                 for name_try in &name_variants {
                     for ext in ["png", "webp", "jpg"] {
                         let candidate = root.join(sz).join("apps").join(format!("{name_try}.{ext}"));
@@ -1061,6 +1065,45 @@ fn load_linux_icon_rgba(
     let resized = img.resize_exact(32, 32, image::imageops::FilterType::Triangle);
     let rgba = resized.to_rgba8();
     Some((32, 32, rgba.into_raw()))
+}
+
+#[cfg(target_os = "linux")]
+fn capture_linux_preview_rgba(id: &str) -> Option<(u32, u32, Vec<u8>)> {
+    let win_str = id.strip_prefix("x11:")?;
+    let win: u32 = win_str.parse().ok()?;
+    use x11rb::protocol::xproto::{ConnectionExt as _, ImageFormat};
+    let (conn, _) = x11rb::connect(None).ok()?;
+    let geom = conn.get_geometry(win).ok()?.reply().ok()?;
+    let w = geom.width;
+    let h = geom.height;
+    if w < 16 || h < 16 {
+        return None;
+    }
+    let img = conn
+        .get_image(ImageFormat::Z_PIXMAP, win, 0, 0, w, h, !0)
+        .ok()?
+        .reply()
+        .ok()?;
+    let raw = img.data;
+    if raw.len() < (w as usize) * (h as usize) * 4 {
+        return None;
+    }
+    const TW: u32 = 160;
+    const TH: u32 = 96;
+    let mut out = Vec::with_capacity((TW * TH * 4) as usize);
+    for ty in 0..TH {
+        let sy = (ty * h as u32) / TH;
+        for tx in 0..TW {
+            let sx = (tx * w as u32) / TW;
+            let idx = ((sy * w as u32 + sx) * 4) as usize;
+            // X11 ZPixmap is BGRA/BGRX
+            out.push(raw[idx + 2]);
+            out.push(raw[idx + 1]);
+            out.push(raw[idx]);
+            out.push(255);
+        }
+    }
+    Some((TW, TH, out))
 }
 
 #[cfg(target_os = "linux")]
@@ -1332,6 +1375,7 @@ fn focus_windows_running_app(id: &str) {
     use windows::Win32::UI::WindowsAndMessaging::{
         ASFW_ANY, AllowSetForegroundWindow, BringWindowToTop, GetForegroundWindow,
         GetWindowThreadProcessId, IsIconic, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow,
+        SwitchToThisWindow,
     };
     let Some(raw) = id
         .strip_prefix("hwnd:")
@@ -1347,6 +1391,7 @@ fn focus_windows_running_app(id: &str) {
         } else {
             let _ = ShowWindow(hwnd, SW_SHOW);
         }
+        SwitchToThisWindow(hwnd, true);
         let fg = GetForegroundWindow();
         let cur_tid = GetCurrentThreadId();
         let fg_tid = if !fg.is_invalid() {
@@ -1500,7 +1545,9 @@ fn load_windows_icon_rgba(
     app_name: &str,
 ) -> Option<(u32, u32, Vec<u8>)> {
     use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-    use windows::Win32::UI::Shell::{SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGetFileInfoW};
+    use windows::Win32::UI::Shell::{
+        ExtractIconExW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGetFileInfoW,
+    };
     use windows::Win32::UI::WindowsAndMessaging::{
         DestroyIcon, GCLP_HICON, GCLP_HICONSM, GetClassLongPtrW, HICON, ICON_BIG, ICON_SMALL2,
         SendMessageTimeoutW, SMTO_ABORTIFHUNG, WM_GETICON,
@@ -1531,6 +1578,15 @@ fn load_windows_icon_rgba(
         if res != 0 && !sfi.hIcon.is_invalid() {
             let out = hicon_to_rgba32(sfi.hIcon);
             let _ = unsafe { DestroyIcon(sfi.hIcon) };
+            if out.is_some() {
+                return out;
+            }
+        }
+        let mut h_large = HICON::default();
+        let extracted = unsafe { ExtractIconExW(&hpath, 0, Some(&mut h_large), None, 1) };
+        if extracted > 0 && !h_large.is_invalid() {
+            let out = hicon_to_rgba32(h_large);
+            let _ = unsafe { DestroyIcon(h_large) };
             if out.is_some() {
                 return out;
             }
@@ -1645,6 +1701,9 @@ fn capture_windows_preview_rgba(id: &str) -> Option<(u32, u32, Vec<u8>)> {
                 )
                 .as_bool()
             };
+            // Deselect dst_bmp before GetDIBits (MSDN requires bitmap not selected in any DC)
+            SelectObject(dst_dc, old_dst);
+            SelectObject(full_dc, old_full);
             if ok {
                 rgba.resize((TW * TH * 4) as usize, 0);
                 let mut bmi = BITMAPINFO {
@@ -1679,8 +1738,6 @@ fn capture_windows_preview_rgba(id: &str) -> Option<(u32, u32, Vec<u8>)> {
                     }
                 }
             }
-            SelectObject(dst_dc, old_dst);
-            SelectObject(full_dc, old_full);
         }
         if !dst_bmp.is_invalid() {
             let _ = DeleteObject(dst_bmp.into());

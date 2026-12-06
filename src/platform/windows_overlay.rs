@@ -1677,6 +1677,8 @@ struct DockCfgSig {
     corner_radius_px: u32,
     theme: crate::config::DockTheme,
     layout_style: crate::config::DockLayoutStyle,
+    dock_position: crate::config::DockPosition,
+    edge_margin_px: i32,
     color_mode: crate::config::DockColorMode,
     blur_enabled: bool,
     blur_strength_pct: u32,
@@ -1707,6 +1709,8 @@ impl DockCfgSig {
             corner_radius_px: config.dock_corner_radius.round() as u32,
             theme: config.dock_theme,
             layout_style: config.dock_layout_style,
+            dock_position: config.dock_position,
+            edge_margin_px: config.dock_edge_margin.round() as i32,
             color_mode: config.dock_color_mode,
             blur_enabled: config.dock_blur_enabled,
             blur_strength_pct: (config.dock_blur_strength * 100.0).round() as u32,
@@ -1826,8 +1830,21 @@ impl DockLayeredWindow {
             .min(screen_h_px);
         let phys_w = (logical_size.x * ppp).round() as i32;
         let phys_h = (logical_size.y * ppp).round() as i32;
-        let x_px = ((screen_w_px - phys_w) / 2).max(0);
-        let y_px = (dock_bottom_px - phys_h - (6.0 * ppp).round() as i32).max(0);
+        let edge_px = (config.dock_edge_margin.clamp(0.0, 64.0) * ppp).round() as i32;
+        let (x_px, y_px) = match config.dock_position {
+            crate::config::DockPosition::Bottom => (
+                ((screen_w_px - phys_w) / 2).max(0),
+                (dock_bottom_px - phys_h - edge_px).max(0),
+            ),
+            crate::config::DockPosition::Left => (
+                edge_px.max(0),
+                ((screen_h_px - phys_h) / 2).max(0),
+            ),
+            crate::config::DockPosition::Right => (
+                (screen_w_px - phys_w - edge_px).max(0),
+                ((screen_h_px - phys_h) / 2).max(0),
+            ),
+        };
 
         let Some(dib) = self.dib.as_mut() else { return };
         let Some(canvas) = self.canvas.as_mut() else {

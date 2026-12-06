@@ -400,6 +400,24 @@ impl DockLayoutStyle {
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum DockPosition {
+    #[default]
+    Bottom,
+    Left,
+    Right,
+}
+
+impl DockPosition {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Bottom => "Bottom",
+            Self::Left => "Left",
+            Self::Right => "Right",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum DockLauncherIcon {
     #[default]
     DefaultGrid,
@@ -871,27 +889,33 @@ pub struct Config {
     pub widget_visualizer_enabled: bool,
     pub widget_visualizer_layout: WidgetVisualizerLayout,
     pub widget_visualizer_scale: f32,
+    pub widget_visualizer_show_background: bool,
     pub widget_visualizer_x: f32,
     pub widget_visualizer_y: f32,
     pub widget_calendar_enabled: bool,
     pub widget_calendar_layout: WidgetCalendarLayout,
     pub widget_calendar_show_all_dates: bool,
     pub widget_calendar_scale: f32,
+    pub widget_calendar_show_background: bool,
     pub widget_calendar_x: f32,
     pub widget_calendar_y: f32,
     pub widget_controls_enabled: bool,
     pub widget_controls_layout: WidgetControlsLayout,
     pub widget_controls_scale: f32,
+    pub widget_controls_show_background: bool,
     pub widget_controls_x: f32,
     pub widget_controls_y: f32,
     pub widget_lyric_enabled: bool,
     pub widget_lyric_layout: WidgetLyricLayout,
     pub widget_lyric_scale: f32,
+    pub widget_lyric_show_background: bool,
     pub widget_lyric_x: f32,
     pub widget_lyric_y: f32,
     pub widget_stack_horizontal: bool,
     pub widget_gap: f32,
     pub dock_enabled: bool,
+    pub dock_position: DockPosition,
+    pub dock_edge_margin: f32,
     pub dock_auto_hide: bool,
     pub dock_auto_hide_delay_ms: u64,
     pub dock_icon_size: f32,
@@ -918,6 +942,8 @@ pub struct Config {
     pub clock_24h: bool,
     pub clock_show_seconds: bool,
     pub bg_color: [u8; 4],
+    pub custom_card_bg_enabled: bool,
+    pub custom_card_bg_color: [u8; 4],
     pub background_material: BackgroundMaterial,
     pub accent_color: [u8; 3],
     pub text_color: [u8; 3],
@@ -1037,27 +1063,33 @@ impl Default for Config {
             widget_visualizer_enabled: false,
             widget_visualizer_layout: WidgetVisualizerLayout::BarsClassic,
             widget_visualizer_scale: 1.0,
+            widget_visualizer_show_background: true,
             widget_visualizer_x: 48.0,
             widget_visualizer_y: 176.0,
             widget_calendar_enabled: false,
             widget_calendar_layout: WidgetCalendarLayout::MonthGrid,
             widget_calendar_show_all_dates: true,
             widget_calendar_scale: 1.0,
+            widget_calendar_show_background: true,
             widget_calendar_x: 48.0,
             widget_calendar_y: 286.0,
             widget_controls_enabled: false,
             widget_controls_layout: WidgetControlsLayout::ControlDeck,
             widget_controls_scale: 1.0,
+            widget_controls_show_background: true,
             widget_controls_x: 320.0,
             widget_controls_y: 64.0,
             widget_lyric_enabled: false,
             widget_lyric_layout: WidgetLyricLayout::KaraokeStage,
             widget_lyric_scale: 1.0,
+            widget_lyric_show_background: true,
             widget_lyric_x: 320.0,
             widget_lyric_y: 234.0,
             widget_stack_horizontal: false,
             widget_gap: 10.0,
             dock_enabled: false,
+            dock_position: DockPosition::Bottom,
+            dock_edge_margin: 6.0,
             dock_auto_hide: false,
             dock_auto_hide_delay_ms: 400,
             dock_icon_size: 36.0,
@@ -1084,6 +1116,8 @@ impl Default for Config {
             clock_24h: true,
             clock_show_seconds: false,
             bg_color: [16, 16, 20, 240],
+            custom_card_bg_enabled: false,
+            custom_card_bg_color: [26, 28, 36, 224],
             background_material: BackgroundMaterial::Solid,
             accent_color: [110, 195, 255],
             text_color: [245, 245, 248],

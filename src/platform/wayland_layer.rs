@@ -1697,27 +1697,45 @@ fn sync_wayland_aux_widgets(
         let dock_sz = estimate_dock_bar_size(app.config(), dock_state);
         let want_w = dock_sz.x.round().max(64.0) as u32;
         let want_h = dock_sz.y.round().max(32.0) as u32;
+        let dock_pos = app.config().dock_position;
+        let edge_m = app.config().dock_edge_margin.clamp(0.0, 64.0).round() as i32;
         if wl_state.dock_bar.is_none() {
+            let (anchor, m_bot, m_left) = match dock_pos {
+                crate::config::DockPosition::Bottom => (Anchor::BOTTOM, edge_m, 0),
+                crate::config::DockPosition::Left => (Anchor::LEFT, 0, edge_m),
+                crate::config::DockPosition::Right => (Anchor::RIGHT, 0, 0),
+            };
             let aux = wl_state.create_aux_surface(
                 qh,
                 AuxSurfaceSpec {
                     layer_level: Layer::Top,
-                    anchor: Anchor::BOTTOM,
+                    anchor,
                     kbd: KeyboardInteractivity::None,
                     namespace: DOCK_NAMESPACE,
                     width: want_w,
                     height: want_h,
                     margin_top: 0,
-                    margin_bottom: 8,
-                    margin_left: 0,
+                    margin_bottom: m_bot,
+                    margin_left: m_left,
                 },
             );
+            if dock_pos == crate::config::DockPosition::Right {
+                aux.layer.set_margin(0, edge_m, 0, 0);
+                aux.layer.commit();
+            }
             wl_state.dock_bar = Some(aux);
             flushed = true;
         }
         if let Some(aux) = wl_state.dock_bar.as_mut()
             && aux.configured
         {
+            let (anchor, m_top, m_right, m_bot, m_left) = match dock_pos {
+                crate::config::DockPosition::Bottom => (Anchor::BOTTOM, 0, 0, edge_m, 0),
+                crate::config::DockPosition::Left => (Anchor::LEFT, 0, 0, 0, edge_m),
+                crate::config::DockPosition::Right => (Anchor::RIGHT, 0, edge_m, 0, 0),
+            };
+            aux.layer.set_anchor(anchor);
+            aux.layer.set_margin(m_top, m_right, m_bot, m_left);
             let size_changed = want_w != dock_host.committed_w
                 || want_h != dock_host.committed_h
                 || aux.scale_factor != dock_host.committed_scale;

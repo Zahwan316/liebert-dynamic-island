@@ -10,6 +10,17 @@ tags:
 
 ## 2026-12-06
 
+### Added (v0.5.8)
+- `src/config.rs`, `src/ui/dock.rs`, `src/platform/{windows_overlay,wayland_layer}.rs`, `src/ui/settings.rs`: Menambahkan pilihan posisi Dock (`Bottom`, `Left`, `Right`) beserta slider margin tepi (`Y` untuk Bottom, `X` untuk Left/Right) di Windows dan Linux (`NEW`).
+- `src/config.rs`, `src/ui/desktop_clock.rs`, `src/ui/settings.rs`: Menambahkan toggle background independen untuk masing-masing widget (`Visualizer`, `Calendar`, `Lyric`, `Controls`) di Windows dan Linux (`NEW`).
+- `src/ui/desktop_clock.rs`, `src/ui/mod.rs`: Menambahkan lirik **Romaji**, **Translate**, serta animasi **Karaoke sweep** pada Widget Lyric agar selaras dengan tab Lyric di mode Expanded.
+- `src/config.rs`, `src/ui/{mod,desktop_clock,dock,settings}.rs`: Menambahkan **Custom backdrop card color** (`custom_card_bg_enabled`, `custom_card_bg_color`) di Settings (`NEW`).
+
+### Fixed (v0.5.8)
+- `src/dock.rs`, `src/ui/dock.rs`: Memperbaiki preview overview aplikasi dock (deselect `dst_bmp` sebelum `GetDIBits` di Windows, menambah `capture_linux_preview_rgba` X11, menambah `SwitchToThisWindow` agar klik overview selalu fokus ke aplikasi), serta menambah animasi bouncy ala Dynamic Island (`preview_spring`).
+- `src/ui/dock.rs`: Memuat fallback font non-Latin pada Widget Media di dock, menyinkronkan `effective_position_ms()`, dan membuat progress bar interaktif (klik/drag untuk seek).
+- `src/dock.rs`: Menambahkan fallback `ExtractIconExW` di Windows dan memperluas ukuran ikon PNG Linux (`22x22`–`512x512`).
+
 ### Added (v0.5.7)
 - `src/ui/desktop_clock.rs`, `src/ui/fonts.rs`, `src/config.rs`, `src/ui/settings.rs`: Desain ulang **Controls Widget** bergaya macOS/iOS Control Center lengkap dengan popup interaktif Wi-Fi, Bluetooth, & Audio Output; pembaruan **Clock, Calendar & Visualizer Widget** terinspirasi `.config/quickshell/end4-pC` (`AuroraWave`, `RingCover`, sinkronisasi `VisualizerEngineState` dengan `position_ms`, navigasi bulan kalender `<` Today `>`, serta custom subtitle text/font/color di bawah tanggal Clock); hold-to-drag `240 ms` dengan border menyala; serta slider ukuran independen per widget (`NEW`).
 - `src/ui/dock.rs`, `src/config.rs`, `src/ui/icons.rs`, `src/ui/settings.rs`: Menambahkan **10 Dock Layout Themes** (`DockLayoutStyle`), **Dock Media Widget** (`dock_show_media`) dengan album cover + kontrol + progress bar (`NEW`), **Notification Pill** pada ikon aplikasi dock, **Dock Context Menu** klik kanan (Task Manager, Dock Settings, All Apps, Media, Auto-Hide) lengkap dengan ikon, gaya minimalist macOS Launchpad pada modal All Applications, ikon `IconKind::Power`, garis indikator dock bawah, dan animasi spring bouncy.

@@ -16,7 +16,7 @@ use crate::clock_light::{format_clock, is_valid_timezone};
 use crate::config::{
     BackgroundMaterial, COMMON_TIMEZONES, Config, DesktopClockLayout, DockAllAppsGrouping,
     DockAllAppsLayout, DockColorMode, DockLauncherIcon, DockLayoutStyle, DockPopupPosition,
-    DockTheme,
+    DockPosition, DockTheme,
     IdleDisplayMode, IdlePillIcon, IdlePillModule, KaraokeAnimation, KaraokeLyricMode, LyricLayout,
     SliderShape, TRANSLATE_LANGUAGES, TaskbarFormat, TaskbarPosition, TextAlign, ThemeMode,
     WidgetCalendarLayout, WidgetControlsLayout, WidgetDateStyle, WidgetLyricLayout, WidgetTheme,
@@ -1972,6 +1972,45 @@ fn render_display_tab(
             None,
         );
 
+        setting_field_header_with_badge(
+            ui,
+            "Custom backdrop card color",
+            "Override expanded card, dock, and widget backdrop color & opacity",
+            Some(accent),
+        );
+        changed |= setting_toggle_row_new(
+            ui,
+            &mut config.custom_card_bg_enabled,
+            "Use custom backdrop card color",
+            None,
+            accent,
+        );
+        if config.custom_card_bg_enabled {
+            setting_row_new(ui, "Card backdrop color", None, accent, |ui| {
+                let mut rgb = [
+                    config.custom_card_bg_color[0],
+                    config.custom_card_bg_color[1],
+                    config.custom_card_bg_color[2],
+                ];
+                if ui.color_edit_button_srgb(&mut rgb).changed() {
+                    config.custom_card_bg_color[0] = rgb[0];
+                    config.custom_card_bg_color[1] = rgb[1];
+                    config.custom_card_bg_color[2] = rgb[2];
+                    changed = true;
+                }
+            });
+            changed |= setting_slider_row_new(
+                ui,
+                &mut config.custom_card_bg_color[3],
+                60..=255,
+                None,
+                |v| format!("{:.0}%", (f32::from(v) / 255.0) * 100.0),
+                "Card backdrop opacity",
+                None,
+                accent,
+            );
+        }
+
         let name_id = ui.make_persistent_id("custom_theme_name_input");
         let mut theme_name = ui.data(|d| d.get_temp::<String>(name_id).unwrap_or_default());
         ui.horizontal(|ui| {
@@ -2744,6 +2783,45 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                         );
                     },
                 );
+                setting_field_header_with_badge(
+                    ui,
+                    "Dock position & edge margin",
+                    "Anchor the dock to Bottom, Left, or Right with custom edge offset",
+                    Some(accent),
+                );
+                setting_row_new(
+                    ui,
+                    "Dock position",
+                    None,
+                    accent,
+                    |ui| {
+                        changed |= segmented_bar(
+                            ui,
+                            &[
+                                (DockPosition::Bottom, DockPosition::Bottom.label()),
+                                (DockPosition::Left, DockPosition::Left.label()),
+                                (DockPosition::Right, DockPosition::Right.label()),
+                            ],
+                            &mut config.dock_position,
+                            accent,
+                        );
+                    },
+                );
+                let margin_lbl = if config.dock_position == DockPosition::Bottom {
+                    "Bottom margin (Y)"
+                } else {
+                    "Side margin (X)"
+                };
+                changed |= setting_slider_row_new(
+                    ui,
+                    &mut config.dock_edge_margin,
+                    0.0..=64.0,
+                    Some(1.0),
+                    |v| format!("{v:.0} px"),
+                    margin_lbl,
+                    Some("Distance from screen edge (Y for Bottom, X for Left/Right)"),
+                    accent,
+                );
                 changed |= setting_toggle_row_new(
                     ui,
                     &mut config.dock_blur_enabled,
@@ -3358,6 +3436,19 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 None,
                 accent,
             );
+            setting_field_header_with_badge(
+                ui,
+                "Visualizer background",
+                "Toggle card backdrop for the Visualizer widget",
+                Some(accent),
+            );
+            changed |= setting_toggle_row_new(
+                ui,
+                &mut config.widget_visualizer_show_background,
+                "Show Visualizer background",
+                None,
+                accent,
+            );
         });
     });
 
@@ -3420,6 +3511,19 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 None,
                 accent,
             );
+            setting_field_header_with_badge(
+                ui,
+                "Calendar background",
+                "Toggle card backdrop for the Calendar widget",
+                Some(accent),
+            );
+            changed |= setting_toggle_row_new(
+                ui,
+                &mut config.widget_calendar_show_background,
+                "Show Calendar background",
+                None,
+                accent,
+            );
         });
     });
 
@@ -3475,6 +3579,19 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 None,
                 accent,
             );
+            setting_field_header_with_badge(
+                ui,
+                "Lyric background",
+                "Toggle card backdrop for the Lyric widget",
+                Some(accent),
+            );
+            changed |= setting_toggle_row_new(
+                ui,
+                &mut config.widget_lyric_show_background,
+                "Show Lyric background",
+                None,
+                accent,
+            );
         });
     });
 
@@ -3527,6 +3644,19 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 Some(0.05),
                 |v| format!("{:.0}%", v * 100.0),
                 "Scale",
+                None,
+                accent,
+            );
+            setting_field_header_with_badge(
+                ui,
+                "Controls background",
+                "Toggle card backdrop for the Controls widget",
+                Some(accent),
+            );
+            changed |= setting_toggle_row_new(
+                ui,
+                &mut config.widget_controls_show_background,
+                "Show Controls background",
                 None,
                 accent,
             );
