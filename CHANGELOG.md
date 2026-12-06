@@ -5,7 +5,9 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
-## [0.4.9] - 2026-12-06
+## [0.5.0] - 2026-12-06
+
+*(Carry-over release combining all unpublished v0.4.9 fixes and features plus the Windows CI build fix.)*
 
 ### Added
 - **Modular Custom Idle Pill (`src/config.rs`, `src/ui/mod.rs`, `src/ui/settings.rs`):** Expanded `IdleDisplayMode::Custom` into a composable multi-module pill (`IdlePillModule`: `Mascot`, `Clock`, `Battery`, `Temperature`, `Usage`, `Fps`, `Network`, `Pomodoro`, `Music`, `NextEvent`, `Todo`, `CustomText`). Users can enable, disable, and reorder modules in Settings (`Appearance`) to summarize features from other tabs directly inside the idle pill.
@@ -15,9 +17,10 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 - **Settings `NEW` Badges (`src/ui/settings.rs`):** Marked all new controls for the custom idle modules, desktop clock widget, and desktop dock with high-contrast `NEW` pill badges.
 
 ### Changed
-- **Version Bump & Packaging (`Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`):** Incremented release version **`0.4.8 -> 0.4.9`**.
+- **Version Bump & Packaging (`Cargo.toml`, `Cargo.lock`, `scripts/build-appimage.sh`, `installer/windows/installer.nsi`, `packaging/aur/{PKGBUILD,.SRCINFO}`, `src/platform/linux.rs`, `src/lyrics.rs`, `README.md`):** Incremented release version **`0.4.8 -> 0.4.9 -> 0.5.0`** via `Z >= 10` semver carry-over.
 
 ### Fixed
+- **Windows CI Build & Clippy Gate (`src/platform/windows_overlay.rs`):** Removed the unused `SW_HIDE` import (`-D warnings`) and updated `present_aux_layered` to accept `impl FnMut(&mut egui::Ui)` required by `egui::Context::run_ui`.
 - **Auto-Update Application Failure & Network Path Error (`src/updater.rs`, `src/ui/settings.rs`, `src/platform/wayland_settings.rs`, `src/platform/windows_settings.rs`):** Fixed the bug where clicking **Install update** closed the app without applying the new version and triggered a `//` / `\\` network path error. Settings now downloads/stages the update *before* signaling overlay exit and respects `ViewportCommand::Close`; Windows uses cleaned paths passed via a detached PowerShell updater (instead of quoted `cmd /C` strings) that waits for process exit and runs the NSIS installer or portable swap cleanly; Linux normalizes `//` executable prefixes, verifies target writability before exiting, and clears AppImage mount env vars before relaunching.
 - **Mic & Camera Privacy Overlay Positioning, Icons & Tooltips (`src/ui/mod.rs`, `src/ui/icons.rs`, `src/platform/mod.rs`, `src/daemon.rs`, `src/sysmon.rs`):** Moved the active microphone/camera indicator **outside** the pill in `Idle`/`Compact` modes (hidden in `Expanded` so it never appears beside the Settings icon), rendered explicit microphone & camera glyphs, added hover tooltips, and kept privacy polling active in `sysmon` even when System tab metrics are disabled.
 - **Cursor Swipe Tab Navigation (`src/ui/mod.rs`):** Fixed Expanded tab switching via horizontal cursor drag (`tab_swipe_origin`) when dragging anywhere across non-widget card areas.
