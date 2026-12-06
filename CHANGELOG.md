@@ -5,6 +5,25 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.5.7] - 2026-12-06
+
+### Added
+- **macOS/iOS Control Center Widget & Interactive Popups (`src/ui/desktop_clock.rs`, `src/config.rs`, `src/ui/settings.rs`):** Redesigned Controls widget with a 2x2 circular connectivity cluster, capsule Volume/Display sliders, and interactive inline popups for Wi-Fi networks, Bluetooth devices, and Audio output routing.
+- **end4-pC Inspired Clock, Calendar & Song-Synced Visualizer (`src/ui/desktop_clock.rs`, `src/ui/mod.rs`, `src/config.rs`, `src/ui/settings.rs`):** Added `AuroraWave` & `RingCover` visualizer layouts with smoothed `VisualizerEngineState` attack/release/peak-hold synced to interpolated `position_ms`, interactive `<` Today `>` Calendar month navigation, and customizable Clock subtitle text/font/color (`desktop_clock_custom_text`, `desktop_clock_custom_font`, `desktop_clock_custom_color`) (`NEW`).
+- **Hold-to-Drag Widgets & Per-Widget Sizing (`src/ui/desktop_clock.rs`, `src/config.rs`, `src/ui/settings.rs`):** Added a `240 ms` hold-to-drag threshold with glowing accent border & `MOVE` badge so clicks never shift widgets accidentally, plus independent per-widget scale sliders (`widget_visualizer_scale`, `widget_calendar_scale`, `widget_lyric_scale`, `widget_controls_scale`) (`NEW`).
+- **10 Structural Dock Layout Themes (`src/config.rs`, `src/ui/dock.rs`, `src/ui/settings.rs`):** Added `DockLayoutStyle` with 10 distinct layout structures (`MacOsFloating`, `Windows11Taskbar`, `SplitIsland`, `UbuntuEdge`, `MinimalCapsule`, `CommandDeck`, `NotchBay`, `BentoTiles`, `CyberRail`, `CompactShelf`) (`NEW`).
+- **Dock Media Widget, Notification Pills & Windows-Style Context Menu (`src/ui/dock.rs`, `src/dock.rs`, `src/ui/mod.rs`, `src/ui/settings.rs`):** Added toggleable Dock Media Wing (`dock_show_media`) with album cover, Prev/Play-Pause/Next controls & progress bar (`NEW`); per-app notification count pill badges; and right-click Dock Context Menu with Task Manager (`open_task_manager`), Dock Settings, All Apps, Media toggle & Auto-Hide, plus icons on all context menu items.
+- **Floating Circular Mic & Camera Pill Indicators (`src/ui/mod.rs`, `src/config.rs`, `src/ui/settings.rs`):** Changed Pill Mode Mic/Camera indicators to separate zero-stroke floating circles with a `pill_show_privacy_indicators` toggle in Settings (`NEW`).
+
+### Changed
+- **Minimalist macOS Launchpad All-Apps Modal (`src/ui/dock.rs`, `src/ui/icons.rs`):** Restyled All Applications modal into a minimalist macOS Launchpad layout and replaced Sleep/Restart/Shutdown with crisp vector icons (including new IEC `IconKind::Power`).
+- **Improved Lyric Widget & Fallback Fonts (`src/ui/desktop_clock.rs`, `src/ui/fonts.rs`):** Styled Lyric widget after the Lyric tab (album art, tinted backdrop, prev/active/next lines, tabular progress scrubber) and added `ensure_fallback_fonts_for_text` so CJK/Thai/Emoji lyrics never render tofu `□□□`.
+
+### Fixed
+- **Windows Dock Toggle White-Icons Bug (`src/platform/windows_overlay.rs`, `src/ui/dock.rs`):** Cleared `DockRuntimeState::icon_cache` whenever `DockLayeredWindow` destroys/recreates its `egui::Context` so toggling Dock off/on never leaves white placeholder quads.
+- **Dock App Detection, Real Icons, Click Focus, Spring Physics & Bounds (`src/dock.rs`, `src/ui/dock.rs`, `src/platform/wayland_layer.rs`):** Improved Windows UWP/`DWMWA_CLOAKED` filtering, `AttachThreadInput` window focusing, `HICON` `GetObjectW` resizing & `WM_GETICON` fallback, Linux `.desktop` `Icon=` resolution & Sway support, responsive dock fitting & clipping, bottom dock indicator line, `hovered_anchor_x` preview anchoring, bouncy spring hover animations, and click-outside dismissal.
+- **Strict Game-Only FPS Pill Gating (`src/sysmon.rs`):** Prevented non-game fullscreen apps (browsers, video players, editors) from triggering FPS pill mode on Windows and Linux.
+
 ## [0.5.6] - 2026-12-06
 
 ### Fixed

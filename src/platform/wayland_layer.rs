@@ -1758,6 +1758,12 @@ fn sync_wayland_aux_widgets(
                 if let Some(exec) = dock_action.launch_exec {
                     launch_app(&exec);
                 }
+                if dock_action.open_task_manager {
+                    crate::dock::open_task_manager();
+                }
+                if dock_action.open_settings {
+                    crate::ui::dock::request_dock_open_settings();
+                }
                 if dock_action.config_changed {
                     let _ = app.config().save();
                 }
@@ -1988,6 +1994,9 @@ fn sync_wayland_aux_widgets(
         wl_state.dock_all_apps = None;
         wl_state.kbd_target_all_apps = false;
         dock_state.all_apps_open = false;
+        dock_state.context_menu = None;
+        dock_state.dock_menu_open = false;
+        dock_state.clear_icon_cache();
         dock_state.free_popup_cache();
         dock_host.clear();
         all_apps_host.clear();

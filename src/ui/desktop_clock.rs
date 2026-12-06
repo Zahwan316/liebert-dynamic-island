@@ -86,6 +86,17 @@ impl DesktopWidgetKind {
             Self::Lyric => "liebert_widget_lyric",
         }
     }
+
+    pub fn scale(self, config: &Config) -> f32 {
+        let raw = match self {
+            Self::Clock => config.desktop_clock_scale,
+            Self::Visualizer => config.widget_visualizer_scale,
+            Self::Calendar => config.widget_calendar_scale,
+            Self::Controls => config.widget_controls_scale,
+            Self::Lyric => config.widget_lyric_scale,
+        };
+        raw.clamp(0.65, 1.8)
+    }
 }
 
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -96,8 +107,12 @@ pub struct SharedWidgetMedia {
     pub artist: String,
     pub position_ms: u64,
     pub duration_ms: u64,
+    pub prev_line: String,
     pub current_line: String,
     pub next_line: String,
+    pub album_color: Option<[u8; 3]>,
+    pub cover_key: String,
+    pub cover_rgba: Option<(u32, u32, Vec<u8>)>,
 }
 
 static SHARED_WIDGET_MEDIA: OnceLock<Mutex<SharedWidgetMedia>> = OnceLock::new();
@@ -240,14 +255,43 @@ fn format_styled_date(
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ControlPopupKind {
+    Wifi,
+    Bluetooth,
+    Audio,
+}
+
+static ACTIVE_CONTROL_POPUP: OnceLock<Mutex<Option<ControlPopupKind>>> = OnceLock::new();
+
+fn get_active_control_popup() -> Option<ControlPopupKind> {
+    ACTIVE_CONTROL_POPUP
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .ok()
+        .and_then(|g| *g)
+}
+
+fn set_active_control_popup(next: Option<ControlPopupKind>) {
+    let lock = ACTIVE_CONTROL_POPUP.get_or_init(|| Mutex::new(None));
+    if let Ok(mut g) = lock.lock() {
+        *g = next;
+    }
+}
+
 fn clock_card_size(config: &Config) -> Vec2 {
-    let s = config.desktop_clock_scale.clamp(0.7, 1.8);
+    let s = DesktopWidgetKind::Clock.scale(config);
     let secs_extra = if config.desktop_clock_show_seconds {
         36.0
     } else {
         0.0
     };
     let ampm_extra = if config.clock_24h { 0.0 } else { 32.0 };
+    let custom_extra = if !config.desktop_clock_custom_text.trim().is_empty() {
+        16.0
+    } else {
+        0.0
+    };
     let (w, h) = match config.desktop_clock_layout {
         DesktopClockLayout::Minimal => (
             204.0 + secs_extra + ampm_extra,
@@ -255,7 +299,7 @@ fn clock_card_size(config: &Config) -> Vec2 {
                 86.0
             } else {
                 64.0
-            },
+            } + custom_extra,
         ),
         DesktopClockLayout::Stacked => (
             156.0 + if config.clock_24h { 0.0 } else { 18.0 },
@@ -263,16 +307,16 @@ fn clock_card_size(config: &Config) -> Vec2 {
                 156.0
             } else {
                 128.0
-            },
+            } + custom_extra,
         ),
-        DesktopClockLayout::SplitCard => (284.0 + secs_extra + ampm_extra, 86.0),
+        DesktopClockLayout::SplitCard => (284.0 + secs_extra + ampm_extra, 86.0 + custom_extra),
         DesktopClockLayout::Editorial => (
             246.0 + secs_extra + ampm_extra,
             if config.desktop_clock_show_date {
                 102.0
             } else {
                 82.0
-            },
+            } + custom_extra,
         ),
         DesktopClockLayout::CompactPill => (
             if config.desktop_clock_show_date {
@@ -281,55 +325,62 @@ fn clock_card_size(config: &Config) -> Vec2 {
                 164.0
             } + secs_extra
                 + ampm_extra,
-            46.0,
+            46.0 + custom_extra,
         ),
-        DesktopClockLayout::DateFocus => (256.0 + secs_extra, 112.0),
-        DesktopClockLayout::GlassBanner => (310.0 + secs_extra + ampm_extra, 74.0),
-        DesktopClockLayout::VerticalBadge => (148.0, 168.0),
+        DesktopClockLayout::DateFocus => (256.0 + secs_extra, 112.0 + custom_extra),
+        DesktopClockLayout::GlassBanner => (310.0 + secs_extra + ampm_extra, 74.0 + custom_extra),
+        DesktopClockLayout::VerticalBadge => (148.0, 168.0 + custom_extra),
     };
     Vec2::new((w * s).round(), (h * s).round())
 }
 
 fn visualizer_card_size(config: &Config) -> Vec2 {
-    let s = config.desktop_clock_scale.clamp(0.7, 1.8);
+    let s = DesktopWidgetKind::Visualizer.scale(config);
     let (w, h) = match config.widget_visualizer_layout {
-        WidgetVisualizerLayout::BarsClassic => (240.0, 88.0),
-        WidgetVisualizerLayout::MirrorWave => (252.0, 92.0),
-        WidgetVisualizerLayout::OrbitalPulse => (156.0, 136.0),
-        WidgetVisualizerLayout::MinimalPill => (220.0, 48.0),
+        WidgetVisualizerLayout::BarsClassic => (248.0, 96.0),
+        WidgetVisualizerLayout::MirrorWave => (256.0, 96.0),
+        WidgetVisualizerLayout::OrbitalPulse => (160.0, 144.0),
+        WidgetVisualizerLayout::MinimalPill => (224.0, 48.0),
+        WidgetVisualizerLayout::AuroraWave => (268.0, 108.0),
+        WidgetVisualizerLayout::RingCover => (176.0, 176.0),
     };
     Vec2::new((w * s).round(), (h * s).round())
 }
 
 fn calendar_card_size(config: &Config) -> Vec2 {
-    let s = config.desktop_clock_scale.clamp(0.7, 1.8);
+    let s = DesktopWidgetKind::Calendar.scale(config);
     let (w, h) = match config.widget_calendar_layout {
-        WidgetCalendarLayout::TodaySplit => (252.0, 96.0),
-        WidgetCalendarLayout::MonthGrid => (252.0, 206.0),
-        WidgetCalendarLayout::AgendaCompact => (252.0, 126.0),
-        WidgetCalendarLayout::WeekStrip => (272.0, 84.0),
+        WidgetCalendarLayout::TodaySplit => (256.0, 98.0),
+        WidgetCalendarLayout::MonthGrid => (256.0, 214.0),
+        WidgetCalendarLayout::AgendaCompact => (256.0, 128.0),
+        WidgetCalendarLayout::WeekStrip => (276.0, 86.0),
     };
     Vec2::new((w * s).round(), (h * s).round())
 }
 
 fn controls_card_size(config: &Config) -> Vec2 {
-    let s = config.desktop_clock_scale.clamp(0.7, 1.8);
+    let s = DesktopWidgetKind::Controls.scale(config);
+    let popup_extra = if get_active_control_popup().is_some() {
+        156.0
+    } else {
+        0.0
+    };
     let (w, h) = match config.widget_controls_layout {
-        WidgetControlsLayout::ControlDeck => (258.0, 150.0),
-        WidgetControlsLayout::CompactToggles => (272.0, 74.0),
-        WidgetControlsLayout::SliderFocus => (256.0, 122.0),
-        WidgetControlsLayout::MinimalBar => (248.0, 52.0),
+        WidgetControlsLayout::ControlDeck => (268.0, 158.0 + popup_extra),
+        WidgetControlsLayout::CompactToggles => (276.0, 74.0 + popup_extra),
+        WidgetControlsLayout::SliderFocus => (260.0, 128.0 + popup_extra),
+        WidgetControlsLayout::MinimalBar => (252.0, 54.0 + popup_extra),
     };
     Vec2::new((w * s).round(), (h * s).round())
 }
 
 fn lyric_card_size(config: &Config) -> Vec2 {
-    let s = config.desktop_clock_scale.clamp(0.7, 1.8);
+    let s = DesktopWidgetKind::Lyric.scale(config);
     let (w, h) = match config.widget_lyric_layout {
-        WidgetLyricLayout::KaraokeStage => (296.0, 114.0),
-        WidgetLyricLayout::DualLine => (284.0, 92.0),
-        WidgetLyricLayout::CompactLine => (272.0, 62.0),
-        WidgetLyricLayout::MinimalBar => (248.0, 46.0),
+        WidgetLyricLayout::KaraokeStage => (316.0, 126.0),
+        WidgetLyricLayout::DualLine => (296.0, 96.0),
+        WidgetLyricLayout::CompactLine => (278.0, 64.0),
+        WidgetLyricLayout::MinimalBar => (254.0, 48.0),
     };
     Vec2::new((w * s).round(), (h * s).round())
 }
@@ -357,6 +408,7 @@ fn paint_widget_surface(
     config: &Config,
     pal: &WidgetPalette,
     hovered: bool,
+    drag_armed: bool,
 ) {
     if config.desktop_clock_show_background {
         p.rect_filled(rect, radius, pal.bg);
@@ -367,7 +419,26 @@ fn paint_widget_surface(
             );
             p.rect_filled(sheen_rect, CornerRadius::same(1), pal.sheen);
         }
-        if !config.widget_remove_border {
+        if drag_armed && !config.desktop_clock_locked {
+            let glow_col = Color32::from_rgba_unmultiplied(
+                pal.accent.r(),
+                pal.accent.g(),
+                pal.accent.b(),
+                75,
+            );
+            p.rect_stroke(
+                rect.expand(1.0),
+                radius,
+                Stroke::new(3.5, glow_col),
+                egui::StrokeKind::Inside,
+            );
+            p.rect_stroke(
+                rect,
+                radius,
+                Stroke::new(1.5, pal.accent),
+                egui::StrokeKind::Inside,
+            );
+        } else if !config.widget_remove_border {
             let stroke_col = if hovered && !config.desktop_clock_locked {
                 Color32::from_rgba_unmultiplied(
                     pal.accent.r(),
@@ -385,14 +456,21 @@ fn paint_widget_surface(
                 egui::StrokeKind::Inside,
             );
         }
-    } else if hovered && !config.desktop_clock_locked {
+    } else if (hovered || drag_armed) && !config.desktop_clock_locked {
         let hover_fill = if pal.is_light {
             Color32::from_rgba_unmultiplied(255, 255, 255, 36)
         } else {
             Color32::from_rgba_unmultiplied(16, 18, 24, 72)
         };
         p.rect_filled(rect, radius, hover_fill);
-        if !config.widget_remove_border {
+        if drag_armed {
+            p.rect_stroke(
+                rect,
+                radius,
+                Stroke::new(1.5, pal.accent),
+                egui::StrokeKind::Inside,
+            );
+        } else if !config.widget_remove_border {
             p.rect_stroke(
                 rect,
                 radius,
@@ -411,13 +489,22 @@ fn paint_widget_surface(
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct WidgetDragHoldState {
+    press_started: Option<std::time::Instant>,
+    press_pos: Option<Pos2>,
+    armed: bool,
+    aborted: bool,
+}
+
 /// Renders one independent draggable desktop widget and reports its own drag/hover events.
+/// Requires holding the pointer for ~260ms before drag engages so clicks never shift the widget.
 pub fn render_single_widget_ui(
     ui: &mut egui::Ui,
     config: &Config,
     kind: DesktopWidgetKind,
 ) -> DesktopClockOutput {
-    let s = config.desktop_clock_scale.clamp(0.7, 1.8);
+    let s = kind.scale(config);
     let pal = WidgetPalette::resolve(config);
     let rect = ui.max_rect().shrink(2.0);
 
@@ -427,48 +514,107 @@ pub fn render_single_widget_ui(
         Sense::click_and_drag()
     };
     let mut bg_resp = ui.interact(rect, ui.scope_id().with(kind.id_salt()), sense);
+    let hold_id = egui::Id::unique("liebert_widget_hold_drag").with(kind.id_salt());
+    let mut hold: WidgetDragHoldState = ui
+        .ctx()
+        .data(|d| d.get_temp(hold_id))
+        .unwrap_or_default();
+
+    let (primary_down, ptr_pos) = ui.input(|i| (i.pointer.primary_down(), i.pointer.interact_pos()));
+    let pointer_on_widget = ptr_pos.is_some_and(|pos| rect.expand(4.0).contains(pos));
+    let mut emit_drag_stopped = false;
+
+    if config.desktop_clock_locked || !primary_down {
+        if hold.armed {
+            emit_drag_stopped = true;
+        }
+        hold = WidgetDragHoldState::default();
+    } else if bg_resp.is_pointer_button_down_on() || (hold.press_started.is_some() && pointer_on_widget) {
+        let now = std::time::Instant::now();
+        if hold.press_started.is_none() {
+            hold.press_started = Some(now);
+            hold.press_pos = ptr_pos;
+        } else if !hold.armed
+            && !hold.aborted
+            && let (Some(t0), Some(p0), Some(p_cur)) = (hold.press_started, hold.press_pos, ptr_pos)
+        {
+            let elapsed_ms = now.duration_since(t0).as_millis();
+            if p_cur.distance(p0) > 10.0 && elapsed_ms < 240 {
+                hold.aborted = true;
+            } else if elapsed_ms >= 240 {
+                hold.armed = true;
+            } else {
+                ui.ctx().request_repaint_after(Duration::from_millis(32));
+            }
+        }
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(hold_id, hold));
+
+    let drag_armed = hold.armed && !config.desktop_clock_locked;
     if !config.desktop_clock_locked {
-        let cursor = if bg_resp.dragged() {
+        let cursor = if drag_armed {
             CursorIcon::Grabbing
         } else {
-            CursorIcon::Grab
+            CursorIcon::Default
         };
         bg_resp = bg_resp.on_hover_cursor(cursor);
     }
-    let hovered = bg_resp.hovered() || bg_resp.dragged();
+    let hovered = bg_resp.hovered() || drag_armed;
 
     if matches!(kind, DesktopWidgetKind::Visualizer | DesktopWidgetKind::Lyric) {
         let media = read_shared_widget_media();
         if media.playing {
-            ui.ctx().request_repaint_after(Duration::from_millis(33));
+            ui.ctx().request_repaint_after(Duration::from_millis(24));
         } else {
             ui.ctx().request_repaint_after(Duration::from_millis(900));
         }
     }
 
     match kind {
-        DesktopWidgetKind::Clock => render_clock_widget(ui, rect, s, config, &pal, hovered),
+        DesktopWidgetKind::Clock => render_clock_widget(ui, rect, s, config, &pal, hovered, drag_armed),
         DesktopWidgetKind::Visualizer => {
-            render_visualizer_widget(ui, rect, s, config, &pal, hovered);
+            render_visualizer_widget(ui, rect, s, config, &pal, hovered, drag_armed);
         }
-        DesktopWidgetKind::Calendar => render_calendar_widget(ui, rect, s, config, &pal, hovered),
-        DesktopWidgetKind::Controls => render_controls_widget(ui, rect, s, config, &pal, hovered),
-        DesktopWidgetKind::Lyric => render_lyric_widget(ui, rect, s, config, &pal, hovered),
+        DesktopWidgetKind::Calendar => {
+            render_calendar_widget(ui, rect, s, config, &pal, hovered, drag_armed);
+        }
+        DesktopWidgetKind::Controls => {
+            render_controls_widget(ui, rect, s, config, &pal, hovered, drag_armed);
+        }
+        DesktopWidgetKind::Lyric => render_lyric_widget(ui, rect, s, config, &pal, hovered, drag_armed),
     }
 
-    if hovered && !config.desktop_clock_locked {
+    if drag_armed {
+        let badge = Rect::from_min_size(
+            Pos2::new(rect.right() - 44.0 * s, rect.top() + 6.0 * s),
+            Vec2::new(36.0 * s, 14.0 * s),
+        );
+        ui.painter().rect_filled(badge, CornerRadius::same(7), pal.accent);
+        let fg = if pal.is_light {
+            Color32::WHITE
+        } else {
+            Color32::from_rgb(14, 16, 22)
+        };
+        ui.painter().text(
+            badge.center(),
+            Align2::CENTER_CENTER,
+            "MOVE",
+            FontId::monospace(8.0 * s),
+            fg,
+        );
+    } else if hovered && !config.desktop_clock_locked {
         let dot_col =
-            Color32::from_rgba_unmultiplied(pal.accent.r(), pal.accent.g(), pal.accent.b(), 180);
+            Color32::from_rgba_unmultiplied(pal.accent.r(), pal.accent.g(), pal.accent.b(), 150);
         ui.painter().circle_filled(
             Pos2::new(rect.right() - 10.0 * s, rect.top() + 10.0 * s),
-            2.5 * s,
+            2.2 * s,
             dot_col,
         );
     }
 
     DesktopClockOutput {
-        drag_delta: bg_resp.dragged().then(|| bg_resp.drag_delta()),
-        drag_stopped: bg_resp.drag_stopped(),
+        drag_delta: (drag_armed && bg_resp.dragged()).then(|| bg_resp.drag_delta()),
+        drag_stopped: emit_drag_stopped || (drag_armed && bg_resp.drag_stopped()),
     }
 }
 
@@ -485,6 +631,7 @@ fn render_clock_widget(
     config: &Config,
     pal: &WidgetPalette,
     hovered: bool,
+    drag_armed: bool,
 ) {
     let now_utc = chrono::Utc::now();
     let (time_str, date_str, tz_label) = format_clock_with_date(
@@ -500,20 +647,33 @@ fn render_clock_widget(
         &tz_label,
         show_tz,
     );
+    let custom_text = config.desktop_clock_custom_text.trim();
+    let has_custom = !custom_text.is_empty();
+    if has_custom {
+        crate::ui::fonts::ensure_fallback_fonts_for_text(ui.ctx(), custom_text);
+    }
+    let custom_font = crate::ui::fonts::resolve_custom_font_id(
+        ui.ctx(),
+        &config.desktop_clock_custom_font,
+        10.5 * s,
+    );
+    let [cr, cg, cb] = config.desktop_clock_custom_color;
+    let custom_color = Color32::from_rgb(cr, cg, cb);
+    let custom_shift_up = if has_custom { 7.0 * s } else { 0.0 };
 
     let radius = CornerRadius::same(match config.desktop_clock_layout {
         DesktopClockLayout::CompactPill => (rect.height() * 0.5).round().clamp(10.0, 28.0) as u8,
         _ => (18.0 * s).round().clamp(10.0, 26.0) as u8,
     });
     let p = ui.painter();
-    paint_widget_surface(p, rect, radius, config, pal, hovered);
+    paint_widget_surface(p, rect, radius, config, pal, hovered, drag_armed);
 
     match config.desktop_clock_layout {
         DesktopClockLayout::Minimal => {
             let time_y = if config.desktop_clock_show_date {
-                rect.center().y - 9.0 * s
+                rect.center().y - 9.0 * s - custom_shift_up
             } else {
-                rect.center().y
+                rect.center().y - custom_shift_up
             };
             p.text(
                 Pos2::new(rect.center().x, time_y),
@@ -524,7 +684,7 @@ fn render_clock_widget(
             );
             if config.desktop_clock_show_date {
                 p.text(
-                    Pos2::new(rect.center().x, rect.center().y + 20.0 * s),
+                    Pos2::new(rect.center().x, rect.center().y + 20.0 * s - custom_shift_up),
                     Align2::CENTER_CENTER,
                     &date_line,
                     FontId::proportional(11.5 * s),
@@ -799,7 +959,7 @@ fn render_clock_widget(
             );
             if config.desktop_clock_show_date {
                 p.text(
-                    Pos2::new(rect.center().x, rect.bottom() - 14.0 * s),
+                    Pos2::new(rect.center().x, rect.bottom() - 14.0 * s - custom_shift_up),
                     Align2::CENTER_CENTER,
                     &date_line,
                     FontId::proportional(9.5 * s),
@@ -808,6 +968,135 @@ fn render_clock_widget(
             }
         }
     }
+    if has_custom {
+        p.text(
+            Pos2::new(rect.center().x, rect.bottom() - 11.0 * s),
+            Align2::CENTER_CENTER,
+            custom_text,
+            custom_font,
+            custom_color,
+        );
+    }
+}
+
+#[derive(Clone)]
+struct VisualizerEngineState {
+    levels: [f32; 24],
+    peaks: [f32; 24],
+    peak_hold: [f32; 24],
+    fade: f32,
+    bass: f32,
+    bass_avg: f32,
+    last_time: f64,
+}
+
+impl Default for VisualizerEngineState {
+    fn default() -> Self {
+        Self {
+            levels: [0.0; 24],
+            peaks: [0.0; 24],
+            peak_hold: [0.0; 24],
+            fade: 0.0,
+            bass: 0.0,
+            bass_avg: 0.0,
+            last_time: 0.0,
+        }
+    }
+}
+
+fn step_visualizer_engine(
+    ctx: &egui::Context,
+    media: &SharedWidgetMedia,
+) -> VisualizerEngineState {
+    let id = egui::Id::unique("liebert_visualizer_engine_state");
+    let mut eng: VisualizerEngineState = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
+    let now_sec = ctx.input(|i| i.time);
+    let dt = if eng.last_time <= 0.0 {
+        0.016
+    } else {
+        ((now_sec - eng.last_time) as f32).clamp(0.001, 0.1)
+    };
+    eng.last_time = now_sec;
+
+    let playing = media.playing && media.active;
+    eng.fade += ((if playing { 1.0 } else { 0.0 }) - eng.fade)
+        * (dt * if playing { 4.5 } else { 1.8 }).min(1.0);
+
+    // Deterministic song-seeded harmonic spectrum locked to actual interpolated playback position_ms
+    let mut seed: u64 = 0x517c_c1b7_2722_0a95;
+    for b in media.title.bytes().chain(media.artist.bytes()) {
+        seed = seed.wrapping_mul(1_099_511_628_211) ^ (b as u64);
+    }
+    let pos_sec = media.position_ms as f32 / 1000.0;
+    let bpm_hz = 1.85 + ((seed % 7) as f32) * 0.12;
+    let beat_wave = ((pos_sec * std::f32::consts::TAU * bpm_hz).sin() * 0.5 + 0.5).powf(2.2);
+
+    let mut bass_now = 0.0_f32;
+    for i in 0..24 {
+        let target = if playing {
+            let fi = i as f32;
+            let band_weight = 1.0 - (fi / 24.0) * 0.35;
+            let f1 = 2.4 + (fi * 0.43) + ((seed.wrapping_add(i as u64) % 5) as f32) * 0.25;
+            let f2 = 4.9 + (fi * 0.71);
+            let w1 = (pos_sec * f1 + fi * 0.61).sin() * 0.5 + 0.5;
+            let w2 = (pos_sec * f2 + (seed as f32 * 0.01)).cos() * 0.5 + 0.5;
+            let sub_beat = if i < 6 { beat_wave * 0.45 } else { beat_wave * 0.18 };
+            ((w1 * 0.55 + w2 * 0.30 + sub_beat) * band_weight * eng.fade).clamp(0.04, 1.0)
+        } else {
+            0.0
+        };
+        let level = eng.levels[i];
+        let rate = if target > level { 18.0 } else { 5.0 };
+        eng.levels[i] = level + (target - level) * (dt * rate).min(1.0);
+        if eng.levels[i] >= eng.peaks[i] {
+            eng.peaks[i] = eng.levels[i];
+            eng.peak_hold[i] = 0.35;
+        } else if eng.peak_hold[i] > 0.0 {
+            eng.peak_hold[i] -= dt;
+        } else {
+            eng.peaks[i] = (eng.peaks[i] - dt * 0.45).max(eng.levels[i]);
+        }
+        if i < 4 {
+            bass_now += target * 0.25;
+        }
+    }
+
+    eng.bass_avg += (bass_now - eng.bass_avg) * (dt * 1.5).min(1.0);
+    if bass_now > eng.bass_avg * 1.25 + 0.04 && bass_now > 0.25 {
+        eng.bass = (eng.bass + (bass_now - eng.bass_avg) * 2.5).min(1.0);
+    }
+    eng.bass *= (-dt * 5.0).exp();
+
+    ctx.data_mut(|d| d.insert_temp(id, eng.clone()));
+    eng
+}
+
+fn load_shared_cover_texture(
+    ctx: &egui::Context,
+    salt: &str,
+    media: &SharedWidgetMedia,
+) -> Option<egui::TextureId> {
+    let (w, h, rgba) = media.cover_rgba.as_ref()?;
+    if *w == 0 || *h == 0 || rgba.len() != (*w as usize * *h as usize * 4) {
+        return None;
+    }
+    let key_id = egui::Id::unique("liebert_cover_key").with(salt);
+    let tex_id = egui::Id::unique("liebert_cover_tex").with(salt);
+    let prev_key: Option<String> = ctx.data(|d| d.get_temp(key_id));
+    let prev_tex: Option<egui::TextureHandle> = ctx.data(|d| d.get_temp(tex_id));
+    if prev_key.as_deref() == Some(media.cover_key.as_str())
+        && let Some(tex) = prev_tex
+    {
+        return Some(tex.id());
+    }
+    let img = egui::ColorImage::from_rgba_unmultiplied([*w as usize, *h as usize], rgba);
+    let tex = ctx.load_texture(format!("{salt}_cover"), img, egui::TextureOptions::LINEAR);
+    let id = tex.id();
+    ctx.data_mut(|d| {
+        d.insert_temp(key_id, media.cover_key.clone());
+        d.insert_temp(tex_id, tex);
+    });
+    Some(id)
 }
 
 fn render_visualizer_widget(
@@ -817,29 +1106,35 @@ fn render_visualizer_widget(
     config: &Config,
     pal: &WidgetPalette,
     hovered: bool,
+    drag_armed: bool,
 ) {
     let radius = CornerRadius::same(match config.widget_visualizer_layout {
         WidgetVisualizerLayout::MinimalPill => (rect.height() * 0.5).round().clamp(10.0, 26.0) as u8,
+        WidgetVisualizerLayout::RingCover => (rect.height() * 0.5).round().clamp(24.0, 88.0) as u8,
         _ => (18.0 * s).round().clamp(10.0, 26.0) as u8,
     });
-    let p = ui.painter();
-    paint_widget_surface(p, rect, radius, config, pal, hovered);
-
     let media = read_shared_widget_media();
-    let is_playing = media.playing;
-    // Sync phase to actual playback position + wall clock so bars freeze smoothly when paused
-    let t = if is_playing {
-        (media.position_ms as f32 / 1000.0) + (ui.input(|i| i.time) as f32 * 0.35)
+    let eng = step_visualizer_engine(ui.ctx(), &media);
+    let is_playing = media.playing && media.active;
+    let accent = media
+        .album_color
+        .map(|[r, g, b]| Color32::from_rgb(r, g, b))
+        .unwrap_or(pal.accent);
+    let cover_tex = if config.widget_visualizer_layout == WidgetVisualizerLayout::RingCover {
+        load_shared_cover_texture(ui.ctx(), "widget_vis_ring", &media)
     } else {
-        0.0
+        None
     };
+
+    let p = ui.painter();
+    paint_widget_surface(p, rect, radius, config, pal, hovered, drag_armed);
     let inner = rect.shrink2(Vec2::new(14.0 * s, 10.0 * s));
 
     match config.widget_visualizer_layout {
         WidgetVisualizerLayout::BarsClassic => {
             let header = if media.active && !media.title.is_empty() {
                 let state = if is_playing { "PLAYING" } else { "PAUSED" };
-                let short: String = media.title.chars().take(20).collect();
+                let short: String = media.title.chars().take(22).collect();
                 format!("{state} · {short}")
             } else {
                 "NO MEDIA".to_owned()
@@ -849,38 +1144,38 @@ fn render_visualizer_widget(
                 Align2::LEFT_CENTER,
                 header,
                 FontId::proportional(9.5 * s),
-                if is_playing { pal.accent } else { pal.muted },
+                if is_playing { accent } else { pal.muted },
             );
-            let bars = 18usize;
+            let bars = 20usize;
             let area =
                 Rect::from_min_max(Pos2::new(inner.left(), inner.top() + 18.0 * s), inner.max);
             let step = area.width() / bars as f32;
             let bw = (step * 0.58).max(3.0 * s);
             for i in 0..bars {
-                let amp = if is_playing {
-                    let phase = t * 5.6 + (i as f32) * 0.55;
-                    (0.24
-                        + 0.72
-                            * (phase.sin() * 0.5 + 0.5)
-                            * ((t * 2.4 + i as f32).cos() * 0.35 + 0.65))
-                        .clamp(0.14, 1.0)
-                } else {
-                    0.12
-                };
+                let amp = eng.levels[i].clamp(0.08, 1.0);
+                let peak = eng.peaks[i].clamp(amp, 1.0);
                 let bh = area.height() * amp;
                 let bx = area.left() + (i as f32 + 0.5) * step;
                 let bar_rect = Rect::from_min_max(
                     Pos2::new(bx - bw * 0.5, area.bottom() - bh),
                     Pos2::new(bx + bw * 0.5, area.bottom()),
                 );
-                let col = if !is_playing {
+                let col = if !is_playing && eng.fade < 0.05 {
                     pal.well
                 } else if i % 3 == 0 {
-                    pal.accent
+                    accent
                 } else {
                     pal.text
                 };
                 p.rect_filled(bar_rect, CornerRadius::same(2), col);
+                if eng.fade > 0.05 {
+                    let py = area.bottom() - area.height() * peak;
+                    p.rect_filled(
+                        Rect::from_min_size(Pos2::new(bx - bw * 0.5, py - 2.0 * s), Vec2::new(bw, 2.0 * s)),
+                        CornerRadius::same(1),
+                        accent,
+                    );
+                }
             }
         }
         WidgetVisualizerLayout::MirrorWave => {
@@ -888,12 +1183,7 @@ fn render_visualizer_widget(
             let step = inner.width() / bars as f32;
             let bw = (step * 0.55).max(2.5 * s);
             for i in 0..bars {
-                let amp = if is_playing {
-                    let phase = t * 6.0 + (i as f32) * 0.45;
-                    (0.18 + 0.78 * (phase.sin() * 0.5 + 0.5)).clamp(0.14, 0.96)
-                } else {
-                    0.10
-                };
+                let amp = eng.levels[i].clamp(0.08, 0.96);
                 let bh = inner.height() * amp;
                 let bx = inner.left() + (i as f32 + 0.5) * step;
                 let bar_rect =
@@ -901,34 +1191,30 @@ fn render_visualizer_widget(
                 p.rect_filled(
                     bar_rect,
                     CornerRadius::same(2),
-                    if is_playing { pal.accent } else { pal.well },
+                    if is_playing || eng.fade > 0.05 { accent } else { pal.well },
                 );
             }
         }
         WidgetVisualizerLayout::OrbitalPulse => {
             let c = rect.center();
             let max_r = (rect.width().min(rect.height()) * 0.36).max(18.0);
-            if is_playing {
+            if is_playing || eng.fade > 0.05 {
+                let t = ui.input(|i| i.time) as f32;
                 for ring in 0..3 {
-                    let pulse = ((t * 2.2 + ring as f32 * 0.6) % 1.0).clamp(0.0, 1.0);
-                    let r = max_r * (0.35 + pulse * 0.65);
-                    let alpha = ((1.0 - pulse) * 180.0).round() as u8;
+                    let pulse = ((t * 1.4 + ring as f32 * 0.33 + eng.bass * 0.25) % 1.0).clamp(0.0, 1.0);
+                    let r = max_r * (0.32 + pulse * 0.68);
+                    let alpha = ((1.0 - pulse) * 185.0 * eng.fade).round() as u8;
                     p.circle_stroke(
                         c,
                         r,
                         Stroke::new(
                             2.0 * s,
-                            Color32::from_rgba_unmultiplied(
-                                pal.accent.r(),
-                                pal.accent.g(),
-                                pal.accent.b(),
-                                alpha,
-                            ),
+                            Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), alpha),
                         ),
                     );
                 }
-                let beat = 8.0 * s + ((t * 5.2).sin() * 0.5 + 0.5) * 4.0 * s;
-                p.circle_filled(c, beat, pal.accent);
+                let beat = 8.0 * s + eng.bass * 7.0 * s;
+                p.circle_filled(c, beat, accent);
             } else {
                 p.circle_stroke(c, max_r * 0.6, Stroke::new(1.5 * s, pal.well));
                 p.circle_filled(c, 6.0 * s, pal.muted);
@@ -940,18 +1226,13 @@ fn render_visualizer_widget(
             let step = wave_w / bars as f32;
             let bw = (step * 0.55).max(2.5 * s);
             for i in 0..bars {
-                let amp = if is_playing {
-                    let phase = t * 5.8 + (i as f32) * 0.65;
-                    (0.22 + 0.76 * (phase.sin() * 0.5 + 0.5)).clamp(0.18, 1.0)
-                } else {
-                    0.18
-                };
+                let amp = eng.levels[i * 2].clamp(0.14, 1.0);
                 let bh = inner.height() * amp;
                 let bx = inner.left() + (i as f32 + 0.5) * step;
                 p.rect_filled(
                     Rect::from_center_size(Pos2::new(bx, inner.center().y), Vec2::new(bw, bh)),
                     CornerRadius::same(2),
-                    if is_playing { pal.accent } else { pal.well },
+                    if is_playing || eng.fade > 0.05 { accent } else { pal.well },
                 );
             }
             p.text(
@@ -961,6 +1242,72 @@ fn render_visualizer_widget(
                 FontId::monospace(10.5 * s),
                 if is_playing { pal.text } else { pal.muted },
             );
+        }
+        WidgetVisualizerLayout::AuroraWave => {
+            // end4-pC Aurora-inspired layered smooth ribbon waves
+            let pts_count = 24usize;
+            let base_y = inner.bottom() - 4.0 * s;
+            let max_h = inner.height() * 0.78;
+            for layer in 0..2 {
+                let mut pts = Vec::with_capacity(pts_count + 2);
+                for i in 0..pts_count {
+                    let x = inner.left() + (i as f32 / (pts_count - 1) as f32) * inner.width();
+                    let lv = eng.levels[i];
+                    let h = (lv * max_h * if layer == 0 { 1.0 } else { 0.68 }).max(3.0 * s);
+                    pts.push(Pos2::new(x, base_y - h));
+                }
+                let wave_col = if layer == 0 {
+                    Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 160)
+                } else {
+                    Color32::from_rgba_unmultiplied(pal.text.r(), pal.text.g(), pal.text.b(), 110)
+                };
+                p.add(egui::Shape::line(pts, Stroke::new(2.5 * s, wave_col)));
+            }
+            if media.active && !media.title.is_empty() {
+                let short: String = media.title.chars().take(24).collect();
+                p.text(
+                    Pos2::new(inner.left(), inner.top() + 7.0 * s),
+                    Align2::LEFT_CENTER,
+                    short,
+                    FontId::proportional(9.5 * s),
+                    pal.muted,
+                );
+            }
+        }
+        WidgetVisualizerLayout::RingCover => {
+            // end4-pC Ring-inspired radial bars around center album art
+            let c = rect.center();
+            let art_r = (rect.width().min(rect.height()) * 0.25).max(20.0);
+            let outer_r = (rect.width().min(rect.height()) * 0.45).max(34.0);
+            let bars = 32usize;
+            for i in 0..bars {
+                let angle = (i as f32 / bars as f32) * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+                let lv = eng.levels[i % 24].clamp(0.08, 1.0);
+                let r0 = art_r + 3.0 * s;
+                let r1 = r0 + (outer_r - r0) * (0.18 + lv * 0.82);
+                let p0 = Pos2::new(c.x + angle.cos() * r0, c.y + angle.sin() * r0);
+                let p1 = Pos2::new(c.x + angle.cos() * r1, c.y + angle.sin() * r1);
+                let col = if is_playing || eng.fade > 0.05 { accent } else { pal.well };
+                p.line_segment([p0, p1], Stroke::new(2.6 * s, col));
+            }
+            let art_rect = Rect::from_center_size(c, Vec2::splat(art_r * 2.0));
+            if let Some(tid) = cover_tex {
+                p.image(
+                    tid,
+                    art_rect,
+                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+                p.circle_stroke(c, art_r, Stroke::new(1.5 * s, accent));
+            } else {
+                p.circle_filled(c, art_r, pal.well);
+                paint_icon(
+                    p,
+                    Rect::from_center_size(c, Vec2::splat(art_r * 0.9)),
+                    IconKind::MusicNote,
+                    accent,
+                );
+            }
         }
     }
 }
@@ -972,24 +1319,27 @@ fn render_calendar_widget(
     config: &Config,
     pal: &WidgetPalette,
     hovered: bool,
+    drag_armed: bool,
 ) {
     let radius = CornerRadius::same((18.0 * s).round().clamp(10.0, 26.0) as u8);
-    let p = ui.painter();
-    paint_widget_surface(p, rect, radius, config, pal, hovered);
+    paint_widget_surface(ui.painter(), rect, radius, config, pal, hovered, drag_armed);
     let inner = rect.shrink2(Vec2::new(14.0 * s, 10.0 * s));
     let today = chrono::Local::now().date_naive();
 
-    let effective_layout = if config.widget_calendar_show_all_dates
-        && config.widget_calendar_layout == WidgetCalendarLayout::TodaySplit
-    {
-        // When show_all_dates is explicitly toggled on, keep TodaySplit crisp or use MonthGrid if selected
-        config.widget_calendar_layout
+    let shift_id = egui::Id::unique("liebert_widget_calendar_month_shift");
+    let mut month_shift: i32 = ui.ctx().data(|d| d.get_temp(shift_id)).unwrap_or(0);
+    let viewing_date = if month_shift == 0 {
+        today
     } else {
-        config.widget_calendar_layout
+        let total_months = today.year() * 12 + (today.month() as i32 - 1) + month_shift;
+        let y = total_months.div_euclid(12);
+        let m = (total_months.rem_euclid(12) + 1) as u32;
+        NaiveDate::from_ymd_opt(y, m, 1).unwrap_or(today)
     };
 
-    match effective_layout {
+    match config.widget_calendar_layout {
         WidgetCalendarLayout::TodaySplit => {
+            let p = ui.painter();
             p.text(
                 Pos2::new(inner.left(), inner.center().y - 14.0 * s),
                 Align2::LEFT_CENTER,
@@ -1030,16 +1380,54 @@ fn render_calendar_widget(
             );
         }
         WidgetCalendarLayout::MonthGrid => {
+            // end4-pC CalendarWidget header: <  Month Year  >
+            let hdr_rect = Rect::from_min_size(inner.min, Vec2::new(inner.width(), 18.0 * s));
+            let prev_rect = Rect::from_min_size(hdr_rect.min, Vec2::splat(18.0 * s));
+            let next_rect = Rect::from_min_size(
+                Pos2::new(hdr_rect.right() - 18.0 * s, hdr_rect.top()),
+                Vec2::splat(18.0 * s),
+            );
+            let title_rect = Rect::from_min_max(
+                Pos2::new(prev_rect.right() + 2.0, hdr_rect.top()),
+                Pos2::new(next_rect.left() - 2.0, hdr_rect.bottom()),
+            );
+            let prev_r = ui.interact(prev_rect, ui.scope_id().with("cal_prev"), Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand);
+            let next_r = ui.interact(next_rect, ui.scope_id().with("cal_next"), Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand);
+            let title_r = ui.interact(title_rect, ui.scope_id().with("cal_today"), Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand);
+            if prev_r.clicked() {
+                month_shift -= 1;
+                ui.ctx().data_mut(|d| d.insert_temp(shift_id, month_shift));
+            }
+            if next_r.clicked() {
+                month_shift += 1;
+                ui.ctx().data_mut(|d| d.insert_temp(shift_id, month_shift));
+            }
+            if title_r.clicked() {
+                month_shift = 0;
+                ui.ctx().data_mut(|d| d.insert_temp(shift_id, month_shift));
+            }
+            let p = ui.painter();
+            if prev_r.hovered() {
+                p.rect_filled(prev_rect, CornerRadius::same(5), pal.well);
+            }
+            if next_r.hovered() {
+                p.rect_filled(next_rect, CornerRadius::same(5), pal.well);
+            }
+            p.text(prev_rect.center(), Align2::CENTER_CENTER, "<", FontId::monospace(11.0 * s), pal.muted);
+            p.text(next_rect.center(), Align2::CENTER_CENTER, ">", FontId::monospace(11.0 * s), pal.muted);
             p.text(
-                Pos2::new(inner.center().x, inner.top() + 8.0 * s),
+                title_rect.center(),
                 Align2::CENTER_CENTER,
-                today.format("%B %Y").to_string(),
+                viewing_date.format("%B %Y").to_string(),
                 FontId::proportional(12.0 * s),
-                pal.text,
+                if month_shift == 0 { pal.text } else { pal.accent },
             );
             const HEADERS: [&str; 7] = ["M", "T", "W", "T", "F", "S", "S"];
             let col_w = inner.width() / 7.0;
-            let top_y = inner.top() + 26.0 * s;
+            let top_y = inner.top() + 28.0 * s;
             for (c, h) in HEADERS.iter().enumerate() {
                 p.text(
                     Pos2::new(inner.left() + (c as f32 + 0.5) * col_w, top_y),
@@ -1049,12 +1437,12 @@ fn render_calendar_widget(
                     pal.muted,
                 );
             }
-            let first = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap_or(today);
+            let first =
+                NaiveDate::from_ymd_opt(viewing_date.year(), viewing_date.month(), 1).unwrap_or(today);
             let start_col = first.weekday().num_days_from_monday() as i64;
-            let days_in_month = days_in_month_of(today.year(), today.month()) as i64;
+            let days_in_month = days_in_month_of(viewing_date.year(), viewing_date.month()) as i64;
             let row_h = ((inner.bottom() - top_y - 14.0 * s) / 6.0).max(16.0 * s);
 
-            // Render full 42-cell calendar grid when show_all_dates is true, or current month only
             for cell_idx in 0..42i64 {
                 let day_offset = cell_idx - start_col;
                 let in_month = day_offset >= 0 && day_offset < days_in_month;
@@ -1091,6 +1479,7 @@ fn render_calendar_widget(
             }
         }
         WidgetCalendarLayout::AgendaCompact => {
+            let p = ui.painter();
             p.text(
                 Pos2::new(inner.left(), inner.top() + 10.0 * s),
                 Align2::LEFT_CENTER,
@@ -1118,6 +1507,7 @@ fn render_calendar_widget(
             }
         }
         WidgetCalendarLayout::WeekStrip => {
+            let p = ui.painter();
             p.text(
                 Pos2::new(inner.left(), inner.top() + 8.0 * s),
                 Align2::LEFT_CENTER,
@@ -1177,6 +1567,11 @@ fn days_in_month_of(year: i32, month: u32) -> u32 {
     next.and_then(|d| d.pred_opt()).map_or(30, |d| d.day())
 }
 
+fn format_mm_ss(ms: u64) -> String {
+    let total_secs = ms / 1000;
+    format!("{:02}:{:02}", total_secs / 60, total_secs % 60)
+}
+
 fn render_lyric_widget(
     ui: &mut egui::Ui,
     rect: Rect,
@@ -1184,14 +1579,38 @@ fn render_lyric_widget(
     config: &Config,
     pal: &WidgetPalette,
     hovered: bool,
+    drag_armed: bool,
 ) {
     let radius = CornerRadius::same(match config.widget_lyric_layout {
         WidgetLyricLayout::MinimalBar => (rect.height() * 0.5).round().clamp(10.0, 24.0) as u8,
         _ => (18.0 * s).round().clamp(10.0, 26.0) as u8,
     });
-    let p = ui.painter();
-    paint_widget_surface(p, rect, radius, config, pal, hovered);
     let media = read_shared_widget_media();
+    // Ensure CJK / Thai / Emoji / Symbol fallback fonts are loaded in this widget context
+    for txt in [
+        media.title.as_str(),
+        media.artist.as_str(),
+        media.prev_line.as_str(),
+        media.current_line.as_str(),
+        media.next_line.as_str(),
+    ] {
+        crate::ui::fonts::ensure_fallback_fonts_for_text(ui.ctx(), txt);
+    }
+
+    let accent = media
+        .album_color
+        .map(|[r, g, b]| Color32::from_rgb(r, g, b))
+        .unwrap_or(pal.accent);
+    let cover_tex = load_shared_cover_texture(ui.ctx(), "widget_lyric", &media);
+
+    let p = ui.painter();
+    paint_widget_surface(p, rect, radius, config, pal, hovered, drag_armed);
+    // Subtle atmospheric album-color tint strip matching the Island Lyric tab
+    if media.active && config.desktop_clock_show_background {
+        let tint = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 26);
+        p.rect_filled(rect, radius, tint);
+    }
+
     let inner = rect.shrink2(Vec2::new(14.0 * s, 10.0 * s));
 
     let cur_line = if !media.current_line.is_empty() {
@@ -1211,69 +1630,152 @@ fn render_lyric_widget(
 
     match config.widget_lyric_layout {
         WidgetLyricLayout::KaraokeStage => {
-            let hdr = if !media.title.is_empty() {
-                format!("{} — {}", media.title, media.artist)
+            // Lyric-tab style: album art + track header on top, prev/current/next lyrics, bottom progress bar
+            let art_sz = 26.0 * s;
+            let art_rect = Rect::from_min_size(inner.min, Vec2::splat(art_sz));
+            if let Some(tid) = cover_tex {
+                p.image(
+                    tid,
+                    art_rect,
+                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                    Color32::WHITE,
+                );
             } else {
+                p.rect_filled(art_rect, CornerRadius::same(6), pal.well);
+                paint_icon(
+                    p,
+                    Rect::from_center_size(art_rect.center(), Vec2::splat(13.0 * s)),
+                    IconKind::MusicNote,
+                    accent,
+                );
+            }
+            let hdr_x = art_rect.right() + 8.0 * s;
+            let title_short: String = if media.title.is_empty() {
                 "Lyrics".to_owned()
+            } else {
+                media.title.chars().take(24).collect()
             };
-            let hdr_short: String = hdr.chars().take(36).collect();
+            let artist_short: String = media.artist.chars().take(24).collect();
             p.text(
-                Pos2::new(inner.left(), inner.top() + 8.0 * s),
+                Pos2::new(hdr_x, art_rect.top() + 7.0 * s),
                 Align2::LEFT_CENTER,
-                hdr_short,
-                FontId::proportional(9.5 * s),
-                pal.muted,
+                title_short,
+                FontId::proportional(10.5 * s),
+                pal.text,
             );
-            let main_short: String = cur_line.chars().take(34).collect();
+            if !artist_short.is_empty() {
+                p.text(
+                    Pos2::new(hdr_x, art_rect.top() + 19.5 * s),
+                    Align2::LEFT_CENTER,
+                    artist_short,
+                    FontId::proportional(9.0 * s),
+                    pal.muted,
+                );
+            }
+
+            let center_x = inner.center().x;
+            if !media.prev_line.is_empty() {
+                let prev_short: String = media.prev_line.chars().take(34).collect();
+                p.text(
+                    Pos2::new(center_x, art_rect.bottom() + 9.0 * s),
+                    Align2::CENTER_CENTER,
+                    prev_short,
+                    FontId::proportional(9.5 * s),
+                    Color32::from_rgba_unmultiplied(pal.muted.r(), pal.muted.g(), pal.muted.b(), 150),
+                );
+            }
+            let main_short: String = cur_line.chars().take(32).collect();
             p.text(
-                Pos2::new(inner.center().x, inner.center().y - 2.0 * s),
+                Pos2::new(center_x, inner.center().y + 6.0 * s),
                 Align2::CENTER_CENTER,
                 main_short,
-                FontId::proportional(14.0 * s),
-                pal.accent,
+                crate::ui::fonts::lyrics_bold_font(13.5 * s),
+                if media.playing { accent } else { pal.text },
             );
-            let next_short: String = sub_line.chars().take(38).collect();
+            let next_short: String = sub_line.chars().take(36).collect();
             p.text(
-                Pos2::new(inner.center().x, inner.center().y + 18.0 * s),
+                Pos2::new(center_x, inner.bottom() - 21.0 * s),
                 Align2::CENTER_CENTER,
                 next_short,
-                FontId::proportional(10.5 * s),
+                FontId::proportional(10.0 * s),
                 pal.muted,
             );
-            // Playback progress bar at bottom
+
+            // Bottom scrubber + tabular timestamps
             let frac = if media.duration_ms > 0 {
                 (media.position_ms as f32 / media.duration_ms as f32).clamp(0.0, 1.0)
             } else {
                 0.0
             };
-            let track = Rect::from_min_size(
-                Pos2::new(inner.left(), inner.bottom() - 4.0 * s),
-                Vec2::new(inner.width(), 3.0 * s),
+            let pos_lbl = format_mm_ss(media.position_ms);
+            let dur_lbl = format_mm_ss(media.duration_ms);
+            let bar_y = inner.bottom() - 4.0 * s;
+            let bar_left = inner.left() + 34.0 * s;
+            let bar_right = inner.right() - 34.0 * s;
+            p.text(
+                Pos2::new(inner.left(), bar_y),
+                Align2::LEFT_CENTER,
+                pos_lbl,
+                FontId::monospace(8.5 * s),
+                pal.muted,
+            );
+            p.text(
+                Pos2::new(inner.right(), bar_y),
+                Align2::RIGHT_CENTER,
+                dur_lbl,
+                FontId::monospace(8.5 * s),
+                pal.muted,
+            );
+            let track = Rect::from_min_max(
+                Pos2::new(bar_left, bar_y - 1.5 * s),
+                Pos2::new(bar_right.max(bar_left + 20.0), bar_y + 1.5 * s),
             );
             p.rect_filled(track, CornerRadius::same(2), pal.well);
             if frac > 0.0 {
                 p.rect_filled(
                     Rect::from_min_size(track.min, Vec2::new(track.width() * frac, track.height())),
                     CornerRadius::same(2),
-                    pal.accent,
+                    accent,
                 );
             }
         }
         WidgetLyricLayout::DualLine => {
-            let main_short: String = cur_line.chars().take(32).collect();
-            let next_short: String = sub_line.chars().take(36).collect();
+            let art_sz = 34.0 * s;
+            let art_rect = Rect::from_center_size(
+                Pos2::new(inner.left() + art_sz * 0.5, inner.center().y),
+                Vec2::splat(art_sz),
+            );
+            if let Some(tid) = cover_tex {
+                p.image(
+                    tid,
+                    art_rect,
+                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+            } else {
+                p.rect_filled(art_rect, CornerRadius::same(8), pal.well);
+                paint_icon(
+                    p,
+                    Rect::from_center_size(art_rect.center(), Vec2::splat(16.0 * s)),
+                    IconKind::MusicNote,
+                    accent,
+                );
+            }
+            let tx = art_rect.right() + 10.0 * s;
+            let main_short: String = cur_line.chars().take(28).collect();
+            let next_short: String = sub_line.chars().take(32).collect();
             p.text(
-                Pos2::new(inner.left(), inner.center().y - 10.0 * s),
+                Pos2::new(tx, inner.center().y - 10.0 * s),
                 Align2::LEFT_CENTER,
                 main_short,
-                FontId::proportional(13.0 * s),
+                crate::ui::fonts::lyrics_bold_font(12.5 * s),
                 pal.text,
             );
             p.text(
-                Pos2::new(inner.left(), inner.center().y + 12.0 * s),
+                Pos2::new(tx, inner.center().y + 11.0 * s),
                 Align2::LEFT_CENTER,
                 next_short,
-                FontId::proportional(10.5 * s),
+                FontId::proportional(10.0 * s),
                 pal.muted,
             );
         }
@@ -1285,14 +1787,14 @@ fn render_lyric_widget(
                     Vec2::splat(13.0 * s),
                 ),
                 IconKind::MusicNote,
-                pal.accent,
+                accent,
             );
             let main_short: String = cur_line.chars().take(30).collect();
             p.text(
                 Pos2::new(inner.left() + 22.0 * s, inner.center().y),
                 Align2::LEFT_CENTER,
                 main_short,
-                FontId::proportional(12.0 * s),
+                crate::ui::fonts::lyrics_bold_font(12.0 * s),
                 pal.text,
             );
         }
@@ -1303,7 +1805,7 @@ fn render_lyric_widget(
                 Align2::CENTER_CENTER,
                 main_short,
                 FontId::proportional(11.5 * s),
-                if media.playing { pal.accent } else { pal.muted },
+                if media.playing { accent } else { pal.muted },
             );
         }
     }
@@ -1316,125 +1818,274 @@ fn render_controls_widget(
     config: &Config,
     pal: &WidgetPalette,
     hovered: bool,
+    drag_armed: bool,
 ) {
-    let radius = CornerRadius::same((18.0 * s).round().clamp(10.0, 26.0) as u8);
-    paint_widget_surface(ui.painter(), rect, radius, config, pal, hovered);
+    let radius = CornerRadius::same((20.0 * s).round().clamp(12.0, 28.0) as u8);
+    paint_widget_surface(ui.painter(), rect, radius, config, pal, hovered, drag_armed);
     let snap = read_shared_snapshot();
     let inner = rect.shrink2(Vec2::new(12.0 * s, 10.0 * s));
+    let active_popup = get_active_control_popup();
 
-    ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
-        ui.set_clip_rect(inner);
+    let main_h = match config.widget_controls_layout {
+        WidgetControlsLayout::ControlDeck => 136.0 * s,
+        WidgetControlsLayout::CompactToggles => 54.0 * s,
+        WidgetControlsLayout::SliderFocus => 108.0 * s,
+        WidgetControlsLayout::MinimalBar => 34.0 * s,
+    };
+    let main_rect = Rect::from_min_size(inner.min, Vec2::new(inner.width(), main_h.min(inner.height())));
+
+    ui.scope_builder(egui::UiBuilder::new().max_rect(main_rect), |ui| {
+        ui.set_clip_rect(main_rect);
         match config.widget_controls_layout {
             WidgetControlsLayout::ControlDeck => {
-                let btn_w = (inner.width() - 6.0 * s) * 0.5;
-                let btn_h = 30.0 * s;
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0 * s;
-                    if widget_toggle_tile(
-                        ui,
-                        Vec2::new(btn_w, btn_h),
+                // macOS / iOS Control Center layout:
+                // Left: 2x2 Connectivity squircle cluster (Wi-Fi, Bluetooth, Audio, Night Light)
+                // Right: Volume & Brightness tactile capsule sliders + quick status
+                let col_gap = 8.0 * s;
+                let left_w = (main_rect.width() - col_gap) * 0.48;
+                let right_w = main_rect.width() - col_gap - left_w;
+                let left_rect = Rect::from_min_size(main_rect.min, Vec2::new(left_w, main_rect.height()));
+                let right_rect = Rect::from_min_size(
+                    Pos2::new(left_rect.right() + col_gap, main_rect.top()),
+                    Vec2::new(right_w, main_rect.height()),
+                );
+
+                // Connectivity squircle well
+                ui.painter()
+                    .rect_filled(left_rect, CornerRadius::same(14), pal.well);
+                let cell_w = (left_rect.width() - 16.0 * s) * 0.5;
+                let cell_h = (left_rect.height() - 16.0 * s) * 0.5;
+                let ios_blue = Color32::from_rgb(10, 132, 255);
+                let cc_items = [
+                    (
                         "Wi-Fi",
                         IconKind::Wifi,
                         snap.wifi_enabled,
-                        pal,
-                        s,
-                    ) {
-                        dispatch_widget_control(ControlsCommand::ToggleWifi);
-                    }
-                    if widget_toggle_tile(
-                        ui,
-                        Vec2::new(btn_w, btn_h),
-                        "Bluetooth",
+                        ios_blue,
+                        ControlsCommand::ToggleWifi,
+                        Some(ControlPopupKind::Wifi),
+                    ),
+                    (
+                        "BT",
                         IconKind::Bluetooth,
                         snap.bt_enabled,
-                        pal,
-                        s,
-                    ) {
-                        dispatch_widget_control(ControlsCommand::ToggleBluetooth);
-                    }
-                });
-                ui.add_space(5.0 * s);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0 * s;
-                    if widget_toggle_tile(
-                        ui,
-                        Vec2::new(btn_w, btn_h),
+                        ios_blue,
+                        ControlsCommand::ToggleBluetooth,
+                        Some(ControlPopupKind::Bluetooth),
+                    ),
+                    (
                         if snap.muted { "Muted" } else { "Audio" },
                         IconKind::Volume,
                         !snap.muted,
-                        pal,
-                        s,
-                    ) {
-                        dispatch_widget_control(ControlsCommand::ToggleMute);
-                    }
-                    if widget_toggle_tile(
-                        ui,
-                        Vec2::new(btn_w, btn_h),
-                        "Night Light",
+                        pal.accent,
+                        ControlsCommand::ToggleMute,
+                        Some(ControlPopupKind::Audio),
+                    ),
+                    (
+                        "Night",
                         IconKind::Moon,
                         snap.night_light_enabled,
-                        pal,
-                        s,
-                    ) {
-                        dispatch_widget_control(ControlsCommand::ToggleNightLight);
-                    }
-                });
-                ui.add_space(6.0 * s);
-                if let Some(v) = widget_slider_bar(ui, "VOL", snap.volume_pct, pal, s) {
-                    dispatch_widget_control(ControlsCommand::SetVolume(v));
-                }
-                ui.add_space(4.0 * s);
-                if let Some(b) =
-                    widget_slider_bar(ui, "BRI", snap.brightness_pct.unwrap_or(100), pal, s)
+                        Color32::from_rgb(245, 166, 35),
+                        ControlsCommand::ToggleNightLight,
+                        None,
+                    ),
+                ];
+
+                for (idx, (lbl, icon, active, active_col, cmd, popup_kind)) in
+                    cc_items.into_iter().enumerate()
                 {
-                    dispatch_widget_control(ControlsCommand::SetBrightness(b));
+                    let col = (idx % 2) as f32;
+                    let row = (idx / 2) as f32;
+                    let cx = left_rect.left() + 6.0 * s + col * (cell_w + 4.0 * s);
+                    let cy = left_rect.top() + 6.0 * s + row * (cell_h + 4.0 * s);
+                    let tile_rect = Rect::from_min_size(Pos2::new(cx, cy), Vec2::new(cell_w, cell_h));
+                    let circle_r = (cell_h.min(cell_w) * 0.34).max(12.0 * s);
+                    let circle_center = Pos2::new(tile_rect.center().x, tile_rect.top() + circle_r + 2.0 * s);
+                    let resp = ui
+                        .interact(
+                            tile_rect,
+                            ui.scope_id().with(("cc_tile", idx)),
+                            Sense::click(),
+                        )
+                        .on_hover_cursor(CursorIcon::PointingHand);
+                    let c_fill = if active {
+                        active_col
+                    } else if resp.hovered() {
+                        pal.sheen
+                    } else {
+                        Color32::from_rgba_unmultiplied(pal.text.r(), pal.text.g(), pal.text.b(), 26)
+                    };
+                    let icon_fg = if active { Color32::WHITE } else { pal.text };
+                    ui.painter().circle_filled(circle_center, circle_r, c_fill);
+                    paint_icon(
+                        ui.painter(),
+                        Rect::from_center_size(circle_center, Vec2::splat(circle_r * 0.95)),
+                        icon,
+                        icon_fg,
+                    );
+                    let lbl_txt = if popup_kind.is_some() {
+                        format!("{lbl} ▾")
+                    } else {
+                        lbl.to_owned()
+                    };
+                    ui.painter().text(
+                        Pos2::new(tile_rect.center().x, tile_rect.bottom() - 6.0 * s),
+                        Align2::CENTER_CENTER,
+                        lbl_txt,
+                        FontId::proportional(8.8 * s),
+                        if active { pal.text } else { pal.muted },
+                    );
+                    if resp.clicked() {
+                        if let Some(pk) = popup_kind {
+                            if active_popup == Some(pk) {
+                                set_active_control_popup(None);
+                            } else {
+                                set_active_control_popup(Some(pk));
+                                match pk {
+                                    ControlPopupKind::Wifi => {
+                                        dispatch_widget_control(ControlsCommand::RefreshWifi)
+                                    }
+                                    ControlPopupKind::Bluetooth => {
+                                        dispatch_widget_control(ControlsCommand::RefreshBluetooth)
+                                    }
+                                    ControlPopupKind::Audio => {}
+                                }
+                            }
+                        } else {
+                            dispatch_widget_control(cmd);
+                        }
+                    } else if resp.secondary_clicked() {
+                        dispatch_widget_control(cmd);
+                    }
                 }
+
+                // Right column: macOS Control Center capsule sliders (Volume + Brightness)
+                ui.scope_builder(egui::UiBuilder::new().max_rect(right_rect), |ui| {
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 6.0 * s;
+                        if let Some(v) = cc_capsule_slider(
+                            ui,
+                            "Volume",
+                            IconKind::Volume,
+                            snap.volume_pct,
+                            pal,
+                            s,
+                        ) {
+                            dispatch_widget_control(ControlsCommand::SetVolume(v));
+                        }
+                        if let Some(b) = cc_capsule_slider(
+                            ui,
+                            "Display",
+                            IconKind::Sun,
+                            snap.brightness_pct.unwrap_or(100),
+                            pal,
+                            s,
+                        ) {
+                            dispatch_widget_control(ControlsCommand::SetBrightness(b));
+                        }
+                        // Quick Mute + Night Light pill row at bottom-right
+                        let btn_w = (right_rect.width() - 6.0 * s) * 0.5;
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0 * s;
+                            if widget_toggle_tile(
+                                ui,
+                                Vec2::new(btn_w, 28.0 * s),
+                                if snap.muted { "Muted" } else { "Mute" },
+                                IconKind::Volume,
+                                snap.muted,
+                                pal,
+                                s,
+                            ) {
+                                dispatch_widget_control(ControlsCommand::ToggleMute);
+                            }
+                            if widget_toggle_tile(
+                                ui,
+                                Vec2::new(btn_w, 28.0 * s),
+                                "Sound ▾",
+                                IconKind::Headphones,
+                                active_popup == Some(ControlPopupKind::Audio),
+                                pal,
+                                s,
+                            ) {
+                                let next = if active_popup == Some(ControlPopupKind::Audio) {
+                                    None
+                                } else {
+                                    Some(ControlPopupKind::Audio)
+                                };
+                                set_active_control_popup(next);
+                            }
+                        });
+                    });
+                });
             }
             WidgetControlsLayout::CompactToggles => {
-                let btn_w = (inner.width() - 18.0 * s) / 4.0;
-                let btn_h = inner.height();
+                let btn_w = (main_rect.width() - 18.0 * s) / 4.0;
+                let btn_h = main_rect.height();
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0 * s;
-                    for (lbl, icon, active, cmd) in [
-                        ("Wi-Fi", IconKind::Wifi, snap.wifi_enabled, ControlsCommand::ToggleWifi),
+                    for (lbl, icon, active, cmd, pk) in [
+                        (
+                            "Wi-Fi",
+                            IconKind::Wifi,
+                            snap.wifi_enabled,
+                            ControlsCommand::ToggleWifi,
+                            Some(ControlPopupKind::Wifi),
+                        ),
                         (
                             "BT",
                             IconKind::Bluetooth,
                             snap.bt_enabled,
                             ControlsCommand::ToggleBluetooth,
+                            Some(ControlPopupKind::Bluetooth),
                         ),
                         (
                             "Audio",
                             IconKind::Volume,
                             !snap.muted,
                             ControlsCommand::ToggleMute,
+                            Some(ControlPopupKind::Audio),
                         ),
                         (
                             "Night",
                             IconKind::Moon,
                             snap.night_light_enabled,
                             ControlsCommand::ToggleNightLight,
+                            None,
                         ),
                     ] {
                         if widget_toggle_tile(ui, Vec2::new(btn_w, btn_h), lbl, icon, active, pal, s)
                         {
-                            dispatch_widget_control(cmd);
+                            if let Some(pkind) = pk {
+                                let next = if active_popup == Some(pkind) {
+                                    None
+                                } else {
+                                    Some(pkind)
+                                };
+                                set_active_control_popup(next);
+                            } else {
+                                dispatch_widget_control(cmd);
+                            }
                         }
                     }
                 });
             }
             WidgetControlsLayout::SliderFocus => {
-                if let Some(v) = widget_slider_bar(ui, "Volume", snap.volume_pct, pal, s) {
+                if let Some(v) = cc_capsule_slider(ui, "Volume", IconKind::Volume, snap.volume_pct, pal, s) {
                     dispatch_widget_control(ControlsCommand::SetVolume(v));
                 }
                 ui.add_space(6.0 * s);
-                if let Some(b) =
-                    widget_slider_bar(ui, "Bright", snap.brightness_pct.unwrap_or(100), pal, s)
-                {
+                if let Some(b) = cc_capsule_slider(
+                    ui,
+                    "Bright",
+                    IconKind::Sun,
+                    snap.brightness_pct.unwrap_or(100),
+                    pal,
+                    s,
+                ) {
                     dispatch_widget_control(ControlsCommand::SetBrightness(b));
                 }
                 ui.add_space(6.0 * s);
-                let btn_w = (inner.width() - 6.0 * s) * 0.5;
+                let btn_w = (main_rect.width() - 6.0 * s) * 0.5;
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0 * s;
                     if widget_toggle_tile(
@@ -1451,49 +2102,312 @@ fn render_controls_widget(
                     if widget_toggle_tile(
                         ui,
                         Vec2::new(btn_w, 26.0 * s),
-                        "Wi-Fi",
+                        "Wi-Fi ▾",
                         IconKind::Wifi,
                         snap.wifi_enabled,
                         pal,
                         s,
                     ) {
-                        dispatch_widget_control(ControlsCommand::ToggleWifi);
+                        let next = if active_popup == Some(ControlPopupKind::Wifi) {
+                            None
+                        } else {
+                            Some(ControlPopupKind::Wifi)
+                        };
+                        set_active_control_popup(next);
                     }
                 });
             }
             WidgetControlsLayout::MinimalBar => {
-                let btn_w = (inner.width() - 18.0 * s) / 4.0;
+                let btn_w = (main_rect.width() - 18.0 * s) / 4.0;
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0 * s;
-                    for (icon, active, cmd) in [
-                        (IconKind::Wifi, snap.wifi_enabled, ControlsCommand::ToggleWifi),
+                    for (icon, active, cmd, pk) in [
+                        (
+                            IconKind::Wifi,
+                            snap.wifi_enabled,
+                            ControlsCommand::ToggleWifi,
+                            Some(ControlPopupKind::Wifi),
+                        ),
                         (
                             IconKind::Bluetooth,
                             snap.bt_enabled,
                             ControlsCommand::ToggleBluetooth,
+                            Some(ControlPopupKind::Bluetooth),
                         ),
-                        (IconKind::Volume, !snap.muted, ControlsCommand::ToggleMute),
+                        (
+                            IconKind::Volume,
+                            !snap.muted,
+                            ControlsCommand::ToggleMute,
+                            Some(ControlPopupKind::Audio),
+                        ),
                         (
                             IconKind::Moon,
                             snap.night_light_enabled,
                             ControlsCommand::ToggleNightLight,
+                            None,
                         ),
                     ] {
                         if widget_icon_only_tile(
                             ui,
-                            Vec2::new(btn_w, inner.height()),
+                            Vec2::new(btn_w, main_rect.height()),
                             icon,
                             active,
                             pal,
                             s,
                         ) {
-                            dispatch_widget_control(cmd);
+                            if let Some(pkind) = pk {
+                                let next = if active_popup == Some(pkind) {
+                                    None
+                                } else {
+                                    Some(pkind)
+                                };
+                                set_active_control_popup(next);
+                            } else {
+                                dispatch_widget_control(cmd);
+                            }
                         }
                     }
                 });
             }
         }
     });
+
+    // Interactive Control Center Popup Drawer (Wi-Fi / Bluetooth / Sound Output)
+    if let Some(popup_kind) = active_popup {
+        let popup_rect = Rect::from_min_max(
+            Pos2::new(inner.left(), main_rect.bottom() + 8.0 * s),
+            inner.max,
+        );
+        if popup_rect.height() > 24.0 {
+            ui.painter()
+                .rect_filled(popup_rect, CornerRadius::same(14), pal.well);
+            let p_inner = popup_rect.shrink2(Vec2::new(10.0 * s, 8.0 * s));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(p_inner), |ui| {
+                ui.set_clip_rect(p_inner);
+                let (title, master_on, master_cmd) = match popup_kind {
+                    ControlPopupKind::Wifi => ("Wi-Fi", snap.wifi_enabled, ControlsCommand::ToggleWifi),
+                    ControlPopupKind::Bluetooth => {
+                        ("Bluetooth", snap.bt_enabled, ControlsCommand::ToggleBluetooth)
+                    }
+                    ControlPopupKind::Audio => ("Sound Output", !snap.muted, ControlsCommand::ToggleMute),
+                };
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(title)
+                            .size(11.5 * s)
+                            .strong()
+                            .color(pal.text),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let close_r = ui
+                            .add(
+                                egui::Button::new(
+                                    egui::RichText::new("×").size(12.0 * s).color(pal.muted),
+                                )
+                                .frame(false),
+                            )
+                            .on_hover_cursor(CursorIcon::PointingHand);
+                        if close_r.clicked() {
+                            set_active_control_popup(None);
+                        }
+                        let toggle_lbl = if master_on { "ON" } else { "OFF" };
+                        let toggle_col = if master_on {
+                            Color32::from_rgb(48, 209, 88)
+                        } else {
+                            pal.muted
+                        };
+                        let tog_r = ui
+                            .add(
+                                egui::Button::new(
+                                    egui::RichText::new(toggle_lbl)
+                                        .size(9.5 * s)
+                                        .strong()
+                                        .color(toggle_col),
+                                )
+                                .fill(Color32::from_rgba_unmultiplied(
+                                    toggle_col.r(),
+                                    toggle_col.g(),
+                                    toggle_col.b(),
+                                    32,
+                                ))
+                                .corner_radius(CornerRadius::same(8)),
+                            )
+                            .on_hover_cursor(CursorIcon::PointingHand);
+                        if tog_r.clicked() {
+                            dispatch_widget_control(master_cmd);
+                        }
+                    });
+                });
+                ui.add_space(4.0 * s);
+                egui::ScrollArea::vertical()
+                    .id_salt(("cc_popup_scroll", title))
+                    .max_height((p_inner.height() - 26.0 * s).max(20.0))
+                    .show(ui, |ui| match popup_kind {
+                        ControlPopupKind::Wifi => {
+                            if snap.wifi_networks.is_empty() {
+                                ui.label(
+                                    egui::RichText::new("Scanning Wi-Fi networks...")
+                                        .size(10.0 * s)
+                                        .color(pal.muted),
+                                );
+                            } else {
+                                for net in snap.wifi_networks.iter().take(6) {
+                                    let label = if net.connected {
+                                        format!("● {} ({}%)", net.ssid, net.signal)
+                                    } else {
+                                        format!("○ {} ({}%)", net.ssid, net.signal)
+                                    };
+                                    if popup_list_row(ui, &label, net.connected, pal, s) {
+                                        if net.connected {
+                                            dispatch_widget_control(ControlsCommand::DisconnectWifi(
+                                                net.ssid.clone(),
+                                            ));
+                                        } else {
+                                            dispatch_widget_control(ControlsCommand::ConnectWifi(
+                                                net.clone(),
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        ControlPopupKind::Bluetooth => {
+                            if snap.bt_devices.is_empty() {
+                                ui.label(
+                                    egui::RichText::new("No Bluetooth devices found")
+                                        .size(10.0 * s)
+                                        .color(pal.muted),
+                                );
+                            } else {
+                                for dev in snap.bt_devices.iter().take(6) {
+                                    let label = if dev.connected {
+                                        format!("● {}", dev.name)
+                                    } else {
+                                        format!("○ {}", dev.name)
+                                    };
+                                    if popup_list_row(ui, &label, dev.connected, pal, s) {
+                                        let cmd = if dev.connected {
+                                            ControlsCommand::DisconnectBluetooth(dev.id.clone())
+                                        } else {
+                                            ControlsCommand::ConnectBluetooth(dev.id.clone())
+                                        };
+                                        dispatch_widget_control(cmd);
+                                    }
+                                }
+                            }
+                        }
+                        ControlPopupKind::Audio => {
+                            if snap.audio_outputs.is_empty() {
+                                ui.label(
+                                    egui::RichText::new("No audio output devices")
+                                        .size(10.0 * s)
+                                        .color(pal.muted),
+                                );
+                            } else {
+                                for sink in snap.audio_outputs.iter().take(6) {
+                                    let label = if sink.is_default {
+                                        format!("● {}", sink.name)
+                                    } else {
+                                        format!("○ {}", sink.name)
+                                    };
+                                    if popup_list_row(ui, &label, sink.is_default, pal, s) {
+                                        dispatch_widget_control(ControlsCommand::SelectAudioOutput(
+                                            sink.id.clone(),
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    });
+            });
+        }
+    }
+}
+
+fn popup_list_row(
+    ui: &mut egui::Ui,
+    label: &str,
+    active: bool,
+    pal: &WidgetPalette,
+    s: f32,
+) -> bool {
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 22.0 * s), Sense::click());
+    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+    if active {
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(7),
+            Color32::from_rgba_unmultiplied(pal.accent.r(), pal.accent.g(), pal.accent.b(), 44),
+        );
+    } else if resp.hovered() {
+        ui.painter().rect_filled(rect, CornerRadius::same(7), pal.sheen);
+    }
+    let short: String = label.chars().take(28).collect();
+    ui.painter().text(
+        Pos2::new(rect.left() + 8.0 * s, rect.center().y),
+        Align2::LEFT_CENTER,
+        short,
+        FontId::proportional(10.0 * s),
+        if active { pal.accent } else { pal.text },
+    );
+    resp.clicked()
+}
+
+fn cc_capsule_slider(
+    ui: &mut egui::Ui,
+    label: &str,
+    icon: IconKind,
+    pct: u8,
+    pal: &WidgetPalette,
+    s: f32,
+) -> Option<u8> {
+    let w = ui.available_width();
+    let h = 36.0 * s;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click_and_drag());
+    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+    let r = (h * 0.42).round().clamp(8.0, 16.0) as u8;
+    ui.painter().rect_filled(rect, CornerRadius::same(r), pal.well);
+    let frac = (pct as f32 / 100.0).clamp(0.0, 1.0);
+    let fill_w = (rect.width() * frac).max(h * 0.85);
+    let fill_rect = Rect::from_min_size(rect.min, Vec2::new(fill_w.min(rect.width()), rect.height()));
+    let fill_col = if pal.is_light {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 220)
+    } else {
+        Color32::from_rgba_unmultiplied(242, 245, 252, 210)
+    };
+    ui.painter().rect_filled(fill_rect, CornerRadius::same(r), fill_col);
+    let fg_on_fill = Color32::from_rgb(20, 24, 34);
+    paint_icon(
+        ui.painter(),
+        Rect::from_center_size(
+            Pos2::new(rect.left() + 14.0 * s, rect.center().y),
+            Vec2::splat(13.0 * s),
+        ),
+        icon,
+        fg_on_fill,
+    );
+    ui.painter().text(
+        Pos2::new(rect.left() + 26.0 * s, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(9.5 * s),
+        if frac > 0.48 { fg_on_fill } else { pal.text },
+    );
+    ui.painter().text(
+        Pos2::new(rect.right() - 10.0 * s, rect.center().y),
+        Align2::RIGHT_CENTER,
+        format!("{pct}%"),
+        FontId::monospace(9.5 * s),
+        if frac > 0.82 { fg_on_fill } else { pal.muted },
+    );
+    if (resp.clicked() || resp.dragged())
+        && let Some(pos) = resp.interact_pointer_pos()
+    {
+        let new_frac = ((pos.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0);
+        return Some((new_frac * 100.0).round() as u8);
+    }
+    None
 }
 
 fn widget_toggle_tile(
@@ -1577,48 +2491,6 @@ fn widget_icon_only_tile(
         fg,
     );
     resp.clicked()
-}
-
-fn widget_slider_bar(
-    ui: &mut egui::Ui,
-    label: &str,
-    pct: u8,
-    pal: &WidgetPalette,
-    s: f32,
-) -> Option<u8> {
-    let w = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 20.0 * s), Sense::click_and_drag());
-    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-    ui.painter()
-        .rect_filled(rect, CornerRadius::same(7), pal.well);
-    let frac = (pct as f32 / 100.0).clamp(0.0, 1.0);
-    let fill_w = (rect.width() * frac).max(6.0);
-    ui.painter().rect_filled(
-        Rect::from_min_size(rect.min, Vec2::new(fill_w, rect.height())),
-        CornerRadius::same(7),
-        Color32::from_rgba_unmultiplied(pal.accent.r(), pal.accent.g(), pal.accent.b(), 150),
-    );
-    ui.painter().text(
-        Pos2::new(rect.left() + 8.0 * s, rect.center().y),
-        Align2::LEFT_CENTER,
-        label,
-        FontId::proportional(9.5 * s),
-        pal.text,
-    );
-    ui.painter().text(
-        Pos2::new(rect.right() - 8.0 * s, rect.center().y),
-        Align2::RIGHT_CENTER,
-        format!("{pct}%"),
-        FontId::monospace(9.5 * s),
-        pal.text,
-    );
-    if (resp.clicked() || resp.dragged())
-        && let Some(pos) = resp.interact_pointer_pos()
-    {
-        let new_frac = ((pos.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0);
-        return Some((new_frac * 100.0).round() as u8);
-    }
-    None
 }
 
 #[cfg(test)]

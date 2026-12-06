@@ -1676,6 +1676,7 @@ struct DockCfgSig {
     icon_size_px: u32,
     corner_radius_px: u32,
     theme: crate::config::DockTheme,
+    layout_style: crate::config::DockLayoutStyle,
     color_mode: crate::config::DockColorMode,
     blur_enabled: bool,
     blur_strength_pct: u32,
@@ -1685,6 +1686,7 @@ struct DockCfgSig {
     margin_px: u32,
     show_previews: bool,
     show_tray: bool,
+    show_media: bool,
     launcher_icon: crate::config::DockLauncherIcon,
     grouping: crate::config::DockAllAppsGrouping,
     popup_pos: crate::config::DockPopupPosition,
@@ -1704,6 +1706,7 @@ impl DockCfgSig {
             icon_size_px: config.dock_icon_size.round() as u32,
             corner_radius_px: config.dock_corner_radius.round() as u32,
             theme: config.dock_theme,
+            layout_style: config.dock_layout_style,
             color_mode: config.dock_color_mode,
             blur_enabled: config.dock_blur_enabled,
             blur_strength_pct: (config.dock_blur_strength * 100.0).round() as u32,
@@ -1713,6 +1716,7 @@ impl DockCfgSig {
             margin_px: config.dock_item_margin.round() as u32,
             show_previews: config.dock_show_previews,
             show_tray: config.dock_show_tray,
+            show_media: config.dock_show_media,
             launcher_icon: config.dock_launcher_icon,
             grouping: config.dock_all_apps_grouping,
             popup_pos: config.dock_popup_position,
@@ -1763,12 +1767,16 @@ impl DockLayeredWindow {
                 self.last_draw = None;
                 self.last_cfg_sig = None;
                 dock_state.all_apps_open = false;
+                dock_state.context_menu = None;
+                dock_state.dock_menu_open = false;
+                dock_state.clear_icon_cache();
                 dock_state.free_popup_cache();
                 crate::platform::light::trim_heap();
             }
             return;
         }
         if self.hwnd.is_none() {
+            dock_state.clear_icon_cache();
             let Some((hwnd, ptr, dib, canvas, ctx)) = create_aux_layered_window(
                 "Liebert Dock",
                 WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
@@ -1857,6 +1865,12 @@ impl DockLayeredWindow {
         }
         if let Some(exec) = dock_action.launch_exec {
             launch_app(&exec);
+        }
+        if dock_action.open_task_manager {
+            crate::dock::open_task_manager();
+        }
+        if dock_action.open_settings {
+            crate::ui::dock::request_dock_open_settings();
         }
         if dock_action.config_changed {
             let _ = config.save();

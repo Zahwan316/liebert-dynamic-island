@@ -15,7 +15,8 @@ use crate::calendar_types::{
 use crate::clock_light::{format_clock, is_valid_timezone};
 use crate::config::{
     BackgroundMaterial, COMMON_TIMEZONES, Config, DesktopClockLayout, DockAllAppsGrouping,
-    DockAllAppsLayout, DockColorMode, DockLauncherIcon, DockPopupPosition, DockTheme,
+    DockAllAppsLayout, DockColorMode, DockLauncherIcon, DockLayoutStyle, DockPopupPosition,
+    DockTheme,
     IdleDisplayMode, IdlePillIcon, IdlePillModule, KaraokeAnimation, KaraokeLyricMode, LyricLayout,
     SliderShape, TRANSLATE_LANGUAGES, TaskbarFormat, TaskbarPosition, TextAlign, ThemeMode,
     WidgetCalendarLayout, WidgetControlsLayout, WidgetDateStyle, WidgetLyricLayout, WidgetTheme,
@@ -2089,6 +2090,19 @@ fn render_display_tab(
                 accent,
             );
         }
+        setting_field_header_with_badge(
+            ui,
+            "Pill Mic & Camera Indicators",
+            "Show floating circular Mic & Camera badges next to the pill when active",
+            Some(accent),
+        );
+        changed |= setting_toggle_row_new(
+            ui,
+            &mut config.pill_show_privacy_indicators,
+            "Show floating Mic & Camera indicators",
+            Some("Floating circular indicators when microphone or camera is in use"),
+            accent,
+        );
         if config.idle_display == IdleDisplayMode::Custom {
             setting_field_header_with_badge(
                 ui,
@@ -2681,6 +2695,37 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                             });
                     },
                 );
+                setting_field_header_with_badge(
+                    ui,
+                    "Dock layout style (10 Themes)",
+                    "Structural dock layout, framing, and active indicator style",
+                    Some(accent),
+                );
+                setting_row_new(
+                    ui,
+                    "Layout structure",
+                    Some("Choose from 10 distinct dock layouts"),
+                    accent,
+                    |ui| {
+                        egui::ComboBox::from_id_salt("dock_layout_style_combo")
+                            .width(control_w)
+                            .selected_text(config.dock_layout_style.label())
+                            .show_ui(ui, |ui| {
+                                for style in DockLayoutStyle::ALL {
+                                    if ui
+                                        .selectable_value(
+                                            &mut config.dock_layout_style,
+                                            style,
+                                            style.label(),
+                                        )
+                                        .changed()
+                                    {
+                                        changed = true;
+                                    }
+                                }
+                            });
+                    },
+                );
                 setting_row_new(
                     ui,
                     "Dock appearance mode",
@@ -2768,6 +2813,19 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                     &mut config.dock_show_tray,
                     "Show open tray on dock",
                     Some("Display live Wi-Fi, Bluetooth & audio tray icons on the dock"),
+                    accent,
+                );
+                setting_field_header_with_badge(
+                    ui,
+                    "Dock Media Widget",
+                    "Show album cover, playback controls & progress bar inside the dock",
+                    Some(accent),
+                );
+                changed |= setting_toggle_row_new(
+                    ui,
+                    &mut config.dock_show_media,
+                    "Show media bar on dock",
+                    Some("Compact media player wing with cover art and playback controls"),
                     accent,
                 );
             });
@@ -3202,6 +3260,49 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 None,
                 accent,
             );
+            setting_field_header_with_badge(
+                ui,
+                "Custom subtitle below date",
+                "Add custom text, font, and color underneath the clock date",
+                Some(accent),
+            );
+            setting_row_new(ui, "Custom text", None, accent, |ui| {
+                if ui
+                    .add(
+                        egui::TextEdit::singleline(&mut config.desktop_clock_custom_text)
+                            .hint_text("e.g. Stay focused")
+                            .desired_width(control_w),
+                    )
+                    .changed()
+                {
+                    changed = true;
+                }
+            });
+            setting_row_new(
+                ui,
+                "Subtitle font",
+                Some("System font name, Proportional, or Monospace"),
+                accent,
+                |ui| {
+                    if ui
+                        .add(
+                            egui::TextEdit::singleline(&mut config.desktop_clock_custom_font)
+                                .hint_text("Proportional / Monospace / Inter")
+                                .desired_width(control_w),
+                        )
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                },
+            );
+            setting_row_new(ui, "Subtitle color", None, accent, |ui| {
+                let mut rgb = config.desktop_clock_custom_color;
+                if ui.color_edit_button_srgb(&mut rgb).changed() {
+                    config.desktop_clock_custom_color = rgb;
+                    changed = true;
+                }
+            });
         });
     });
 
@@ -3219,7 +3320,7 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
             setting_row_new(
                 ui,
                 "Visualizer layout",
-                Some("Classic Bars, Mirror Wave, Orbital Pulse, or Minimal Pill"),
+                Some("Classic Bars, Mirror Wave, Orbital Pulse, Minimal Pill, Aurora Wave, or Ring Cover"),
                 accent,
                 |ui| {
                     egui::ComboBox::from_id_salt("widget_visualizer_layout")
@@ -3240,6 +3341,22 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                             }
                         });
                 },
+            );
+            setting_field_header_with_badge(
+                ui,
+                "Visualizer size",
+                "Independent scale for the Visualizer widget",
+                Some(accent),
+            );
+            changed |= setting_slider_row_new(
+                ui,
+                &mut config.widget_visualizer_scale,
+                0.65..=1.8,
+                Some(0.05),
+                |v| format!("{:.0}%", v * 100.0),
+                "Scale",
+                None,
+                accent,
             );
         });
     });
@@ -3287,6 +3404,22 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 Some("Include adjacent month dates in the 6x7 calendar grid"),
                 accent,
             );
+            setting_field_header_with_badge(
+                ui,
+                "Calendar size",
+                "Independent scale for the Calendar widget",
+                Some(accent),
+            );
+            changed |= setting_slider_row_new(
+                ui,
+                &mut config.widget_calendar_scale,
+                0.65..=1.8,
+                Some(0.05),
+                |v| format!("{:.0}%", v * 100.0),
+                "Scale",
+                None,
+                accent,
+            );
         });
     });
 
@@ -3326,6 +3459,22 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                         });
                 },
             );
+            setting_field_header_with_badge(
+                ui,
+                "Lyric widget size",
+                "Independent scale for the Lyric widget",
+                Some(accent),
+            );
+            changed |= setting_slider_row_new(
+                ui,
+                &mut config.widget_lyric_scale,
+                0.65..=1.8,
+                Some(0.05),
+                |v| format!("{:.0}%", v * 100.0),
+                "Scale",
+                None,
+                accent,
+            );
         });
     });
 
@@ -3336,7 +3485,7 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
             ui,
             &mut config.widget_controls_enabled,
             "Show Controls widget",
-            Some("Interactive Wi-Fi, Bluetooth, Night Light, Volume & Brightness on desktop"),
+            Some("Interactive macOS/iOS Control Center on desktop"),
             accent,
         );
         ui.add_enabled_ui(config.widget_controls_enabled, |ui| {
@@ -3364,6 +3513,22 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                             }
                         });
                 },
+            );
+            setting_field_header_with_badge(
+                ui,
+                "Controls widget size",
+                "Independent scale for the Controls widget",
+                Some(accent),
+            );
+            changed |= setting_slider_row_new(
+                ui,
+                &mut config.widget_controls_scale,
+                0.65..=1.8,
+                Some(0.05),
+                |v| format!("{:.0}%", v * 100.0),
+                "Scale",
+                None,
+                accent,
             );
         });
     });

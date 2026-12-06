@@ -10,6 +10,17 @@ tags:
 
 ## 2026-12-06
 
+### Added (v0.5.7)
+- `src/ui/desktop_clock.rs`, `src/ui/fonts.rs`, `src/config.rs`, `src/ui/settings.rs`: Desain ulang **Controls Widget** bergaya macOS/iOS Control Center lengkap dengan popup interaktif Wi-Fi, Bluetooth, & Audio Output; pembaruan **Clock, Calendar & Visualizer Widget** terinspirasi `.config/quickshell/end4-pC` (`AuroraWave`, `RingCover`, sinkronisasi `VisualizerEngineState` dengan `position_ms`, navigasi bulan kalender `<` Today `>`, serta custom subtitle text/font/color di bawah tanggal Clock); hold-to-drag `240 ms` dengan border menyala; serta slider ukuran independen per widget (`NEW`).
+- `src/ui/dock.rs`, `src/config.rs`, `src/ui/icons.rs`, `src/ui/settings.rs`: Menambahkan **10 Dock Layout Themes** (`DockLayoutStyle`), **Dock Media Widget** (`dock_show_media`) dengan album cover + kontrol + progress bar (`NEW`), **Notification Pill** pada ikon aplikasi dock, **Dock Context Menu** klik kanan (Task Manager, Dock Settings, All Apps, Media, Auto-Hide) lengkap dengan ikon, gaya minimalist macOS Launchpad pada modal All Applications, ikon `IconKind::Power`, garis indikator dock bawah, dan animasi spring bouncy.
+- `src/ui/mod.rs`, `src/config.rs`, `src/ui/settings.rs`: Mengubah indikator Mic & Camera pada mode Pill menjadi **bulat floating** terpisah dengan toggle `pill_show_privacy_indicators` (`NEW`).
+
+### Fixed (v0.5.7)
+- `src/platform/windows_overlay.rs`, `src/ui/dock.rs`: Memperbaiki bug ikon dock menjadi putih semua saat toggle on/off di Windows dengan membersihkan `icon_cache` saat `egui::Context` dibuat ulang.
+- `src/dock.rs`, `src/ui/dock.rs`, `src/platform/wayland_layer.rs`: Memperbaiki deteksi aplikasi & ikon asli (Windows `UWP`/`DWMWA_CLOAKED`/`GetObjectW`/`WM_GETICON` + Linux `.desktop` `Icon=` & Sway), fokus jendela Windows (`AttachThreadInput`), anchor preview agar tidak melompat ke tengah saat pointer keluar area ikon, responsive bounds clipping, dan click-outside dismissal.
+- `src/ui/desktop_clock.rs`, `src/ui/fonts.rs`: Memuat fallback font CJK/Thai/Emoji via `ensure_fallback_fonts_for_text` agar Widget Lyric bebas karakter kotak-kotak (`□□□`).
+- `src/sysmon.rs`: Memperketat deteksi `game_active` agar aplikasi fullscreen non-game tidak memicu mode FPS pill di Windows maupun Linux.
+
 ### Fixed (v0.5.6)
 - `src/ui/dock.rs`: Menambahkan `#[cfg_attr(not(target_os = "linux"), allow(dead_code))]` pada `dock_active_input_rects` agar clippy Windows (`-D warnings`) lolos bersih.
 

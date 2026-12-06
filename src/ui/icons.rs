@@ -202,6 +202,7 @@ pub enum IconKind {
     Monitor,
     Record,
     Stop,
+    Power,
     Discord,
     Headphones,
     Refresh,
@@ -968,6 +969,22 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, kind: IconKind, color: Co
                 Rect::from_center_size(c, Vec2::splat(s * 0.48)),
                 CornerRadius::same(2),
                 color,
+            );
+        }
+        IconKind::Power => {
+            // IEC 60417-5009 Power symbol: open ring + top vertical stem
+            let r = s * 0.34;
+            let pts: Vec<Pos2> = (0..=16)
+                .map(|i| {
+                    let t = i as f32 / 16.0;
+                    let ang = -std::f32::consts::FRAC_PI_2 + 0.52 + t * (std::f32::consts::TAU - 1.04);
+                    Pos2::new(c.x + ang.cos() * r, c.y + ang.sin() * r)
+                })
+                .collect();
+            painter.add(egui::Shape::line(pts, stroke));
+            painter.line_segment(
+                [Pos2::new(c.x, c.y - r * 1.05), Pos2::new(c.x, c.y - r * 0.1)],
+                stroke,
             );
         }
         IconKind::Dot => {

@@ -545,6 +545,7 @@ impl IslandApp {
         let last_config_idle_display = config.idle_display;
         let (update_tx, update_rx) = mpsc::channel();
         let (guide_val_tx, guide_val_rx) = mpsc::channel();
+        dock::register_shared_media_sender(channels.media_cmd_tx.clone());
 
         Self {
             config,
@@ -751,8 +752,11 @@ impl IslandApp {
         self.last_fullscreen_exclusive || self.last_fullscreen_windowed
     }
 
-    fn sync_shared_widget_media(&self, _now: Instant) {
-        if !(self.config.widget_visualizer_enabled || self.config.widget_lyric_enabled) {
+    fn sync_shared_widget_media(&self, now: Instant) {
+        if !(self.config.widget_visualizer_enabled
+            || self.config.widget_lyric_enabled
+            || self.config.dock_show_media)
+        {
             return;
         }
         let mut snap = desktop_clock::SharedWidgetMedia::default();
@@ -761,12 +765,50 @@ impl IslandApp {
             snap.playing = m.is_playing;
             snap.title = m.title.clone();
             snap.artist = m.artist.clone();
-            snap.position_ms = m.position_ms;
+            snap.position_ms = if m.is_playing {
+                m.position_ms + now.saturating_duration_since(m.updated_at).as_millis() as u64
+            } else {
+                m.position_ms
+            };
+            if m.duration_ms > 0 {
+                snap.position_ms = snap.position_ms.min(m.duration_ms);
+            }
             snap.duration_ms = m.duration_ms;
+            if let Some(art) = &m.album_art {
+                snap.album_color = art.dominant_rgb;
+                let key = format!("{}|{}|{}x{}", m.artist, m.title, art.width, art.height);
+                let prev = desktop_clock::read_shared_widget_media();
+                if prev.cover_key == key && prev.cover_rgba.is_some() {
+                    snap.cover_key = key;
+                    snap.cover_rgba = prev.cover_rgba;
+                } else if art.width > 0 && art.height > 0 && !art.rgba.is_empty() {
+                    // Downsample to 48x48 for lightweight widget/dock cover thumbnails
+                    let tw = 48u32.min(art.width as u32);
+                    let th = 48u32.min(art.height as u32);
+                    let mut out = Vec::with_capacity((tw * th * 4) as usize);
+                    for y in 0..th {
+                        let sy = (y as usize * art.height) / th as usize;
+                        for x in 0..tw {
+                            let sx = (x as usize * art.width) / tw as usize;
+                            let idx = (sy * art.width + sx) * 4;
+                            if idx + 4 <= art.rgba.len() {
+                                out.extend_from_slice(&art.rgba[idx..idx + 4]);
+                            } else {
+                                out.extend_from_slice(&[0, 0, 0, 0]);
+                            }
+                        }
+                    }
+                    snap.cover_key = key;
+                    snap.cover_rgba = Some((tw, th, out));
+                }
+            }
             let pos = (snap.position_ms as i64 + self.config.lyric_offset_ms).max(0) as u64;
             match &self.lyrics {
                 LyricsData::Synced(lines) if !lines.is_empty() => {
                     let idx = lines.iter().rposition(|l| l.time_ms <= pos).unwrap_or(0);
+                    if idx > 0 {
+                        snap.prev_line = lines[idx - 1].text.clone();
+                    }
                     snap.current_line = lines[idx].text.clone();
                     if let Some(next) = lines.get(idx + 1) {
                         snap.next_line = next.text.clone();
@@ -1027,6 +1069,9 @@ impl IslandApp {
     }
 
     fn external_privacy_padding(&self) -> (f32, f32) {
+        if !self.config.pill_show_privacy_indicators {
+            return (0.0, 0.0);
+        }
         let mic = self.system_metrics.mic_active;
         let cam = self.system_metrics.camera_active;
         if (!mic && !cam)
@@ -1037,7 +1082,7 @@ impl IslandApp {
             return (0.0, 0.0);
         }
         let s = self.config.scale;
-        let badge_w = if mic && cam { 48.0 * s } else { 26.0 * s };
+        let badge_w = if mic && cam { 53.0 * s } else { 24.0 * s };
         let gap = 6.0 * s;
         let pad_x = gap + badge_w + 4.0 * s;
         let pad_y = if self.privacy_badge_hovered {
@@ -2930,6 +2975,7 @@ impl IslandApp {
         let dock_animating = self.slider_dock_hover > 0.01 && self.slider_dock_hover < 0.99;
 
         let privacy_pulse = visible
+            && self.config.pill_show_privacy_indicators
             && !self.state.paused
             && (self.system_metrics.mic_active || self.system_metrics.camera_active);
         let mut repaint_after = if animating
@@ -3012,6 +3058,23 @@ impl IslandApp {
                     ctx.request_repaint_after(repaint_after);
                 }
             }
+        }
+
+        if self.config.dock_enabled {
+            let mut counts: std::collections::HashMap<String, usize> =
+                std::collections::HashMap::new();
+            if let Some(active) = &self.state.active {
+                *counts.entry(active.app_name.clone()).or_insert(0) += 1;
+            }
+            for item in &self.state.queue {
+                *counts.entry(item.app_name.clone()).or_insert(0) += 1;
+            }
+            dock::update_shared_dock_notifications(counts);
+        }
+
+        if dock::take_dock_open_settings_request() {
+            self.show_settings = true;
+            self.settings_focus_requested = true;
         }
 
         let open_settings_requested = if mode != OverlayBackendMode::Eframe {
@@ -4840,6 +4903,10 @@ impl IslandApp {
         vis: f32,
         _now: Instant,
     ) {
+        if !self.config.pill_show_privacy_indicators {
+            self.privacy_badge_hovered = false;
+            return;
+        }
         let mic = self.system_metrics.mic_active;
         let cam = self.system_metrics.camera_active;
         if (!mic && !cam)
@@ -4857,14 +4924,20 @@ impl IslandApp {
             .as_secs_f32();
         let pulse = 0.76 + 0.24 * ((t * 4.6).sin() * 0.5 + 0.5);
         let gap = 6.0 * s;
-        let badge_w = if mic && cam { 48.0 * s } else { 26.0 * s };
-        let badge_h = 24.0 * s.min(card_rect.height()).max(18.0 * s);
+        let circle_d = 24.0 * s.min(card_rect.height()).max(18.0 * s);
+        let circle_r = circle_d * 0.5;
+        let circle_gap = 5.0 * s;
+        let total_w = if mic && cam {
+            circle_d * 2.0 + circle_gap
+        } else {
+            circle_d
+        };
         let badge_rect = Rect::from_center_size(
             Pos2::new(
-                card_rect.right() + gap + badge_w * 0.5,
+                card_rect.right() + gap + total_w * 0.5,
                 card_rect.center().y,
             ),
-            Vec2::new(badge_w, badge_h),
+            Vec2::new(total_w, circle_d),
         );
         let max_rect = ui.max_rect();
         if badge_rect.right() > max_rect.right() + 1.0 {
@@ -4881,58 +4954,43 @@ impl IslandApp {
             .on_hover_cursor(CursorIcon::Default);
         self.privacy_badge_hovered = resp.hovered();
 
-        let is_light = self.is_light_surface();
         let [br, bg, bb, ba] = self.config.bg_color;
         let fill =
-            Color32::from_rgba_unmultiplied(br, bg, bb, ((ba.max(210) as f32) * vis).round() as u8);
-        let border_col = if is_light {
-            Color32::from_rgba_unmultiplied(20, 24, 34, (40.0 * vis).round() as u8)
-        } else {
-            Color32::from_rgba_unmultiplied(255, 255, 255, (36.0 * vis).round() as u8)
-        };
-        let badge_r = CornerRadius::same((badge_h * 0.5).round().clamp(6.0, 14.0) as u8);
+            Color32::from_rgba_unmultiplied(br, bg, bb, ((ba.max(222) as f32) * vis).round() as u8);
         let p = ui.painter();
-        p.rect_filled(badge_rect, badge_r, fill);
-        p.rect_stroke(
-            badge_rect,
-            badge_r,
-            Stroke::new(1.0, border_col),
-            egui::StrokeKind::Inside,
-        );
-
-        let icon_sz = 12.5 * s;
-        let icon_gap = 20.0 * s;
-        let mut cx = if mic && cam {
-            badge_rect.center().x - icon_gap * 0.5
-        } else {
-            badge_rect.center().x
-        };
+        let icon_sz = 12.0 * s;
         let cy = badge_rect.center().y;
+        let mut cx = badge_rect.left() + circle_r;
+
         if mic {
+            let center = Pos2::new(cx, cy);
+            p.circle_filled(center, circle_r, fill);
             let mic_col = scale_color_alpha(Color32::from_rgb(255, 114, 114), pulse * vis);
             p.circle_filled(
-                Pos2::new(cx, cy),
-                8.5 * s,
-                scale_color_alpha(Color32::from_rgb(255, 100, 100), 0.14 * pulse * vis),
+                center,
+                circle_r * 0.72,
+                scale_color_alpha(Color32::from_rgb(255, 100, 100), 0.16 * pulse * vis),
             );
             paint_icon(
                 p,
-                Rect::from_center_size(Pos2::new(cx, cy), Vec2::splat(icon_sz)),
+                Rect::from_center_size(center, Vec2::splat(icon_sz)),
                 IconKind::Microphone,
                 mic_col,
             );
-            cx += icon_gap;
+            cx += circle_d + circle_gap;
         }
         if cam {
+            let center = Pos2::new(cx, cy);
+            p.circle_filled(center, circle_r, fill);
             let cam_col = scale_color_alpha(Color32::from_rgb(96, 214, 152), pulse * vis);
             p.circle_filled(
-                Pos2::new(cx, cy),
-                8.5 * s,
-                scale_color_alpha(Color32::from_rgb(96, 214, 152), 0.14 * pulse * vis),
+                center,
+                circle_r * 0.72,
+                scale_color_alpha(Color32::from_rgb(96, 214, 152), 0.16 * pulse * vis),
             );
             paint_icon(
                 p,
-                Rect::from_center_size(Pos2::new(cx, cy), Vec2::splat(icon_sz)),
+                Rect::from_center_size(center, Vec2::splat(icon_sz)),
                 IconKind::Camera,
                 cam_col,
             );
@@ -4961,12 +5019,6 @@ impl IslandApp {
                         Rect::from_min_size(Pos2::new(tip_x, tip_y), Vec2::new(tip_w, tip_h));
                     let tip_r = CornerRadius::same(6);
                     p.rect_filled(tip_rect, tip_r, fill);
-                    p.rect_stroke(
-                        tip_rect,
-                        tip_r,
-                        Stroke::new(1.0, border_col),
-                        egui::StrokeKind::Inside,
-                    );
                     p.galley(
                         Pos2::new(
                             tip_rect.center().x - galley.size().x * 0.5,

@@ -265,8 +265,7 @@ pub fn load_app_icon_rgba(
     }
     #[cfg(windows)]
     {
-        let _ = (wm_class, app_name);
-        load_windows_icon_rgba(icon_name, exec)
+        load_windows_icon_rgba(icon_name, exec, wm_class, app_name)
     }
     #[cfg(not(any(windows, target_os = "linux")))]
     {
@@ -324,13 +323,23 @@ pub fn launch_app(exec: &str) {
         use windows::Win32::UI::Shell::ShellExecuteW;
         use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
         use windows::core::{HSTRING, PCWSTR, w};
-        let target = HSTRING::from(trimmed);
+        let (prog, args_str) = split_windows_exec(trimmed);
+        if prog.is_empty() {
+            return;
+        }
+        let target = HSTRING::from(prog.as_str());
+        let args_h = HSTRING::from(args_str.as_str());
+        let args_ptr = if args_str.is_empty() {
+            PCWSTR::null()
+        } else {
+            PCWSTR(args_h.as_ptr())
+        };
         unsafe {
             ShellExecuteW(
                 None,
                 w!("open"),
                 &target,
-                PCWSTR::null(),
+                args_ptr,
                 PCWSTR::null(),
                 SW_SHOWNORMAL,
             );
@@ -338,6 +347,36 @@ pub fn launch_app(exec: &str) {
     }
     #[cfg(not(any(windows, target_os = "linux")))]
     let _ = trimmed;
+}
+
+/// Opens the OS Task Manager / System Monitor from the dock context menu.
+pub fn open_task_manager() {
+    #[cfg(windows)]
+    {
+        launch_app("taskmgr.exe");
+    }
+    #[cfg(target_os = "linux")]
+    {
+        for candidate in [
+            "plasma-systemmonitor",
+            "gnome-system-monitor",
+            "missioncenter",
+            "resources",
+            "xfce4-taskmanager",
+            "lxtask",
+            "mate-system-monitor",
+        ] {
+            if Command::new(candidate)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .is_ok()
+            {
+                return;
+            }
+        }
+    }
 }
 
 /// Executes OS power actions (Shutdown, Restart, Sleep) on Windows and Linux.
@@ -667,9 +706,6 @@ fn list_linux_running_apps() -> Vec<DockRunningApp> {
                                 .rfind(|s| !s.is_empty())
                         })
                         .unwrap_or_default();
-                    if cls.is_empty() || cls.eq_ignore_ascii_case("liebert-dynamic-island") {
-                        continue;
-                    }
                     let title = conn
                         .get_property(false, w, name_r.atom, AtomEnum::ANY, 0, 256)
                         .ok()
@@ -677,12 +713,28 @@ fn list_linux_running_apps() -> Vec<DockRunningApp> {
                         .map(|p| String::from_utf8_lossy(&p.value).trim().to_owned())
                         .filter(|s| !s.is_empty())
                         .unwrap_or_else(|| cls.clone());
+                    let exec = linux_proc_exe(pid);
+                    let effective_cls = if cls.is_empty() {
+                        Path::new(&exec)
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("")
+                            .to_owned()
+                    } else {
+                        cls
+                    };
+                    if effective_cls.is_empty()
+                        || effective_cls.eq_ignore_ascii_case("liebert-dynamic-island")
+                        || effective_cls.eq_ignore_ascii_case("liebert-dynamic-island-settings")
+                    {
+                        continue;
+                    }
                     out.push(DockRunningApp {
                         id: format!("x11:{w}"),
                         title,
-                        app_name: pretty_app_name(&cls),
-                        wm_class: cls,
-                        exec: linux_proc_exe(pid),
+                        app_name: pretty_app_name(&effective_cls),
+                        wm_class: effective_cls,
+                        exec,
                         pid,
                         focused: active_win == Some(w),
                     });
@@ -691,7 +743,73 @@ fn list_linux_running_apps() -> Vec<DockRunningApp> {
         }
     }
 
+    if out.is_empty()
+        && let Ok(sway_sock) = std::env::var("SWAYSOCK")
+        && !sway_sock.is_empty()
+        && let Ok(output) = Command::new("swaymsg").args(["-t", "get_tree"]).output()
+        && output.status.success()
+        && let Ok(tree) = serde_json::from_slice::<serde_json::Value>(&output.stdout)
+    {
+        collect_sway_windows(&tree, self_pid, &mut out);
+    }
+
     out
+}
+
+#[cfg(target_os = "linux")]
+fn collect_sway_windows(node: &serde_json::Value, self_pid: u32, out: &mut Vec<DockRunningApp>) {
+    if let Some(pid) = node.get("pid").and_then(|v| v.as_u64()).map(|v| v as u32)
+        && pid > 0
+        && pid != self_pid
+        && node.get("type").and_then(|v| v.as_str()) == Some("con")
+    {
+        let cls = node
+            .get("app_id")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                node.get("window_properties")
+                    .and_then(|wp| wp.get("class"))
+                    .and_then(|v| v.as_str())
+            })
+            .unwrap_or("")
+            .trim()
+            .to_owned();
+        if !cls.is_empty()
+            && !cls.eq_ignore_ascii_case("liebert-dynamic-island")
+            && !cls.eq_ignore_ascii_case("liebert-dynamic-island-settings")
+        {
+            let id = node
+                .get("id")
+                .and_then(|v| v.as_u64())
+                .map(|n| format!("sway:{n}"))
+                .unwrap_or_default();
+            if !id.is_empty() {
+                let title = node
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(&cls)
+                    .to_owned();
+                let focused = node.get("focused").and_then(|v| v.as_bool()).unwrap_or(false);
+                out.push(DockRunningApp {
+                    id,
+                    title,
+                    app_name: pretty_app_name(&cls),
+                    wm_class: cls,
+                    exec: linux_proc_exe(pid),
+                    pid,
+                    focused,
+                });
+            }
+        }
+    }
+    for key in ["nodes", "floating_nodes"] {
+        if let Some(arr) = node.get(key).and_then(|v| v.as_array()) {
+            for child in arr {
+                collect_sway_windows(child, self_pid, out);
+            }
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -706,13 +824,19 @@ fn linux_proc_exe(pid: u32) -> String {
 
 #[cfg(target_os = "linux")]
 fn focus_linux_running_app(id: &str) {
+    if let Some(con_id) = id.strip_prefix("sway:") {
+        let _ = Command::new("swaymsg")
+            .arg(format!("[con_id={con_id}] focus"))
+            .spawn();
+        return;
+    }
     if let Some(win_str) = id.strip_prefix("x11:")
         && let Ok(win) = win_str.parse::<u32>()
     {
         use x11rb::connection::Connection as _;
         use x11rb::protocol::xproto::{
-            CLIENT_MESSAGE_EVENT, ClientMessageData, ClientMessageEvent, ConnectionExt as _,
-            EventMask,
+            CLIENT_MESSAGE_EVENT, ClientMessageData, ClientMessageEvent, ConfigureWindowAux,
+            ConnectionExt as _, EventMask, StackMode,
         };
         if let Ok((conn, screen_num)) = x11rb::connect(None)
             && let Some(screen) = conn.setup().roots.get(screen_num)
@@ -720,13 +844,18 @@ fn focus_linux_running_app(id: &str) {
                 .intern_atom(false, b"_NET_ACTIVE_WINDOW")
                 .map(|c| c.reply())
         {
+            let _ = conn.map_window(win);
+            let _ = conn.configure_window(
+                win,
+                &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
+            );
             let ev = ClientMessageEvent {
                 response_type: CLIENT_MESSAGE_EVENT,
                 format: 32,
                 sequence: 0,
                 window: win,
                 type_: atom.atom,
-                data: ClientMessageData::from([1, 0, 0, 0, 0]),
+                data: ClientMessageData::from([2, 0, 0, 0, 0]),
             };
             let _ = conn.send_event(
                 false,
@@ -820,61 +949,85 @@ fn load_linux_icon_rgba(
     app_name: &str,
 ) -> Option<(u32, u32, Vec<u8>)> {
     use std::path::PathBuf;
-    let candidates_raw = [
-        icon_name.trim(),
-        wm_class.trim(),
-        exec.split_whitespace()
-            .next()
-            .and_then(|s| Path::new(s).file_stem()?.to_str())
-            .unwrap_or(""),
-        app_name.trim(),
+    let exec_stem = exec
+        .split_whitespace()
+        .next()
+        .and_then(|s| Path::new(s).file_stem()?.to_str())
+        .unwrap_or("");
+    let mut candidates: Vec<String> = Vec::new();
+    for c in [icon_name.trim(), wm_class.trim(), exec_stem, app_name.trim()] {
+        if !c.is_empty() && !candidates.iter().any(|x| x.eq_ignore_ascii_case(c)) {
+            candidates.push(c.to_owned());
+        }
+    }
+    // Also consult installed .desktop entries so running windows with odd wm_class
+    // (e.g. "spotify-client", "zen", "code-oss") resolve to their real Icon= name/path.
+    if let Some(desktop_icon) = resolve_desktop_icon_name(wm_class, exec_stem, app_name)
+        && !candidates.iter().any(|x| x.eq_ignore_ascii_case(&desktop_icon))
+    {
+        candidates.insert(0, desktop_icon);
+    }
+
+    let mut search_roots = vec![
+        PathBuf::from("/usr/share/icons/hicolor"),
+        PathBuf::from("/usr/share/icons/Papirus"),
+        PathBuf::from("/usr/share/icons/Adwaita"),
+        PathBuf::from("/usr/share/icons/breeze"),
+        PathBuf::from("/usr/share/icons/breeze-dark"),
+        PathBuf::from("/usr/share/icons/WhiteSur"),
+        PathBuf::from("/usr/share/icons/Tela"),
+        PathBuf::from("/var/lib/flatpak/exports/share/icons/hicolor"),
     ];
+    if let Some(home) = std::env::var_os("HOME") {
+        let h = PathBuf::from(home);
+        search_roots.insert(0, h.join(".local/share/icons/hicolor"));
+        search_roots.insert(1, h.join(".local/share/icons"));
+        search_roots.insert(2, h.join(".icons"));
+        search_roots.insert(3, h.join(".local/share/flatpak/exports/share/icons/hicolor"));
+    }
+    // Include any other installed icon theme directories under /usr/share/icons
+    if let Ok(rd) = std::fs::read_dir("/usr/share/icons") {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if p.is_dir() && !search_roots.contains(&p) {
+                search_roots.push(p);
+            }
+        }
+    }
 
     let mut found_path: Option<PathBuf> = None;
-    for cand in candidates_raw {
-        if cand.is_empty() {
-            continue;
-        }
+    for cand in &candidates {
         let p = Path::new(cand);
         if p.is_absolute() && p.is_file() {
             found_path = Some(p.to_path_buf());
             break;
         }
         let lower = cand.to_ascii_lowercase();
-        let mut search_roots = vec![
-            PathBuf::from("/usr/share/icons/hicolor"),
-            PathBuf::from("/usr/share/icons/Papirus"),
-            PathBuf::from("/usr/share/icons/Adwaita"),
-            PathBuf::from("/usr/share/icons/breeze"),
-            PathBuf::from("/usr/share/icons/breeze-dark"),
-            PathBuf::from("/usr/share/icons/WhiteSur"),
-            PathBuf::from("/usr/share/icons/Tela"),
-            PathBuf::from("/var/lib/flatpak/exports/share/icons/hicolor"),
-        ];
-        if let Some(home) = std::env::var_os("HOME") {
-            let h = PathBuf::from(home);
-            search_roots.insert(0, h.join(".local/share/icons/hicolor"));
-            search_roots.insert(1, h.join(".local/share/icons"));
-            search_roots.insert(2, h.join(".icons"));
-            search_roots.insert(3, h.join(".local/share/flatpak/exports/share/icons/hicolor"));
-        }
+        let dashed = lower.replace(' ', "-");
+        let name_variants: Vec<&str> = [cand.as_str(), lower.as_str(), dashed.as_str()]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect();
+
         'outer: for root in &search_roots {
             for sz in ["48x48", "64x64", "32x32", "128x128", "256x256"] {
-                for name_try in [cand, &lower] {
-                    let candidate = root.join(sz).join("apps").join(format!("{name_try}.png"));
-                    if candidate.is_file() {
-                        found_path = Some(candidate);
-                        break 'outer;
-                    }
-                    let alt = root.join("apps").join(sz).join(format!("{name_try}.png"));
-                    if alt.is_file() {
-                        found_path = Some(alt);
-                        break 'outer;
+                for name_try in &name_variants {
+                    for ext in ["png", "webp", "jpg"] {
+                        let candidate = root.join(sz).join("apps").join(format!("{name_try}.{ext}"));
+                        if candidate.is_file() {
+                            found_path = Some(candidate);
+                            break 'outer;
+                        }
+                        let alt = root.join("apps").join(sz).join(format!("{name_try}.{ext}"));
+                        if alt.is_file() {
+                            found_path = Some(alt);
+                            break 'outer;
+                        }
                     }
                 }
             }
             for sz_short in ["48", "64", "32", "128"] {
-                for name_try in [cand, &lower] {
+                for name_try in &name_variants {
                     let alt2 = root.join("apps").join(sz_short).join(format!("{name_try}.png"));
                     if alt2.is_file() {
                         found_path = Some(alt2);
@@ -886,10 +1039,15 @@ fn load_linux_icon_rgba(
         if found_path.is_some() {
             break;
         }
-        for name_try in [cand, &lower] {
-            let pix = PathBuf::from("/usr/share/pixmaps").join(format!("{name_try}.png"));
-            if pix.is_file() {
-                found_path = Some(pix);
+        for name_try in &name_variants {
+            for ext in ["png", "jpg", "webp"] {
+                let pix = PathBuf::from("/usr/share/pixmaps").join(format!("{name_try}.{ext}"));
+                if pix.is_file() {
+                    found_path = Some(pix);
+                    break;
+                }
+            }
+            if found_path.is_some() {
                 break;
             }
         }
@@ -903,6 +1061,45 @@ fn load_linux_icon_rgba(
     let resized = img.resize_exact(32, 32, image::imageops::FilterType::Triangle);
     let rgba = resized.to_rgba8();
     Some((32, 32, rgba.into_raw()))
+}
+
+#[cfg(target_os = "linux")]
+fn resolve_desktop_icon_name(wm_class: &str, exec_stem: &str, app_name: &str) -> Option<String> {
+    use std::sync::OnceLock;
+    static DESKTOP_ICONS: OnceLock<Vec<(String, String, String, String)>> = OnceLock::new();
+    let table = DESKTOP_ICONS.get_or_init(|| {
+        discover_linux_apps()
+            .into_iter()
+            .filter(|e| !e.icon_name.is_empty())
+            .map(|e| {
+                let stem = e
+                    .exec
+                    .split_whitespace()
+                    .next()
+                    .and_then(|s| Path::new(s).file_stem()?.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                (
+                    e.wm_class.to_ascii_lowercase(),
+                    stem,
+                    e.name.to_ascii_lowercase(),
+                    e.icon_name,
+                )
+            })
+            .collect()
+    });
+    let wc = wm_class.trim().to_ascii_lowercase();
+    let es = exec_stem.trim().to_ascii_lowercase();
+    let an = app_name.trim().to_ascii_lowercase();
+    for (d_wc, d_es, d_name, icon) in table {
+        if (!wc.is_empty() && (*d_wc == wc || *d_es == wc))
+            || (!es.is_empty() && (*d_es == es || *d_wc == es))
+            || (!an.is_empty() && *d_name == an)
+        {
+            return Some(icon.clone());
+        }
+    }
+    None
 }
 
 #[cfg(windows)]
@@ -966,18 +1163,40 @@ fn discover_windows_apps() -> Vec<DockAppEntry> {
 }
 
 #[cfg(windows)]
+fn split_windows_exec(raw: &str) -> (String, String) {
+    let s = raw.trim();
+    if let Some(rest) = s.strip_prefix('"')
+        && let Some(end_q) = rest.find('"')
+    {
+        return (
+            rest[..end_q].trim().to_owned(),
+            rest[end_q + 1..].trim().to_owned(),
+        );
+    }
+    if Path::new(s).exists() {
+        return (s.to_owned(), String::new());
+    }
+    if let Some((prog, args)) = s.split_once(char::is_whitespace) {
+        (prog.trim().to_owned(), args.trim().to_owned())
+    } else {
+        (s.to_owned(), String::new())
+    }
+}
+
+#[cfg(windows)]
 fn list_windows_running_apps() -> Vec<DockRunningApp> {
     use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
+    use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
     use windows::Win32::System::Threading::{
         OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
         QueryFullProcessImageNameW,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GWL_EXSTYLE, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW,
-        GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
-        WS_EX_TOOLWINDOW,
+        EnumWindows, FindWindowExW, GWL_EXSTYLE, GetClassNameW, GetForegroundWindow,
+        GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
+        IsWindowVisible, WS_EX_TOOLWINDOW,
     };
-    use windows::core::{BOOL, PWSTR};
+    use windows::core::{BOOL, PWSTR, w};
 
     struct Ctx {
         out: Vec<DockRunningApp>,
@@ -988,6 +1207,18 @@ fn list_windows_running_apps() -> Vec<DockRunningApp> {
     unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
         let ctx = unsafe { &mut *(lparam.0 as *mut Ctx) };
         if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+            return BOOL(1);
+        }
+        let mut cloaked: u32 = 0;
+        let _ = unsafe {
+            DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_CLOAKED,
+                (&mut cloaked as *mut u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            )
+        };
+        if cloaked != 0 {
             return BOOL(1);
         }
         let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
@@ -1005,17 +1236,33 @@ fn list_windows_running_apps() -> Vec<DockRunningApp> {
         }
         let mut cls = [0u16; 64];
         let clen = unsafe { GetClassNameW(hwnd, &mut cls) };
-        if clen > 0 {
-            let cname = String::from_utf16_lossy(&cls[..clen as usize]);
-            if matches!(
-                cname.as_str(),
-                "Progman"
-                    | "WorkerW"
-                    | "Shell_TrayWnd"
-                    | "Shell_SecondaryTrayWnd"
-                    | "Windows.UI.Core.CoreWindow"
-            ) {
-                return BOOL(1);
+        let cname = if clen > 0 {
+            String::from_utf16_lossy(&cls[..clen as usize])
+        } else {
+            String::new()
+        };
+        if matches!(
+            cname.as_str(),
+            "Progman"
+                | "WorkerW"
+                | "Shell_TrayWnd"
+                | "Shell_SecondaryTrayWnd"
+                | "Windows.UI.Core.CoreWindow"
+                | "ApplicationManager_ImmersiveShellWindow"
+        ) {
+            return BOOL(1);
+        }
+        // Resolve real UWP child CoreWindow PID inside ApplicationFrameWindow
+        if cname == "ApplicationFrameWindow" {
+            if let Ok(core) =
+                unsafe { FindWindowExW(Some(hwnd), None, w!("Windows.UI.Core.CoreWindow"), None) }
+                && !core.is_invalid()
+            {
+                let mut core_pid = 0u32;
+                unsafe { GetWindowThreadProcessId(core, Some(&mut core_pid)) };
+                if core_pid != 0 && core_pid != ctx.self_pid {
+                    pid = core_pid;
+                }
             }
         }
         let mut title_buf = vec![0u16; (tlen as usize + 1).min(256)];
@@ -1082,8 +1329,10 @@ fn list_windows_running_apps() -> Vec<DockRunningApp> {
 fn focus_windows_running_app(id: &str) {
     use std::ffi::c_void;
     use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows::Win32::UI::WindowsAndMessaging::{
-        IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
+        ASFW_ANY, AllowSetForegroundWindow, BringWindowToTop, GetForegroundWindow,
+        GetWindowThreadProcessId, IsIconic, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow,
     };
     let Some(raw) = id
         .strip_prefix("hwnd:")
@@ -1093,10 +1342,34 @@ fn focus_windows_running_app(id: &str) {
     };
     let hwnd = HWND(raw as *mut c_void);
     unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
         if IsIconic(hwnd).as_bool() {
             let _ = ShowWindow(hwnd, SW_RESTORE);
+        } else {
+            let _ = ShowWindow(hwnd, SW_SHOW);
         }
+        let fg = GetForegroundWindow();
+        let cur_tid = GetCurrentThreadId();
+        let fg_tid = if !fg.is_invalid() {
+            GetWindowThreadProcessId(fg, None)
+        } else {
+            0
+        };
+        let target_tid = GetWindowThreadProcessId(hwnd, None);
+        if fg_tid != 0 && fg_tid != cur_tid {
+            let _ = AttachThreadInput(cur_tid, fg_tid, true);
+        }
+        if target_tid != 0 && target_tid != cur_tid && target_tid != fg_tid {
+            let _ = AttachThreadInput(cur_tid, target_tid, true);
+        }
+        let _ = BringWindowToTop(hwnd);
         let _ = SetForegroundWindow(hwnd);
+        if fg_tid != 0 && fg_tid != cur_tid {
+            let _ = AttachThreadInput(cur_tid, fg_tid, false);
+        }
+        if target_tid != 0 && target_tid != cur_tid && target_tid != fg_tid {
+            let _ = AttachThreadInput(cur_tid, target_tid, false);
+        }
     }
 }
 
@@ -1118,84 +1391,86 @@ fn close_windows_running_app(id: &str) {
 }
 
 #[cfg(windows)]
-fn load_windows_icon_rgba(icon_name: &str, exec: &str) -> Option<(u32, u32, Vec<u8>)> {
+fn hicon_to_rgba32(hicon: windows::Win32::UI::WindowsAndMessaging::HICON) -> Option<(u32, u32, Vec<u8>)> {
     use windows::Win32::Graphics::Gdi::{
-        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC,
-        DeleteObject, GetDIBits, SelectObject,
+        BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS,
+        DeleteDC, DeleteObject, GetDIBits, GetObjectW, SelectObject,
     };
-    use windows::Win32::UI::Shell::{SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGetFileInfoW};
-    use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, ICONINFO};
-    use windows::core::HSTRING;
+    use windows::Win32::UI::WindowsAndMessaging::{GetIconInfo, ICONINFO};
 
-    let source = if !icon_name.trim().is_empty() {
-        icon_name.trim()
-    } else {
-        exec.trim()
-    };
-    if source.is_empty() {
+    if hicon.is_invalid() {
         return None;
     }
-
-    let hpath = HSTRING::from(source);
-    let mut sfi = SHFILEINFOW::default();
-    let res = unsafe {
-        SHGetFileInfoW(
-            &hpath,
-            windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES(0),
-            Some(&mut sfi),
-            std::mem::size_of::<SHFILEINFOW>() as u32,
-            SHGFI_ICON | SHGFI_LARGEICON,
-        )
-    };
-    if res == 0 || sfi.hIcon.is_invalid() {
-        return None;
-    }
-
     let mut icon_info = ICONINFO::default();
-    let got_info = unsafe { GetIconInfo(sfi.hIcon, &mut icon_info) }.is_ok();
-    let _ = unsafe { DestroyIcon(sfi.hIcon) };
-    if !got_info {
+    if unsafe { GetIconInfo(hicon, &mut icon_info) }.is_err() {
         return None;
     }
 
-    const W: i32 = 32;
-    const H: i32 = 32;
-    let mut rgba = vec![0u8; (W * H * 4) as usize];
-    let hdc = unsafe { CreateCompatibleDC(None) };
-    if !hdc.is_invalid() {
-        let old = unsafe { SelectObject(hdc, icon_info.hbmColor.into()) };
-        let mut bmi = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: W,
-                biHeight: -H,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let lines = unsafe {
-            GetDIBits(
-                hdc,
-                icon_info.hbmColor,
-                0,
-                H as u32,
-                Some(rgba.as_mut_ptr().cast()),
-                &mut bmi,
-                DIB_RGB_COLORS,
+    let mut bmp = BITMAP::default();
+    let got_bmp = if !icon_info.hbmColor.is_invalid() {
+        (unsafe {
+            GetObjectW(
+                icon_info.hbmColor.into(),
+                std::mem::size_of::<BITMAP>() as i32,
+                Some((&mut bmp as *mut BITMAP).cast()),
             )
-        };
-        unsafe {
-            SelectObject(hdc, old);
-            let _ = DeleteDC(hdc);
-        }
-        if lines == 0 {
-            rgba.clear();
-        } else {
-            for px in rgba.as_chunks_mut::<4>().0 {
-                px.swap(0, 2); // BGRA -> RGBA
+        }) > 0
+    } else {
+        false
+    };
+
+    let src_w = bmp.bmWidth.max(1);
+    let src_h = bmp.bmHeight.abs().max(1);
+    let mut rgba = Vec::new();
+    if got_bmp {
+        rgba.resize((src_w * src_h * 4) as usize, 0);
+        let hdc = unsafe { CreateCompatibleDC(None) };
+        if !hdc.is_invalid() {
+            let old = unsafe { SelectObject(hdc, icon_info.hbmColor.into()) };
+            let mut bmi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: src_w,
+                    biHeight: -src_h,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let lines = unsafe {
+                GetDIBits(
+                    hdc,
+                    icon_info.hbmColor,
+                    0,
+                    src_h as u32,
+                    Some(rgba.as_mut_ptr().cast()),
+                    &mut bmi,
+                    DIB_RGB_COLORS,
+                )
+            };
+            unsafe {
+                SelectObject(hdc, old);
+                let _ = DeleteDC(hdc);
+            }
+            if lines == 0 {
+                rgba.clear();
+            } else {
+                let mut any_alpha = false;
+                for px in rgba.as_chunks_mut::<4>().0 {
+                    px.swap(0, 2); // BGRA -> RGBA
+                    if px[3] != 0 {
+                        any_alpha = true;
+                    }
+                }
+                if !any_alpha {
+                    for px in rgba.as_chunks_mut::<4>().0 {
+                        if px[0] != 0 || px[1] != 0 || px[2] != 0 {
+                            px[3] = 255;
+                        }
+                    }
+                }
             }
         }
     }
@@ -1208,10 +1483,104 @@ fn load_windows_icon_rgba(icon_name: &str, exec: &str) -> Option<(u32, u32, Vec<
     }
 
     if rgba.is_empty() {
-        None
-    } else {
-        Some((W as u32, H as u32, rgba))
+        return None;
     }
+    if src_w == 32 && src_h == 32 {
+        return Some((32, 32, rgba));
+    }
+    let img = image::RgbaImage::from_raw(src_w as u32, src_h as u32, rgba)?;
+    let resized = image::imageops::resize(&img, 32, 32, image::imageops::FilterType::Triangle);
+    Some((32, 32, resized.into_raw()))
+}
+
+#[cfg(windows)]
+fn load_windows_icon_rgba(
+    icon_name: &str,
+    exec: &str,
+    wm_class: &str,
+    app_name: &str,
+) -> Option<(u32, u32, Vec<u8>)> {
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::Shell::{SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGetFileInfoW};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        DestroyIcon, GCLP_HICON, GCLP_HICONSM, GetClassLongPtrW, HICON, ICON_BIG, ICON_SMALL2,
+        SendMessageTimeoutW, SMTO_ABORTIFHUNG, WM_GETICON,
+    };
+    use windows::core::HSTRING;
+
+    for raw_src in [icon_name.trim(), exec.trim()] {
+        if raw_src.is_empty() {
+            continue;
+        }
+        let (prog, _) = split_windows_exec(raw_src);
+        let candidate = if Path::new(&prog).exists() {
+            prog.as_str()
+        } else {
+            raw_src
+        };
+        let hpath = HSTRING::from(candidate);
+        let mut sfi = SHFILEINFOW::default();
+        let res = unsafe {
+            SHGetFileInfoW(
+                &hpath,
+                windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES(0),
+                Some(&mut sfi),
+                std::mem::size_of::<SHFILEINFOW>() as u32,
+                SHGFI_ICON | SHGFI_LARGEICON,
+            )
+        };
+        if res != 0 && !sfi.hIcon.is_invalid() {
+            let out = hicon_to_rgba32(sfi.hIcon);
+            let _ = unsafe { DestroyIcon(sfi.hIcon) };
+            if out.is_some() {
+                return out;
+            }
+        }
+    }
+
+    // Fallback: query WM_GETICON / class icon from matching running HWND
+    let needle_wc = wm_class.trim().to_ascii_lowercase();
+    let needle_name = app_name.trim().to_ascii_lowercase();
+    for r in list_windows_running_apps() {
+        let matches = (!needle_wc.is_empty() && r.wm_class.eq_ignore_ascii_case(&needle_wc))
+            || (!needle_name.is_empty() && r.app_name.eq_ignore_ascii_case(&needle_name));
+        if !matches {
+            continue;
+        }
+        if let Some(raw) = r.id.strip_prefix("hwnd:").and_then(|s| s.parse::<isize>().ok()) {
+            let hwnd = HWND(raw as *mut std::ffi::c_void);
+            for icon_arg in [ICON_BIG as usize, ICON_SMALL2 as usize] {
+                let mut res_ptr: usize = 0;
+                let ok = unsafe {
+                    SendMessageTimeoutW(
+                        hwnd,
+                        WM_GETICON,
+                        WPARAM(icon_arg),
+                        LPARAM(0),
+                        SMTO_ABORTIFHUNG,
+                        80,
+                        Some(&mut res_ptr),
+                    )
+                };
+                if ok.0 != 0 && res_ptr != 0 {
+                    let hicon = HICON(res_ptr as *mut std::ffi::c_void);
+                    if let Some(out) = hicon_to_rgba32(hicon) {
+                        return Some(out);
+                    }
+                }
+            }
+            for idx in [GCLP_HICON, GCLP_HICONSM] {
+                let ptr = unsafe { GetClassLongPtrW(hwnd, idx) };
+                if ptr != 0 {
+                    let hicon = HICON(ptr as *mut std::ffi::c_void);
+                    if let Some(out) = hicon_to_rgba32(hicon) {
+                        return Some(out);
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 #[cfg(windows)]

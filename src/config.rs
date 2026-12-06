@@ -223,14 +223,18 @@ pub enum WidgetVisualizerLayout {
     MirrorWave,
     OrbitalPulse,
     MinimalPill,
+    AuroraWave,
+    RingCover,
 }
 
 impl WidgetVisualizerLayout {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 6] = [
         Self::BarsClassic,
         Self::MirrorWave,
         Self::OrbitalPulse,
         Self::MinimalPill,
+        Self::AuroraWave,
+        Self::RingCover,
     ];
 
     pub fn label(self) -> &'static str {
@@ -239,6 +243,8 @@ impl WidgetVisualizerLayout {
             Self::MirrorWave => "Mirror Wave",
             Self::OrbitalPulse => "Orbital Pulse",
             Self::MinimalPill => "Minimal Pill",
+            Self::AuroraWave => "Aurora Wave (end4)",
+            Self::RingCover => "Ring Cover (end4)",
         }
     }
 }
@@ -344,6 +350,51 @@ impl DockTheme {
             Self::CyberNeon => "Cyber Neon",
             Self::EmeraldMist => "Emerald Mist",
             Self::WarmSand => "Warm Sand",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum DockLayoutStyle {
+    #[default]
+    MacOsFloating,
+    Windows11Taskbar,
+    SplitIsland,
+    UbuntuEdge,
+    MinimalCapsule,
+    CommandDeck,
+    NotchBay,
+    BentoTiles,
+    CyberRail,
+    CompactShelf,
+}
+
+impl DockLayoutStyle {
+    pub const ALL: [Self; 10] = [
+        Self::MacOsFloating,
+        Self::Windows11Taskbar,
+        Self::SplitIsland,
+        Self::UbuntuEdge,
+        Self::MinimalCapsule,
+        Self::CommandDeck,
+        Self::NotchBay,
+        Self::BentoTiles,
+        Self::CyberRail,
+        Self::CompactShelf,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::MacOsFloating => "1. macOS Floating",
+            Self::Windows11Taskbar => "2. Windows 11 Bar",
+            Self::SplitIsland => "3. Split Island",
+            Self::UbuntuEdge => "4. Ubuntu Edge Strip",
+            Self::MinimalCapsule => "5. Minimal Capsule",
+            Self::CommandDeck => "6. Command Deck",
+            Self::NotchBay => "7. Notch Bay",
+            Self::BentoTiles => "8. Bento Tiles",
+            Self::CyberRail => "9. Cyber Rail",
+            Self::CompactShelf => "10. Compact Shelf",
         }
     }
 }
@@ -793,6 +844,7 @@ pub struct Config {
     pub fullscreen_excluded_apps: Vec<String>,
     pub idle_display: IdleDisplayMode,
     pub system_pill_show_fps_in_games: bool,
+    pub pill_show_privacy_indicators: bool,
     pub show_idle_mascot: bool,
     pub idle_mascot_gap: f32,
     pub swap_pill_mascot_cover: bool,
@@ -809,25 +861,32 @@ pub struct Config {
     pub desktop_clock_show_background: bool,
     pub desktop_clock_locked: bool,
     pub desktop_clock_date_style: WidgetDateStyle,
+    pub desktop_clock_custom_text: String,
+    pub desktop_clock_custom_font: String,
+    pub desktop_clock_custom_color: [u8; 3],
     pub widget_theme: WidgetTheme,
     pub widget_remove_border: bool,
     pub widget_blur_enabled: bool,
     pub widget_blur_strength: f32,
     pub widget_visualizer_enabled: bool,
     pub widget_visualizer_layout: WidgetVisualizerLayout,
+    pub widget_visualizer_scale: f32,
     pub widget_visualizer_x: f32,
     pub widget_visualizer_y: f32,
     pub widget_calendar_enabled: bool,
     pub widget_calendar_layout: WidgetCalendarLayout,
     pub widget_calendar_show_all_dates: bool,
+    pub widget_calendar_scale: f32,
     pub widget_calendar_x: f32,
     pub widget_calendar_y: f32,
     pub widget_controls_enabled: bool,
     pub widget_controls_layout: WidgetControlsLayout,
+    pub widget_controls_scale: f32,
     pub widget_controls_x: f32,
     pub widget_controls_y: f32,
     pub widget_lyric_enabled: bool,
     pub widget_lyric_layout: WidgetLyricLayout,
+    pub widget_lyric_scale: f32,
     pub widget_lyric_x: f32,
     pub widget_lyric_y: f32,
     pub widget_stack_horizontal: bool,
@@ -838,6 +897,7 @@ pub struct Config {
     pub dock_icon_size: f32,
     pub dock_corner_radius: f32,
     pub dock_theme: DockTheme,
+    pub dock_layout_style: DockLayoutStyle,
     pub dock_color_mode: DockColorMode,
     pub dock_blur_enabled: bool,
     pub dock_blur_strength: f32,
@@ -847,6 +907,7 @@ pub struct Config {
     pub dock_item_margin: f32,
     pub dock_show_previews: bool,
     pub dock_show_tray: bool,
+    pub dock_show_media: bool,
     pub dock_launcher_icon: DockLauncherIcon,
     pub dock_all_apps_grouping: DockAllAppsGrouping,
     pub dock_popup_position: DockPopupPosition,
@@ -944,6 +1005,7 @@ impl Default for Config {
             fullscreen_excluded_apps: Vec::new(),
             idle_display: IdleDisplayMode::Auto,
             system_pill_show_fps_in_games: true,
+            pill_show_privacy_indicators: true,
             show_idle_mascot: true,
             idle_mascot_gap: 7.0,
             swap_pill_mascot_cover: false,
@@ -965,25 +1027,32 @@ impl Default for Config {
             desktop_clock_show_background: true,
             desktop_clock_locked: false,
             desktop_clock_date_style: WidgetDateStyle::FullDate,
+            desktop_clock_custom_text: String::new(),
+            desktop_clock_custom_font: String::new(),
+            desktop_clock_custom_color: [190, 204, 230],
             widget_theme: WidgetTheme::FrostedGlass,
             widget_remove_border: false,
             widget_blur_enabled: true,
             widget_blur_strength: 0.75,
             widget_visualizer_enabled: false,
             widget_visualizer_layout: WidgetVisualizerLayout::BarsClassic,
+            widget_visualizer_scale: 1.0,
             widget_visualizer_x: 48.0,
             widget_visualizer_y: 176.0,
             widget_calendar_enabled: false,
             widget_calendar_layout: WidgetCalendarLayout::MonthGrid,
             widget_calendar_show_all_dates: true,
+            widget_calendar_scale: 1.0,
             widget_calendar_x: 48.0,
             widget_calendar_y: 286.0,
             widget_controls_enabled: false,
             widget_controls_layout: WidgetControlsLayout::ControlDeck,
+            widget_controls_scale: 1.0,
             widget_controls_x: 320.0,
             widget_controls_y: 64.0,
             widget_lyric_enabled: false,
             widget_lyric_layout: WidgetLyricLayout::KaraokeStage,
+            widget_lyric_scale: 1.0,
             widget_lyric_x: 320.0,
             widget_lyric_y: 234.0,
             widget_stack_horizontal: false,
@@ -994,6 +1063,7 @@ impl Default for Config {
             dock_icon_size: 36.0,
             dock_corner_radius: 20.0,
             dock_theme: DockTheme::MacOSGlass,
+            dock_layout_style: DockLayoutStyle::MacOsFloating,
             dock_color_mode: DockColorMode::Auto,
             dock_blur_enabled: true,
             dock_blur_strength: 0.78,
@@ -1003,6 +1073,7 @@ impl Default for Config {
             dock_item_margin: 7.0,
             dock_show_previews: true,
             dock_show_tray: true,
+            dock_show_media: true,
             dock_launcher_icon: DockLauncherIcon::DefaultGrid,
             dock_all_apps_grouping: DockAllAppsGrouping::ByCategory,
             dock_popup_position: DockPopupPosition::AboveDock,

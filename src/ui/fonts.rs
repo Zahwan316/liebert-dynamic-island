@@ -324,3 +324,130 @@ pub fn load_font_spec(ctx: &egui::Context, spec: &FontFileSpec, priority: FontPr
     }
     true
 }
+
+/// Lazily loads CJK, Emoji, Symbol, and Thai fallback fonts into any `egui::Context`
+/// whenever `text` contains non-Latin scripts so widgets/dock never render tofu `□□□`.
+pub fn ensure_fallback_fonts_for_text(ctx: &egui::Context, text: &str) {
+    if text.is_empty() || text.is_ascii() {
+        return;
+    }
+    let mut need_jp_han = false;
+    let mut need_kr = false;
+    let mut need_emoji = false;
+    let mut need_symbols = false;
+    let mut need_thai = false;
+    for ch in text.chars() {
+        let cp = ch as u32;
+        if (0x3040..=0x30FF).contains(&cp)
+            || (0x4E00..=0x9FFF).contains(&cp)
+            || (0x3400..=0x4DBF).contains(&cp)
+            || (0xF900..=0xFAFF).contains(&cp)
+        {
+            need_jp_han = true;
+        } else if (0xAC00..=0xD7AF).contains(&cp)
+            || (0x1100..=0x11FF).contains(&cp)
+            || (0x3130..=0x318F).contains(&cp)
+        {
+            need_kr = true;
+        } else if (0x0E00..=0x0E7F).contains(&cp) {
+            need_thai = true;
+        } else if (0x1F300..=0x1FAFF).contains(&cp) || (0x2600..=0x27BF).contains(&cp) {
+            need_emoji = true;
+        } else if cp > 0x2000 && !ch.is_alphanumeric() {
+            need_symbols = true;
+        }
+    }
+    if !(need_jp_han || need_kr || need_emoji || need_symbols || need_thai) {
+        return;
+    }
+
+    let id = egui::Id::unique("liebert_loaded_fallback_scripts_mask");
+    let mut mask: u8 = ctx.data(|d| d.get_temp::<u8>(id)).unwrap_or(0);
+    let mut changed = false;
+
+    if need_jp_han && (mask & 0b00001) == 0 {
+        mask |= 0b00001;
+        changed = true;
+        for spec in platform_light::cjk_fallback_fonts_for(platform_light::CjkScript::JapaneseOrHan) {
+            load_font_spec(ctx, &spec, FontPriority::Lowest);
+        }
+    }
+    if need_kr && (mask & 0b00010) == 0 {
+        mask |= 0b00010;
+        changed = true;
+        for spec in platform_light::cjk_fallback_fonts_for(platform_light::CjkScript::Korean) {
+            load_font_spec(ctx, &spec, FontPriority::Lowest);
+        }
+    }
+    if need_emoji && (mask & 0b00100) == 0 {
+        mask |= 0b00100;
+        changed = true;
+        for spec in platform_light::extra_fallback_fonts_for(platform_light::ExtraScript::Emoji) {
+            load_font_spec(ctx, &spec, FontPriority::Lowest);
+        }
+    }
+    if need_symbols && (mask & 0b01000) == 0 {
+        mask |= 0b01000;
+        changed = true;
+        for spec in platform_light::extra_fallback_fonts_for(platform_light::ExtraScript::Symbols) {
+            load_font_spec(ctx, &spec, FontPriority::Lowest);
+        }
+    }
+    if need_thai && (mask & 0b10000) == 0 {
+        mask |= 0b10000;
+        changed = true;
+        for spec in platform_light::extra_fallback_fonts_for(platform_light::ExtraScript::Thai) {
+            load_font_spec(ctx, &spec, FontPriority::Lowest);
+        }
+    }
+    if changed {
+        ctx.data_mut(|d| d.insert_temp(id, mask));
+    }
+}
+
+/// Resolves a user-selected font name (including `"Monospace"`, `"Proportional"`, or an
+/// installed system font) into a `FontId` for a specific `egui::Context`, caching the load.
+pub fn resolve_custom_font_id(ctx: &egui::Context, font_name: &str, size: f32) -> FontId {
+    let trimmed = font_name.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("Proportional") || trimmed.eq_ignore_ascii_case("Default") {
+        return FontId::proportional(size);
+    }
+    if trimmed.eq_ignore_ascii_case("Monospace") || trimmed.eq_ignore_ascii_case("Mono") {
+        return FontId::monospace(size);
+    }
+    if trimmed.eq_ignore_ascii_case("Bold") {
+        return lyrics_bold_font(size);
+    }
+    let cache_id = egui::Id::unique("liebert_custom_widget_font_name");
+    let loaded_name: Option<String> = ctx.data(|d| d.get_temp(cache_id));
+    let fam_name = "ClockCustomFont";
+    if loaded_name.as_deref() != Some(trimmed) {
+        let installed = platform_light::list_installed_fonts();
+        let needle = trimmed.to_ascii_lowercase();
+        if let Some(found) = installed
+            .iter()
+            .find(|f| f.name.eq_ignore_ascii_case(trimmed))
+            .or_else(|| installed.iter().find(|f| f.name.to_ascii_lowercase().contains(&needle)))
+            && let Some(blob) = load_font_blob(&found.path)
+        {
+            let font_data = egui::FontData::from_blob(blob, 0);
+            ctx.add_font(FontInsert::new(
+                "clock_custom_font_face",
+                font_data,
+                vec![InsertFontFamily {
+                    family: egui::FontFamily::Name(Arc::from(fam_name)),
+                    priority: FontPriority::Highest,
+                }],
+            ));
+            ctx.data_mut(|d| d.insert_temp(cache_id, trimmed.to_owned()));
+            return FontId::new(size, egui::FontFamily::Name(Arc::from(fam_name)));
+        }
+        ctx.data_mut(|d| d.insert_temp(cache_id, format!("__missing:{trimmed}")));
+        return FontId::proportional(size);
+    }
+    if loaded_name.as_deref() == Some(trimmed) {
+        FontId::new(size, egui::FontFamily::Name(Arc::from(fam_name)))
+    } else {
+        FontId::proportional(size)
+    }
+}

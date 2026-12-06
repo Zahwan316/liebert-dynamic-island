@@ -1238,15 +1238,12 @@ mod imp {
 
             let rtss_sample = read_rtss_sample(fg.pid, &fg.app_name);
             let non_game = crate::platform::is_known_non_game_app(&fg.app_name);
-            let rtss_matched = rtss_sample.is_some_and(|(_, _, rpid)| {
-                fg.pid == Some(rpid) || (!non_game && (fg.exclusive || fg.windowed))
-            });
-            let exe_rendering_3d = !non_game
-                && (fg_pid_gpu_pct.is_some_and(|g| g >= 3.0)
-                    || ((fg.exclusive || fg.windowed) && gpu_pct.is_some_and(|g| g >= 8.0))
-                    || (fg.app_name.to_ascii_lowercase().ends_with(".exe")
-                        && gpu_pct.is_some_and(|g| g >= 10.0)));
-            let game_active = fg.is_game || rtss_matched || exe_rendering_3d;
+            let rtss_matched = !non_game
+                && rtss_sample.is_some_and(|(_, _, rpid)| {
+                    fg.pid == Some(rpid) || (fg.exclusive || fg.windowed)
+                });
+            let exe_rendering_3d = !non_game && fg_pid_gpu_pct.is_some_and(|g| g >= 8.0);
+            let game_active = !non_game && (fg.is_game || rtss_matched || exe_rendering_3d);
             let mut game_name = String::new();
             let mut fps = None;
             let mut fps_avg = None;
@@ -1622,8 +1619,10 @@ mod imp {
             out.gpu_vram_total_mb = vram_total;
 
             let fg = crate::platform::snapshot_foreground();
-            let game_active =
-                fg.is_game || ((fg.exclusive || fg.windowed) && gpu_pct.is_some_and(|g| g >= 12.0));
+            let non_game = crate::platform::is_known_non_game_app(&fg.app_name);
+            let game_active = !non_game
+                && (fg.is_game
+                    || ((fg.exclusive || fg.windowed) && gpu_pct.is_some_and(|g| g >= 25.0)));
             out.game_active = game_active;
             if game_active {
                 out.game_name = fg.app_name.clone();
