@@ -457,6 +457,7 @@ pub struct IslandApp {
     #[cfg(not(windows))]
     dock_state: dock::DockRuntimeState,
     guide_game: GameGuideGame,
+    guide_game_selected: bool,
     guide_genshin_region: usize,
     guide_genshin_marker_query: String,
     guide_genshin_status: Option<String>,
@@ -671,6 +672,7 @@ impl IslandApp {
             #[cfg(not(windows))]
             dock_state: dock::DockRuntimeState::default(),
             guide_game: GameGuideGame::default(),
+            guide_game_selected: false,
             guide_genshin_region: 0,
             guide_genshin_marker_query: String::new(),
             guide_genshin_status: None,
@@ -745,6 +747,39 @@ impl IslandApp {
         }
     }
 
+    fn sync_shared_widget_media(&self, _now: Instant) {
+        if !(self.config.widget_visualizer_enabled || self.config.widget_lyric_enabled) {
+            return;
+        }
+        let mut snap = desktop_clock::SharedWidgetMedia::default();
+        if let Some(m) = &self.media {
+            snap.active = true;
+            snap.playing = m.is_playing;
+            snap.title = m.title.clone();
+            snap.artist = m.artist.clone();
+            snap.position_ms = m.position_ms;
+            snap.duration_ms = m.duration_ms;
+            let pos = (snap.position_ms as i64 + self.config.lyric_offset_ms).max(0) as u64;
+            match &self.lyrics {
+                LyricsData::Synced(lines) if !lines.is_empty() => {
+                    let idx = lines.iter().rposition(|l| l.time_ms <= pos).unwrap_or(0);
+                    snap.current_line = lines[idx].text.clone();
+                    if let Some(next) = lines.get(idx + 1) {
+                        snap.next_line = next.text.clone();
+                    }
+                }
+                LyricsData::Plain(lines) if !lines.is_empty() => {
+                    snap.current_line = lines[0].text.clone();
+                    if let Some(next) = lines.get(1) {
+                        snap.next_line = next.text.clone();
+                    }
+                }
+                _ => {}
+            }
+        }
+        desktop_clock::update_shared_widget_media(snap);
+    }
+
     fn effective_idle_mode(&self) -> IdleDisplayMode {
         if let Some(tab_mode) = self.active_tab.idle_mode_override() {
             return tab_mode;
@@ -752,7 +787,16 @@ impl IslandApp {
         if self.config.system_pill_show_fps_in_games && self.system_metrics.game_active {
             return IdleDisplayMode::System;
         }
-        match self.config.idle_display {
+        let non_game_fps_fallback = self.config.idle_display == IdleDisplayMode::System
+            && self.config.system_pill_show_fps_in_games
+            && !self.system_metrics.game_active
+            && !self.last_fullscreen_is_game;
+        let effective = if non_game_fps_fallback {
+            IdleDisplayMode::Auto
+        } else {
+            self.config.idle_display
+        };
+        match effective {
             IdleDisplayMode::Auto => {
                 if self.config.show_lyrics && self.media.is_some() {
                     IdleDisplayMode::Lyrics
@@ -1857,6 +1901,7 @@ impl IslandApp {
         self.last_fullscreen_windowed = snap.fullscreen.windowed;
         self.last_fullscreen_app = snap.fullscreen.app_name;
         self.last_fullscreen_is_game = snap.fullscreen.is_game;
+        self.sync_shared_widget_media(now);
         if snap.open_settings {
             self.open_settings(SettingsTab::Appearance, ctx);
         }
@@ -3404,12 +3449,17 @@ impl IslandApp {
             .input(|i| i.viewport().monitor_size)
             .unwrap_or_else(|| Vec2::new(platform::primary_monitor_logical_width(ppp), 900.0));
 
-        if self.config.any_desktop_widget_enabled() {
-            let sz = desktop_clock::estimate_desktop_clock_size(&self.config);
-            let vp_id = egui::ViewportId::from_hash_of("liebert_desktop_clock");
+        self.sync_shared_widget_media(now);
+        for kind in desktop_clock::DesktopWidgetKind::ALL {
+            if !kind.is_enabled(&self.config) {
+                continue;
+            }
+            let sz = desktop_clock::estimate_single_widget_size(&self.config, kind);
+            let (wx, wy) = kind.position(&self.config);
+            let vp_id = egui::ViewportId::from_hash_of(kind.id_salt());
             let builder = egui::ViewportBuilder::default()
-                .with_title("Liebert Desktop Clock")
-                .with_app_id("liebert-desktop-clock")
+                .with_title("Liebert Desktop Widget")
+                .with_app_id(kind.id_salt())
                 .with_decorations(false)
                 .with_transparent(true)
                 .with_taskbar(false)
@@ -3417,29 +3467,27 @@ impl IslandApp {
                 .with_resizable(false)
                 .with_window_level(egui::WindowLevel::AlwaysOnBottom)
                 .with_inner_size(sz)
-                .with_position(Pos2::new(
-                    self.config.desktop_clock_x,
-                    self.config.desktop_clock_y,
-                ));
+                .with_position(Pos2::new(wx, wy));
             let cfg_ref = &mut self.config;
             ctx.show_viewport_immediate(vp_id, builder, |ui, _| {
-                let out = desktop_clock::render_desktop_clock_ui(ui, cfg_ref);
+                let out = desktop_clock::render_single_widget_ui(ui, cfg_ref, kind);
                 if let Some(delta) = out.drag_delta {
-                    cfg_ref.desktop_clock_x = (cfg_ref.desktop_clock_x + delta.x)
-                        .clamp(0.0, (mon_size.x - sz.x).max(0.0));
-                    cfg_ref.desktop_clock_y = (cfg_ref.desktop_clock_y + delta.y)
-                        .clamp(0.0, (mon_size.y - sz.y).max(0.0));
+                    let (cur_x, cur_y) = kind.position(cfg_ref);
+                    let nx = (cur_x + delta.x).clamp(0.0, (mon_size.x - sz.x).max(0.0));
+                    let ny = (cur_y + delta.y).clamp(0.0, (mon_size.y - sz.y).max(0.0));
+                    kind.set_position(cfg_ref, nx, ny);
                     ui.ctx()
-                        .send_viewport_cmd(ViewportCommand::OuterPosition(Pos2::new(
-                            cfg_ref.desktop_clock_x,
-                            cfg_ref.desktop_clock_y,
-                        )));
+                        .send_viewport_cmd(ViewportCommand::OuterPosition(Pos2::new(nx, ny)));
                 }
                 if out.drag_stopped {
                     aux_config_dirty = true;
                 }
                 ui.ctx().request_repaint_after(Duration::from_millis(
-                    if cfg_ref.widget_visualizer_enabled {
+                    if matches!(
+                        kind,
+                        desktop_clock::DesktopWidgetKind::Visualizer
+                            | desktop_clock::DesktopWidgetKind::Lyric
+                    ) {
                         33
                     } else if cfg_ref.desktop_clock_show_seconds {
                         500
@@ -3491,9 +3539,12 @@ impl IslandApp {
 
             if self.dock_state.all_apps_open {
                 let pop_sz = dock::ALL_APPS_POPUP_SIZE;
-                let pop_x = dock_x.clamp(8.0, (mon_size.x - pop_sz.x - 8.0).max(8.0));
-                let pop_y =
-                    (mon_size.y - (self.config.dock_icon_size + 26.0) - pop_sz.y - 12.0).max(8.0);
+                let pop_pos = dock::compute_all_apps_popup_pos(
+                    &self.config,
+                    mon_size.x,
+                    mon_size.y,
+                    self.config.dock_icon_size + 26.0,
+                );
                 let pop_id = egui::ViewportId::from_hash_of("liebert_dock_apps");
                 let pop_builder = egui::ViewportBuilder::default()
                     .with_title("Liebert All Apps")
@@ -3505,7 +3556,7 @@ impl IslandApp {
                     .with_resizable(false)
                     .with_window_level(egui::WindowLevel::AlwaysOnTop)
                     .with_inner_size(pop_sz)
-                    .with_position(Pos2::new(pop_x, pop_y));
+                    .with_position(pop_pos);
                 let cfg_ref = &mut self.config;
                 let ds_ref = &mut self.dock_state;
                 ctx.show_viewport_immediate(pop_id, pop_builder, |ui, _| {
@@ -11147,8 +11198,77 @@ impl IslandApp {
             return;
         }
 
+        if !self.guide_game_selected {
+            ui.label(
+                RichText::new("Select a game to open its guide inside the Island")
+                    .size(9.5 * s)
+                    .color(muted),
+            );
+            ui.add_space(6.0 * s);
+            let avail_w = ui.available_width();
+            let card_w = ((avail_w - 8.0 * s) * 0.5).max(120.0);
+            egui::Grid::new("game_guide_grid")
+                .num_columns(2)
+                .spacing(Vec2::new(8.0 * s, 8.0 * s))
+                .show(ui, |ui| {
+                    for (idx, game) in GameGuideGame::ALL.iter().enumerate() {
+                        let (rect, resp) =
+                            ui.allocate_exact_size(Vec2::new(card_w, 64.0 * s), Sense::click());
+                        let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+                        let bg = if resp.hovered() {
+                            surface_tint(is_light, 26)
+                        } else {
+                            surface_tint(is_light, 14)
+                        };
+                        ui.painter().rect_filled(rect, CornerRadius::same(10), bg);
+                        let inner = rect.shrink(10.0 * s);
+                        ui.painter().text(
+                            Pos2::new(inner.left(), inner.top() + 8.0 * s),
+                            Align2::LEFT_CENTER,
+                            game.label(),
+                            ui_bold_font(11.0 * s),
+                            text_col,
+                        );
+                        ui.painter().text(
+                            Pos2::new(inner.left(), inner.bottom() - 8.0 * s),
+                            Align2::LEFT_CENTER,
+                            game.subtitle(),
+                            FontId::proportional(8.8 * s),
+                            muted,
+                        );
+                        if resp.clicked() {
+                            self.guide_game = *game;
+                            self.guide_game_selected = true;
+                            self.guide_val_picker = None;
+                        }
+                        if (idx + 1) % 2 == 0 {
+                            ui.end_row();
+                        }
+                    }
+                });
+            return;
+        }
+
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 5.0 * s;
+            if ui
+                .add(
+                    egui::Button::new(
+                        RichText::new("◀ Games")
+                            .font(ui_bold_font(9.2 * s))
+                            .color(text_col),
+                    )
+                    .fill(surface_tint(is_light, 16))
+                    .corner_radius(CornerRadius::same(7))
+                    .min_size(Vec2::new(0.0, 21.0 * s)),
+                )
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .clicked()
+            {
+                self.guide_game_selected = false;
+                self.guide_val_picker = None;
+                return;
+            }
             for game in GameGuideGame::ALL {
                 let active = self.guide_game == game;
                 if ui

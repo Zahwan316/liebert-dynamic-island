@@ -14,11 +14,12 @@ use crate::calendar_types::{
 };
 use crate::clock_light::{format_clock, is_valid_timezone};
 use crate::config::{
-    BackgroundMaterial, COMMON_TIMEZONES, Config, DesktopClockLayout, DockAllAppsLayout,
-    DockColorMode, DockTheme, IdleDisplayMode, IdlePillIcon, IdlePillModule, KaraokeAnimation,
-    KaraokeLyricMode, LyricLayout, SliderShape, TRANSLATE_LANGUAGES, TaskbarFormat,
-    TaskbarPosition, TextAlign, ThemeMode, WidgetCalendarLayout, WidgetControlsLayout,
-    WidgetDateStyle, WidgetTheme, WidgetVisualizerLayout,
+    BackgroundMaterial, COMMON_TIMEZONES, Config, DesktopClockLayout, DockAllAppsGrouping,
+    DockAllAppsLayout, DockColorMode, DockLauncherIcon, DockPopupPosition, DockTheme,
+    IdleDisplayMode, IdlePillIcon, IdlePillModule, KaraokeAnimation, KaraokeLyricMode, LyricLayout,
+    SliderShape, TRANSLATE_LANGUAGES, TaskbarFormat, TaskbarPosition, TextAlign, ThemeMode,
+    WidgetCalendarLayout, WidgetControlsLayout, WidgetDateStyle, WidgetLyricLayout, WidgetTheme,
+    WidgetVisualizerLayout,
 };
 use crate::dock::discover_windows_taskbar_pinned_apps;
 use crate::discord::{DISCORD_DEFAULT_REDIRECT_URI, run_discord_oauth_browser};
@@ -2743,6 +2744,20 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                     Some("Show open window previews & quick close when hovering an app"),
                     accent,
                 );
+                changed |= setting_toggle_row_new(
+                    ui,
+                    &mut config.dock_auto_hide,
+                    "Auto-hide dock",
+                    Some("Hide dock until cursor moves to the bottom edge"),
+                    accent,
+                );
+                changed |= setting_toggle_row_new(
+                    ui,
+                    &mut config.dock_show_tray,
+                    "Show open tray on dock",
+                    Some("Display live Wi-Fi, Bluetooth & audio tray icons on the dock"),
+                    accent,
+                );
             });
         },
     );
@@ -2759,6 +2774,16 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                 |v| format!("{v:.0} px"),
                 "Icon size",
                 None,
+                accent,
+            );
+            changed |= setting_slider_row_new(
+                ui,
+                &mut config.dock_corner_radius,
+                6.0..=28.0,
+                Some(1.0),
+                |v| format!("{v:.0} px"),
+                "Dock rounded radius",
+                Some("Corner roundness of the dock capsule"),
                 accent,
             );
             changed |= setting_slider_row_new(
@@ -2783,8 +2808,75 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
             );
             setting_row_new(
                 ui,
+                "All Apps button icon",
+                Some("Choose default grid, OS emblem, or custom launcher icon"),
+                accent,
+                |ui| {
+                    egui::ComboBox::from_id_salt("dock_launcher_icon")
+                        .width(control_w)
+                        .selected_text(config.dock_launcher_icon.label())
+                        .show_ui(ui, |ui| {
+                            for icon in DockLauncherIcon::ALL {
+                                if ui
+                                    .selectable_value(
+                                        &mut config.dock_launcher_icon,
+                                        icon,
+                                        icon.label(),
+                                    )
+                                    .changed()
+                                {
+                                    changed = true;
+                                }
+                            }
+                        });
+                },
+            );
+            setting_row_new(
+                ui,
+                "All Apps modal position",
+                Some("Above dock, center screen, or 10 custom screen positions"),
+                accent,
+                |ui| {
+                    egui::ComboBox::from_id_salt("dock_popup_position")
+                        .width(control_w)
+                        .selected_text(config.dock_popup_position.label())
+                        .show_ui(ui, |ui| {
+                            for pos in DockPopupPosition::ALL {
+                                if ui
+                                    .selectable_value(
+                                        &mut config.dock_popup_position,
+                                        pos,
+                                        pos.label(),
+                                    )
+                                    .changed()
+                                {
+                                    changed = true;
+                                }
+                            }
+                        });
+                },
+            );
+            setting_row_new(
+                ui,
+                "All Apps grouping",
+                Some("Group apps by function or alphabetically A - Z"),
+                accent,
+                |ui| {
+                    changed |= segmented_bar(
+                        ui,
+                        &[
+                            (DockAllAppsGrouping::ByCategory, "By Function"),
+                            (DockAllAppsGrouping::Alphabetical, "A - Z"),
+                        ],
+                        &mut config.dock_all_apps_grouping,
+                        accent,
+                    );
+                },
+            );
+            setting_row_new(
+                ui,
                 "All Apps modal layout",
-                Some("Grouped category view when opening All Applications"),
+                Some("Grid or List view when opening All Applications"),
                 accent,
                 |ui| {
                     changed |= segmented_bar(
@@ -3007,6 +3099,14 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                     if settings_button(ui, "Reset position", false, accent).clicked() {
                         config.desktop_clock_x = 48.0;
                         config.desktop_clock_y = 64.0;
+                        config.widget_visualizer_x = 48.0;
+                        config.widget_visualizer_y = 176.0;
+                        config.widget_calendar_x = 48.0;
+                        config.widget_calendar_y = 286.0;
+                        config.widget_controls_x = 320.0;
+                        config.widget_controls_y = 64.0;
+                        config.widget_lyric_x = 320.0;
+                        config.widget_lyric_y = 234.0;
                         changed = true;
                     }
                 },
@@ -3156,6 +3256,52 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                                 if ui
                                     .selectable_value(
                                         &mut config.widget_calendar_layout,
+                                        layout,
+                                        layout.label(),
+                                    )
+                                    .changed()
+                                {
+                                    changed = true;
+                                }
+                            }
+                        });
+                },
+            );
+            changed |= setting_toggle_row_new(
+                ui,
+                &mut config.widget_calendar_show_all_dates,
+                "Show all dates in full calendar",
+                Some("Include adjacent month dates in the 6x7 calendar grid"),
+                accent,
+            );
+        });
+    });
+
+    ui.add_space(SP_3);
+
+    settings_section(ui, "Lyric Widget", None, |ui| {
+        changed |= setting_toggle_row_new(
+            ui,
+            &mut config.widget_lyric_enabled,
+            "Show Lyric widget",
+            Some("Floating synced lyrics & now-playing progress widget on desktop"),
+            accent,
+        );
+        ui.add_enabled_ui(config.widget_lyric_enabled, |ui| {
+            setting_row_new(
+                ui,
+                "Lyric layout",
+                Some("Karaoke Stage, Dual Line, Compact Line, or Minimal Bar"),
+                accent,
+                |ui| {
+                    egui::ComboBox::from_id_salt("widget_lyric_layout")
+                        .width(control_w)
+                        .selected_text(config.widget_lyric_layout.label())
+                        .show_ui(ui, |ui| {
+                            for layout in WidgetLyricLayout::ALL {
+                                if ui
+                                    .selectable_value(
+                                        &mut config.widget_lyric_layout,
                                         layout,
                                         layout.label(),
                                     )

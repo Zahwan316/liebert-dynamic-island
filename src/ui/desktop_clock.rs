@@ -1,3 +1,4 @@
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use chrono::{Datelike, NaiveDate, Timelike};
@@ -8,10 +9,113 @@ use egui::{
 use crate::clock::format_clock_with_date;
 use crate::config::{
     Config, DesktopClockLayout, ThemeMode, WidgetCalendarLayout, WidgetControlsLayout,
-    WidgetDateStyle, WidgetTheme, WidgetVisualizerLayout,
+    WidgetDateStyle, WidgetLyricLayout, WidgetTheme, WidgetVisualizerLayout,
 };
 use crate::controls::{ControlsCommand, dispatch_widget_control, read_shared_snapshot};
 use crate::ui::icons::{IconKind, paint_icon};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DesktopWidgetKind {
+    Clock,
+    Visualizer,
+    Calendar,
+    Controls,
+    Lyric,
+}
+
+impl DesktopWidgetKind {
+    pub const ALL: [Self; 5] = [
+        Self::Clock,
+        Self::Visualizer,
+        Self::Calendar,
+        Self::Controls,
+        Self::Lyric,
+    ];
+
+    pub fn is_enabled(self, config: &Config) -> bool {
+        match self {
+            Self::Clock => config.desktop_clock_enabled,
+            Self::Visualizer => config.widget_visualizer_enabled,
+            Self::Calendar => config.widget_calendar_enabled,
+            Self::Controls => config.widget_controls_enabled,
+            Self::Lyric => config.widget_lyric_enabled,
+        }
+    }
+
+    pub fn position(self, config: &Config) -> (f32, f32) {
+        match self {
+            Self::Clock => (config.desktop_clock_x, config.desktop_clock_y),
+            Self::Visualizer => (config.widget_visualizer_x, config.widget_visualizer_y),
+            Self::Calendar => (config.widget_calendar_x, config.widget_calendar_y),
+            Self::Controls => (config.widget_controls_x, config.widget_controls_y),
+            Self::Lyric => (config.widget_lyric_x, config.widget_lyric_y),
+        }
+    }
+
+    pub fn set_position(self, config: &mut Config, x: f32, y: f32) {
+        match self {
+            Self::Clock => {
+                config.desktop_clock_x = x;
+                config.desktop_clock_y = y;
+            }
+            Self::Visualizer => {
+                config.widget_visualizer_x = x;
+                config.widget_visualizer_y = y;
+            }
+            Self::Calendar => {
+                config.widget_calendar_x = x;
+                config.widget_calendar_y = y;
+            }
+            Self::Controls => {
+                config.widget_controls_x = x;
+                config.widget_controls_y = y;
+            }
+            Self::Lyric => {
+                config.widget_lyric_x = x;
+                config.widget_lyric_y = y;
+            }
+        }
+    }
+
+    pub fn id_salt(self) -> &'static str {
+        match self {
+            Self::Clock => "liebert_widget_clock",
+            Self::Visualizer => "liebert_widget_visualizer",
+            Self::Calendar => "liebert_widget_calendar",
+            Self::Controls => "liebert_widget_controls",
+            Self::Lyric => "liebert_widget_lyric",
+        }
+    }
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct SharedWidgetMedia {
+    pub active: bool,
+    pub playing: bool,
+    pub title: String,
+    pub artist: String,
+    pub position_ms: u64,
+    pub duration_ms: u64,
+    pub current_line: String,
+    pub next_line: String,
+}
+
+static SHARED_WIDGET_MEDIA: OnceLock<Mutex<SharedWidgetMedia>> = OnceLock::new();
+
+pub fn update_shared_widget_media(snapshot: SharedWidgetMedia) {
+    let lock = SHARED_WIDGET_MEDIA.get_or_init(|| Mutex::new(SharedWidgetMedia::default()));
+    if let Ok(mut guard) = lock.lock() {
+        *guard = snapshot;
+    }
+}
+
+pub fn read_shared_widget_media() -> SharedWidgetMedia {
+    SHARED_WIDGET_MEDIA
+        .get_or_init(|| Mutex::new(SharedWidgetMedia::default()))
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
 
 #[cfg_attr(windows, allow(dead_code))]
 #[derive(Debug, Clone, Copy, Default)]
@@ -189,10 +293,10 @@ fn clock_card_size(config: &Config) -> Vec2 {
 fn visualizer_card_size(config: &Config) -> Vec2 {
     let s = config.desktop_clock_scale.clamp(0.7, 1.8);
     let (w, h) = match config.widget_visualizer_layout {
-        WidgetVisualizerLayout::BarsClassic => (240.0, 86.0),
+        WidgetVisualizerLayout::BarsClassic => (240.0, 88.0),
         WidgetVisualizerLayout::MirrorWave => (252.0, 92.0),
         WidgetVisualizerLayout::OrbitalPulse => (156.0, 136.0),
-        WidgetVisualizerLayout::MinimalPill => (216.0, 48.0),
+        WidgetVisualizerLayout::MinimalPill => (220.0, 48.0),
     };
     Vec2::new((w * s).round(), (h * s).round())
 }
@@ -201,7 +305,7 @@ fn calendar_card_size(config: &Config) -> Vec2 {
     let s = config.desktop_clock_scale.clamp(0.7, 1.8);
     let (w, h) = match config.widget_calendar_layout {
         WidgetCalendarLayout::TodaySplit => (252.0, 96.0),
-        WidgetCalendarLayout::MonthGrid => (248.0, 198.0),
+        WidgetCalendarLayout::MonthGrid => (252.0, 206.0),
         WidgetCalendarLayout::AgendaCompact => (252.0, 126.0),
         WidgetCalendarLayout::WeekStrip => (272.0, 84.0),
     };
@@ -219,36 +323,31 @@ fn controls_card_size(config: &Config) -> Vec2 {
     Vec2::new((w * s).round(), (h * s).round())
 }
 
-/// Estimates the logical widget size for all enabled desktop widgets.
+fn lyric_card_size(config: &Config) -> Vec2 {
+    let s = config.desktop_clock_scale.clamp(0.7, 1.8);
+    let (w, h) = match config.widget_lyric_layout {
+        WidgetLyricLayout::KaraokeStage => (296.0, 114.0),
+        WidgetLyricLayout::DualLine => (284.0, 92.0),
+        WidgetLyricLayout::CompactLine => (272.0, 62.0),
+        WidgetLyricLayout::MinimalBar => (248.0, 46.0),
+    };
+    Vec2::new((w * s).round(), (h * s).round())
+}
+
+pub fn estimate_single_widget_size(config: &Config, kind: DesktopWidgetKind) -> Vec2 {
+    match kind {
+        DesktopWidgetKind::Clock => clock_card_size(config),
+        DesktopWidgetKind::Visualizer => visualizer_card_size(config),
+        DesktopWidgetKind::Calendar => calendar_card_size(config),
+        DesktopWidgetKind::Controls => controls_card_size(config),
+        DesktopWidgetKind::Lyric => lyric_card_size(config),
+    }
+}
+
+/// Estimates the logical widget size (for single Clock or fallback).
+#[cfg(test)]
 pub fn estimate_desktop_clock_size(config: &Config) -> Vec2 {
-    let gap = config.widget_gap.clamp(4.0, 24.0);
-    let mut cards = Vec::new();
-    if config.desktop_clock_enabled {
-        cards.push(clock_card_size(config));
-    }
-    if config.widget_visualizer_enabled {
-        cards.push(visualizer_card_size(config));
-    }
-    if config.widget_calendar_enabled {
-        cards.push(calendar_card_size(config));
-    }
-    if config.widget_controls_enabled {
-        cards.push(controls_card_size(config));
-    }
-    if cards.is_empty() {
-        return clock_card_size(config);
-    }
-    if config.widget_stack_horizontal {
-        let total_w: f32 =
-            cards.iter().map(|c| c.x).sum::<f32>() + gap * (cards.len().saturating_sub(1) as f32);
-        let max_h = cards.iter().map(|c| c.y).fold(0.0f32, f32::max);
-        Vec2::new(total_w.round(), max_h.round())
-    } else {
-        let max_w = cards.iter().map(|c| c.x).fold(0.0f32, f32::max);
-        let total_h: f32 =
-            cards.iter().map(|c| c.y).sum::<f32>() + gap * (cards.len().saturating_sub(1) as f32);
-        Vec2::new(max_w.round(), total_h.round())
-    }
+    clock_card_size(config)
 }
 
 fn paint_widget_surface(
@@ -270,7 +369,12 @@ fn paint_widget_surface(
         }
         if !config.widget_remove_border {
             let stroke_col = if hovered && !config.desktop_clock_locked {
-                Color32::from_rgba_unmultiplied(pal.accent.r(), pal.accent.g(), pal.accent.b(), 120)
+                Color32::from_rgba_unmultiplied(
+                    pal.accent.r(),
+                    pal.accent.g(),
+                    pal.accent.b(),
+                    120,
+                )
             } else {
                 pal.border
             };
@@ -294,7 +398,12 @@ fn paint_widget_surface(
                 radius,
                 Stroke::new(
                     1.0,
-                    Color32::from_rgba_unmultiplied(pal.accent.r(), pal.accent.g(), pal.accent.b(), 120),
+                    Color32::from_rgba_unmultiplied(
+                        pal.accent.r(),
+                        pal.accent.g(),
+                        pal.accent.b(),
+                        120,
+                    ),
                 ),
                 egui::StrokeKind::Inside,
             );
@@ -302,19 +411,22 @@ fn paint_widget_surface(
     }
 }
 
-/// Renders all enabled draggable desktop widgets and reports drag/hover events.
-pub fn render_desktop_clock_ui(ui: &mut egui::Ui, config: &Config) -> DesktopClockOutput {
+/// Renders one independent draggable desktop widget and reports its own drag/hover events.
+pub fn render_single_widget_ui(
+    ui: &mut egui::Ui,
+    config: &Config,
+    kind: DesktopWidgetKind,
+) -> DesktopClockOutput {
     let s = config.desktop_clock_scale.clamp(0.7, 1.8);
     let pal = WidgetPalette::resolve(config);
-    let gap = config.widget_gap.clamp(4.0, 24.0);
-    let canvas = ui.max_rect();
+    let rect = ui.max_rect().shrink(2.0);
 
     let sense = if config.desktop_clock_locked {
         Sense::hover()
     } else {
         Sense::click_and_drag()
     };
-    let mut bg_resp = ui.interact(canvas, ui.scope_id().with("desktop_widgets_drag"), sense);
+    let mut bg_resp = ui.interact(rect, ui.scope_id().with(kind.id_salt()), sense);
     if !config.desktop_clock_locked {
         let cursor = if bg_resp.dragged() {
             CursorIcon::Grabbing
@@ -325,45 +437,30 @@ pub fn render_desktop_clock_ui(ui: &mut egui::Ui, config: &Config) -> DesktopClo
     }
     let hovered = bg_resp.hovered() || bg_resp.dragged();
 
-    if config.widget_visualizer_enabled {
-        ui.ctx().request_repaint_after(Duration::from_millis(33));
-    }
-
-    let mut cur_x = canvas.left();
-    let mut cur_y = canvas.top();
-    let mut next_rect = |sz: Vec2| -> Rect {
-        if config.widget_stack_horizontal {
-            let rect = Rect::from_min_size(Pos2::new(cur_x, canvas.top()), sz).shrink(2.0);
-            cur_x += sz.x + gap;
-            rect
+    if matches!(kind, DesktopWidgetKind::Visualizer | DesktopWidgetKind::Lyric) {
+        let media = read_shared_widget_media();
+        if media.playing {
+            ui.ctx().request_repaint_after(Duration::from_millis(33));
         } else {
-            let rect = Rect::from_min_size(Pos2::new(canvas.left(), cur_y), sz).shrink(2.0);
-            cur_y += sz.y + gap;
-            rect
+            ui.ctx().request_repaint_after(Duration::from_millis(900));
         }
-    };
+    }
 
-    if config.desktop_clock_enabled {
-        let rect = next_rect(clock_card_size(config));
-        render_clock_widget(ui, rect, s, config, &pal, hovered);
-    }
-    if config.widget_visualizer_enabled {
-        let rect = next_rect(visualizer_card_size(config));
-        render_visualizer_widget(ui, rect, s, config, &pal, hovered);
-    }
-    if config.widget_calendar_enabled {
-        let rect = next_rect(calendar_card_size(config));
-        render_calendar_widget(ui, rect, s, config, &pal, hovered);
-    }
-    if config.widget_controls_enabled {
-        let rect = next_rect(controls_card_size(config));
-        render_controls_widget(ui, rect, s, config, &pal, hovered);
+    match kind {
+        DesktopWidgetKind::Clock => render_clock_widget(ui, rect, s, config, &pal, hovered),
+        DesktopWidgetKind::Visualizer => {
+            render_visualizer_widget(ui, rect, s, config, &pal, hovered);
+        }
+        DesktopWidgetKind::Calendar => render_calendar_widget(ui, rect, s, config, &pal, hovered),
+        DesktopWidgetKind::Controls => render_controls_widget(ui, rect, s, config, &pal, hovered),
+        DesktopWidgetKind::Lyric => render_lyric_widget(ui, rect, s, config, &pal, hovered),
     }
 
     if hovered && !config.desktop_clock_locked {
-        let dot_col = Color32::from_rgba_unmultiplied(pal.accent.r(), pal.accent.g(), pal.accent.b(), 180);
+        let dot_col =
+            Color32::from_rgba_unmultiplied(pal.accent.r(), pal.accent.g(), pal.accent.b(), 180);
         ui.painter().circle_filled(
-            Pos2::new(canvas.right() - 10.0 * s, canvas.top() + 10.0 * s),
+            Pos2::new(rect.right() - 10.0 * s, rect.top() + 10.0 * s),
             2.5 * s,
             dot_col,
         );
@@ -373,6 +470,12 @@ pub fn render_desktop_clock_ui(ui: &mut egui::Ui, config: &Config) -> DesktopClo
         drag_delta: bg_resp.dragged().then(|| bg_resp.drag_delta()),
         drag_stopped: bg_resp.drag_stopped(),
     }
+}
+
+/// Legacy single-clock entry point (kept for unit test compatibility).
+#[allow(dead_code)]
+pub fn render_desktop_clock_ui(ui: &mut egui::Ui, config: &Config) -> DesktopClockOutput {
+    render_single_widget_ui(ui, config, DesktopWidgetKind::Clock)
 }
 
 fn render_clock_widget(
@@ -674,7 +777,11 @@ fn render_clock_widget(
                 Align2::CENTER_CENTER,
                 wk,
                 FontId::proportional(10.5 * s),
-                if pal.is_light { Color32::WHITE } else { Color32::from_rgb(14, 16, 22) },
+                if pal.is_light {
+                    Color32::WHITE
+                } else {
+                    Color32::from_rgb(14, 16, 22)
+                },
             );
             p.text(
                 Pos2::new(rect.center().x, rect.center().y - 4.0 * s),
@@ -717,36 +824,62 @@ fn render_visualizer_widget(
     });
     let p = ui.painter();
     paint_widget_surface(p, rect, radius, config, pal, hovered);
-    let t = ui.input(|i| i.time) as f32;
+
+    let media = read_shared_widget_media();
+    let is_playing = media.playing;
+    // Sync phase to actual playback position + wall clock so bars freeze smoothly when paused
+    let t = if is_playing {
+        (media.position_ms as f32 / 1000.0) + (ui.input(|i| i.time) as f32 * 0.35)
+    } else {
+        0.0
+    };
     let inner = rect.shrink2(Vec2::new(14.0 * s, 10.0 * s));
 
     match config.widget_visualizer_layout {
         WidgetVisualizerLayout::BarsClassic => {
+            let header = if media.active && !media.title.is_empty() {
+                let state = if is_playing { "PLAYING" } else { "PAUSED" };
+                let short: String = media.title.chars().take(20).collect();
+                format!("{state} · {short}")
+            } else {
+                "NO MEDIA".to_owned()
+            };
             p.text(
                 Pos2::new(inner.left(), inner.top() + 7.0 * s),
                 Align2::LEFT_CENTER,
-                "AUDIO SPECTRUM",
+                header,
                 FontId::proportional(9.5 * s),
-                pal.muted,
+                if is_playing { pal.accent } else { pal.muted },
             );
             let bars = 18usize;
-            let area = Rect::from_min_max(
-                Pos2::new(inner.left(), inner.top() + 18.0 * s),
-                inner.max,
-            );
+            let area =
+                Rect::from_min_max(Pos2::new(inner.left(), inner.top() + 18.0 * s), inner.max);
             let step = area.width() / bars as f32;
             let bw = (step * 0.58).max(3.0 * s);
             for i in 0..bars {
-                let phase = t * 4.4 + (i as f32) * 0.55;
-                let amp = (0.28 + 0.65 * (phase.sin() * 0.5 + 0.5) * ((t * 2.1 + i as f32).cos() * 0.35 + 0.65))
-                    .clamp(0.14, 1.0);
+                let amp = if is_playing {
+                    let phase = t * 5.6 + (i as f32) * 0.55;
+                    (0.24
+                        + 0.72
+                            * (phase.sin() * 0.5 + 0.5)
+                            * ((t * 2.4 + i as f32).cos() * 0.35 + 0.65))
+                        .clamp(0.14, 1.0)
+                } else {
+                    0.12
+                };
                 let bh = area.height() * amp;
                 let bx = area.left() + (i as f32 + 0.5) * step;
                 let bar_rect = Rect::from_min_max(
                     Pos2::new(bx - bw * 0.5, area.bottom() - bh),
                     Pos2::new(bx + bw * 0.5, area.bottom()),
                 );
-                let col = if i % 3 == 0 { pal.accent } else { pal.text };
+                let col = if !is_playing {
+                    pal.well
+                } else if i % 3 == 0 {
+                    pal.accent
+                } else {
+                    pal.text
+                };
                 p.rect_filled(bar_rect, CornerRadius::same(2), col);
             }
         }
@@ -755,58 +888,78 @@ fn render_visualizer_widget(
             let step = inner.width() / bars as f32;
             let bw = (step * 0.55).max(2.5 * s);
             for i in 0..bars {
-                let phase = t * 5.0 + (i as f32) * 0.45;
-                let amp = (0.20 + 0.78 * (phase.sin() * 0.5 + 0.5)).clamp(0.15, 0.96);
+                let amp = if is_playing {
+                    let phase = t * 6.0 + (i as f32) * 0.45;
+                    (0.18 + 0.78 * (phase.sin() * 0.5 + 0.5)).clamp(0.14, 0.96)
+                } else {
+                    0.10
+                };
                 let bh = inner.height() * amp;
                 let bx = inner.left() + (i as f32 + 0.5) * step;
-                let bar_rect = Rect::from_center_size(
-                    Pos2::new(bx, inner.center().y),
-                    Vec2::new(bw, bh),
+                let bar_rect =
+                    Rect::from_center_size(Pos2::new(bx, inner.center().y), Vec2::new(bw, bh));
+                p.rect_filled(
+                    bar_rect,
+                    CornerRadius::same(2),
+                    if is_playing { pal.accent } else { pal.well },
                 );
-                p.rect_filled(bar_rect, CornerRadius::same(2), pal.accent);
             }
         }
         WidgetVisualizerLayout::OrbitalPulse => {
             let c = rect.center();
             let max_r = (rect.width().min(rect.height()) * 0.36).max(18.0);
-            for ring in 0..3 {
-                let pulse = ((t * 2.2 + ring as f32 * 0.6) % 1.0).clamp(0.0, 1.0);
-                let r = max_r * (0.35 + pulse * 0.65);
-                let alpha = ((1.0 - pulse) * 180.0).round() as u8;
-                p.circle_stroke(
-                    c,
-                    r,
-                    Stroke::new(
-                        2.0 * s,
-                        Color32::from_rgba_unmultiplied(pal.accent.r(), pal.accent.g(), pal.accent.b(), alpha),
-                    ),
-                );
+            if is_playing {
+                for ring in 0..3 {
+                    let pulse = ((t * 2.2 + ring as f32 * 0.6) % 1.0).clamp(0.0, 1.0);
+                    let r = max_r * (0.35 + pulse * 0.65);
+                    let alpha = ((1.0 - pulse) * 180.0).round() as u8;
+                    p.circle_stroke(
+                        c,
+                        r,
+                        Stroke::new(
+                            2.0 * s,
+                            Color32::from_rgba_unmultiplied(
+                                pal.accent.r(),
+                                pal.accent.g(),
+                                pal.accent.b(),
+                                alpha,
+                            ),
+                        ),
+                    );
+                }
+                let beat = 8.0 * s + ((t * 5.2).sin() * 0.5 + 0.5) * 4.0 * s;
+                p.circle_filled(c, beat, pal.accent);
+            } else {
+                p.circle_stroke(c, max_r * 0.6, Stroke::new(1.5 * s, pal.well));
+                p.circle_filled(c, 6.0 * s, pal.muted);
             }
-            let beat = 8.0 * s + ((t * 5.2).sin() * 0.5 + 0.5) * 4.0 * s;
-            p.circle_filled(c, beat, pal.accent);
         }
         WidgetVisualizerLayout::MinimalPill => {
             let bars = 12usize;
-            let wave_w = inner.width() * 0.62;
+            let wave_w = inner.width() * 0.60;
             let step = wave_w / bars as f32;
             let bw = (step * 0.55).max(2.5 * s);
             for i in 0..bars {
-                let phase = t * 5.4 + (i as f32) * 0.65;
-                let amp = (0.25 + 0.75 * (phase.sin() * 0.5 + 0.5)).clamp(0.2, 1.0);
+                let amp = if is_playing {
+                    let phase = t * 5.8 + (i as f32) * 0.65;
+                    (0.22 + 0.76 * (phase.sin() * 0.5 + 0.5)).clamp(0.18, 1.0)
+                } else {
+                    0.18
+                };
                 let bh = inner.height() * amp;
                 let bx = inner.left() + (i as f32 + 0.5) * step;
                 p.rect_filled(
                     Rect::from_center_size(Pos2::new(bx, inner.center().y), Vec2::new(bw, bh)),
                     CornerRadius::same(2),
-                    pal.accent,
+                    if is_playing { pal.accent } else { pal.well },
                 );
             }
             p.text(
                 Pos2::new(inner.right(), inner.center().y),
                 Align2::RIGHT_CENTER,
-                "LIVE",
+                if is_playing { "LIVE" } else { "IDLE" },
                 FontId::monospace(10.5 * s),
-                pal.text,
+                if is_playing { pal.text } else { pal.muted },
             );
         }
     }
@@ -826,7 +979,16 @@ fn render_calendar_widget(
     let inner = rect.shrink2(Vec2::new(14.0 * s, 10.0 * s));
     let today = chrono::Local::now().date_naive();
 
-    match config.widget_calendar_layout {
+    let effective_layout = if config.widget_calendar_show_all_dates
+        && config.widget_calendar_layout == WidgetCalendarLayout::TodaySplit
+    {
+        // When show_all_dates is explicitly toggled on, keep TodaySplit crisp or use MonthGrid if selected
+        config.widget_calendar_layout
+    } else {
+        config.widget_calendar_layout
+    };
+
+    match effective_layout {
         WidgetCalendarLayout::TodaySplit => {
             p.text(
                 Pos2::new(inner.left(), inner.center().y - 14.0 * s),
@@ -888,29 +1050,43 @@ fn render_calendar_widget(
                 );
             }
             let first = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap_or(today);
-            let start_col = first.weekday().num_days_from_monday() as usize;
-            let days_in_month = days_in_month_of(today.year(), today.month());
+            let start_col = first.weekday().num_days_from_monday() as i64;
+            let days_in_month = days_in_month_of(today.year(), today.month()) as i64;
             let row_h = ((inner.bottom() - top_y - 14.0 * s) / 6.0).max(16.0 * s);
-            for d in 1..=days_in_month {
-                let idx = start_col + (d as usize - 1);
-                let col = idx % 7;
-                let row = idx / 7;
-                let cx = inner.left() + (col as f32 + 0.5) * col_w;
-                let cy = top_y + 16.0 * s + (row as f32 + 0.5) * row_h;
-                let is_today = d == today.day();
+
+            // Render full 42-cell calendar grid when show_all_dates is true, or current month only
+            for cell_idx in 0..42i64 {
+                let day_offset = cell_idx - start_col;
+                let in_month = day_offset >= 0 && day_offset < days_in_month;
+                if !in_month && !config.widget_calendar_show_all_dates {
+                    continue;
+                }
+                let cell_date = first + chrono::Duration::days(day_offset);
+                let col = (cell_idx % 7) as f32;
+                let row = (cell_idx / 7) as f32;
+                let cx = inner.left() + (col + 0.5) * col_w;
+                let cy = top_y + 16.0 * s + (row + 0.5) * row_h;
+                let is_today = cell_date == today;
                 if is_today {
                     p.circle_filled(Pos2::new(cx, cy), (row_h * 0.44).min(10.0 * s), pal.accent);
                 }
+                let fg = if is_today {
+                    if pal.is_light {
+                        Color32::WHITE
+                    } else {
+                        Color32::from_rgb(14, 16, 22)
+                    }
+                } else if in_month {
+                    pal.text
+                } else {
+                    Color32::from_rgba_unmultiplied(pal.muted.r(), pal.muted.g(), pal.muted.b(), 85)
+                };
                 p.text(
                     Pos2::new(cx, cy),
                     Align2::CENTER_CENTER,
-                    d.to_string(),
+                    cell_date.day().to_string(),
                     FontId::monospace(9.5 * s),
-                    if is_today {
-                        if pal.is_light { Color32::WHITE } else { Color32::from_rgb(14, 16, 22) }
-                    } else {
-                        pal.text
-                    },
+                    fg,
                 );
             }
         }
@@ -949,7 +1125,8 @@ fn render_calendar_widget(
                 FontId::proportional(10.5 * s),
                 pal.muted,
             );
-            let monday = today - chrono::Duration::days(today.weekday().num_days_from_monday() as i64);
+            let monday =
+                today - chrono::Duration::days(today.weekday().num_days_from_monday() as i64);
             let col_w = inner.width() / 7.0;
             for i in 0..7 {
                 let d = monday + chrono::Duration::days(i);
@@ -964,7 +1141,11 @@ fn render_calendar_widget(
                     p.rect_filled(cell, CornerRadius::same(8), pal.well);
                 }
                 let fg = if is_today {
-                    if pal.is_light { Color32::WHITE } else { Color32::from_rgb(14, 16, 22) }
+                    if pal.is_light {
+                        Color32::WHITE
+                    } else {
+                        Color32::from_rgb(14, 16, 22)
+                    }
                 } else {
                     pal.text
                 };
@@ -994,6 +1175,138 @@ fn days_in_month_of(year: i32, month: u32) -> u32 {
         NaiveDate::from_ymd_opt(year, month + 1, 1)
     };
     next.and_then(|d| d.pred_opt()).map_or(30, |d| d.day())
+}
+
+fn render_lyric_widget(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    s: f32,
+    config: &Config,
+    pal: &WidgetPalette,
+    hovered: bool,
+) {
+    let radius = CornerRadius::same(match config.widget_lyric_layout {
+        WidgetLyricLayout::MinimalBar => (rect.height() * 0.5).round().clamp(10.0, 24.0) as u8,
+        _ => (18.0 * s).round().clamp(10.0, 26.0) as u8,
+    });
+    let p = ui.painter();
+    paint_widget_surface(p, rect, radius, config, pal, hovered);
+    let media = read_shared_widget_media();
+    let inner = rect.shrink2(Vec2::new(14.0 * s, 10.0 * s));
+
+    let cur_line = if !media.current_line.is_empty() {
+        media.current_line.as_str()
+    } else if media.active && !media.title.is_empty() {
+        media.title.as_str()
+    } else {
+        "Waiting for music playback"
+    };
+    let sub_line = if !media.next_line.is_empty() {
+        media.next_line.as_str()
+    } else if !media.artist.is_empty() {
+        media.artist.as_str()
+    } else {
+        "Open Spotify or media player"
+    };
+
+    match config.widget_lyric_layout {
+        WidgetLyricLayout::KaraokeStage => {
+            let hdr = if !media.title.is_empty() {
+                format!("{} — {}", media.title, media.artist)
+            } else {
+                "Lyrics".to_owned()
+            };
+            let hdr_short: String = hdr.chars().take(36).collect();
+            p.text(
+                Pos2::new(inner.left(), inner.top() + 8.0 * s),
+                Align2::LEFT_CENTER,
+                hdr_short,
+                FontId::proportional(9.5 * s),
+                pal.muted,
+            );
+            let main_short: String = cur_line.chars().take(34).collect();
+            p.text(
+                Pos2::new(inner.center().x, inner.center().y - 2.0 * s),
+                Align2::CENTER_CENTER,
+                main_short,
+                FontId::proportional(14.0 * s),
+                pal.accent,
+            );
+            let next_short: String = sub_line.chars().take(38).collect();
+            p.text(
+                Pos2::new(inner.center().x, inner.center().y + 18.0 * s),
+                Align2::CENTER_CENTER,
+                next_short,
+                FontId::proportional(10.5 * s),
+                pal.muted,
+            );
+            // Playback progress bar at bottom
+            let frac = if media.duration_ms > 0 {
+                (media.position_ms as f32 / media.duration_ms as f32).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let track = Rect::from_min_size(
+                Pos2::new(inner.left(), inner.bottom() - 4.0 * s),
+                Vec2::new(inner.width(), 3.0 * s),
+            );
+            p.rect_filled(track, CornerRadius::same(2), pal.well);
+            if frac > 0.0 {
+                p.rect_filled(
+                    Rect::from_min_size(track.min, Vec2::new(track.width() * frac, track.height())),
+                    CornerRadius::same(2),
+                    pal.accent,
+                );
+            }
+        }
+        WidgetLyricLayout::DualLine => {
+            let main_short: String = cur_line.chars().take(32).collect();
+            let next_short: String = sub_line.chars().take(36).collect();
+            p.text(
+                Pos2::new(inner.left(), inner.center().y - 10.0 * s),
+                Align2::LEFT_CENTER,
+                main_short,
+                FontId::proportional(13.0 * s),
+                pal.text,
+            );
+            p.text(
+                Pos2::new(inner.left(), inner.center().y + 12.0 * s),
+                Align2::LEFT_CENTER,
+                next_short,
+                FontId::proportional(10.5 * s),
+                pal.muted,
+            );
+        }
+        WidgetLyricLayout::CompactLine => {
+            paint_icon(
+                p,
+                Rect::from_center_size(
+                    Pos2::new(inner.left() + 8.0 * s, inner.center().y),
+                    Vec2::splat(13.0 * s),
+                ),
+                IconKind::MusicNote,
+                pal.accent,
+            );
+            let main_short: String = cur_line.chars().take(30).collect();
+            p.text(
+                Pos2::new(inner.left() + 22.0 * s, inner.center().y),
+                Align2::LEFT_CENTER,
+                main_short,
+                FontId::proportional(12.0 * s),
+                pal.text,
+            );
+        }
+        WidgetLyricLayout::MinimalBar => {
+            let main_short: String = cur_line.chars().take(28).collect();
+            p.text(
+                inner.center(),
+                Align2::CENTER_CENTER,
+                main_short,
+                FontId::proportional(11.5 * s),
+                if media.playing { pal.accent } else { pal.muted },
+            );
+        }
+    }
 }
 
 fn render_controls_widget(
@@ -1071,7 +1384,9 @@ fn render_controls_widget(
                     dispatch_widget_control(ControlsCommand::SetVolume(v));
                 }
                 ui.add_space(4.0 * s);
-                if let Some(b) = widget_slider_bar(ui, "BRI", snap.brightness_pct.unwrap_or(100), pal, s) {
+                if let Some(b) =
+                    widget_slider_bar(ui, "BRI", snap.brightness_pct.unwrap_or(100), pal, s)
+                {
                     dispatch_widget_control(ControlsCommand::SetBrightness(b));
                 }
             }
@@ -1113,7 +1428,9 @@ fn render_controls_widget(
                     dispatch_widget_control(ControlsCommand::SetVolume(v));
                 }
                 ui.add_space(6.0 * s);
-                if let Some(b) = widget_slider_bar(ui, "Bright", snap.brightness_pct.unwrap_or(100), pal, s) {
+                if let Some(b) =
+                    widget_slider_bar(ui, "Bright", snap.brightness_pct.unwrap_or(100), pal, s)
+                {
                     dispatch_widget_control(ControlsCommand::SetBrightness(b));
                 }
                 ui.add_space(6.0 * s);
@@ -1198,7 +1515,11 @@ fn widget_toggle_tile(
         pal.well
     };
     let fg = if active {
-        if pal.is_light { Color32::WHITE } else { Color32::from_rgb(14, 16, 22) }
+        if pal.is_light {
+            Color32::WHITE
+        } else {
+            Color32::from_rgb(14, 16, 22)
+        }
     } else {
         pal.text
     };
@@ -1240,7 +1561,11 @@ fn widget_icon_only_tile(
         pal.well
     };
     let fg = if active {
-        if pal.is_light { Color32::WHITE } else { Color32::from_rgb(14, 16, 22) }
+        if pal.is_light {
+            Color32::WHITE
+        } else {
+            Color32::from_rgb(14, 16, 22)
+        }
     } else {
         pal.text
     };
@@ -1321,16 +1646,18 @@ mod tests {
     }
 
     #[test]
-    fn desktop_widgets_size_grows_with_extra_widgets() {
-        let mut cfg = Config {
-            desktop_clock_enabled: true,
-            ..Config::default()
-        };
-        let base = estimate_desktop_clock_size(&cfg);
-        cfg.widget_visualizer_enabled = true;
-        cfg.widget_calendar_enabled = true;
-        cfg.widget_controls_enabled = true;
-        let all = estimate_desktop_clock_size(&cfg);
-        assert!(all.y > base.y);
+    fn per_widget_positions_are_independent() {
+        let mut cfg = Config::default();
+        DesktopWidgetKind::Clock.set_position(&mut cfg, 111.0, 222.0);
+        DesktopWidgetKind::Visualizer.set_position(&mut cfg, 333.0, 444.0);
+        assert_eq!(DesktopWidgetKind::Clock.position(&cfg), (111.0, 222.0));
+        assert_eq!(
+            DesktopWidgetKind::Visualizer.position(&cfg),
+            (333.0, 444.0)
+        );
+        assert_ne!(
+            DesktopWidgetKind::Calendar.position(&cfg),
+            DesktopWidgetKind::Clock.position(&cfg)
+        );
     }
 }

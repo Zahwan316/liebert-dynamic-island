@@ -10,6 +10,16 @@ tags:
 
 ## 2026-12-06
 
+### Added (v0.5.4)
+- `src/ui/dock.rs`, `src/dock.rs`, `src/config.rs`, `src/ui/settings.rs`: Menambahkan tema **Modernize** (referensi `~/.config/quickshell`), `dock_auto_hide` (Windows & Linux), slider `dock_corner_radius`, tray terbuka di dock (`dock_show_tray`), 5 ikon kustom tombol All Apps (`DockLauncherIcon`), pengelompokan **By Function** & **A - Z**, footer Account + Power bergaya Windows, serta 12 posisi popup All Apps (`DockPopupPosition`).
+- `src/ui/desktop_clock.rs`, `src/platform/{windows_overlay,wayland_layer}.rs`, `src/ui/mod.rs`: Memisahkan drag-and-drop tiap widget (`Clock`, `Visualizer`, `Calendar`, `Controls`, `Lyric`) secara independen, menambah **Lyric Widget** (4 layout), menyinkronkan **Visualizer Widget** dengan status musik aktif (`SharedWidgetMedia`), serta menambah opsi `widget_calendar_show_all_dates` untuk tampilan kalender penuh 6x7.
+- `src/config.rs`, `src/ui/mod.rs`: Mengubah default `show_game_guide` menjadi `false` dan membuat grid pilihan game pada tab Game yang membuka panduan & browser inline saat diklik.
+
+### Fixed (v0.5.4)
+- `src/platform/windows_overlay.rs`, `src/ui/dock.rs`: Menambahkan `DockCfgSig` di `DockLayeredWindow` dan `AllAppsLayeredWindow` agar perubahan Settings dock langsung tampil real-time di Windows, dan memastikan hover preview langsung hilang saat kursor keluar.
+- `src/ui/mod.rs`: Mengembalikan idle pill ke mode default/jam saat aplikasi yang dibuka bukan game pada Windows dan Linux.
+- `src/ui/dock.rs`, `src/dock.rs`: Menghapus kloning `Vec<DockAppEntry>` per-frame saat scroll All Apps dan memperluas pencarian ikon PNG aplikasi Linux.
+
 ### Fixed (v0.5.3)
 - `src/dock.rs`: Mengganti `rgba.chunks_exact_mut(4)` menjadi `rgba.as_chunks_mut::<4>().0` pada `load_windows_icon_rgba` dan `capture_windows_preview_rgba` untuk memenuhi lint `clippy::chunks_exact_to_as_chunks` (`-D warnings`) pada runner Windows CI.
 

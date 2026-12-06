@@ -7,12 +7,15 @@ use egui::{
 };
 
 use crate::config::{
-    Config, DockAllAppsLayout, DockColorMode, DockPinnedApp, DockTheme, ThemeMode,
+    Config, DockAllAppsGrouping, DockAllAppsLayout, DockColorMode, DockLauncherIcon, DockPinnedApp,
+    DockPopupPosition, DockTheme, ThemeMode,
 };
+use crate::controls::{ControlsCommand, dispatch_widget_control};
 use crate::dock::{
     DockAppEntry, DockRunningApp, PowerAction, capture_window_preview_rgba, close_running_app,
-    discover_installed_apps, discover_windows_taskbar_pinned_apps, force_close_running_app,
-    list_running_apps, load_app_icon_rgba, matches_pinned,
+    current_os_username, discover_installed_apps, discover_windows_taskbar_pinned_apps,
+    force_close_running_app, list_dock_tray_items, list_running_apps, load_app_icon_rgba,
+    matches_pinned,
 };
 use crate::ui::icons::{IconKind, paint_icon};
 
@@ -38,7 +41,9 @@ pub struct DockRuntimeState {
     pub confirm_power: Option<PowerAction>,
     pub hovered_tooltip: Option<String>,
     pub hovered_slot: Option<usize>,
+    pub last_preview_rect: Option<Rect>,
     pub hover_scales: Vec<f32>,
+    pub auto_hide_reveal: f32,
     pub context_menu: Option<DockContextMenu>,
     pub taskbar_synced: bool,
     icon_cache: HashMap<String, Option<egui::TextureHandle>>,
@@ -74,6 +79,7 @@ impl DockRuntimeState {
         self.app_search.clear();
         self.confirm_power = None;
         self.preview_cache = None;
+        self.last_preview_rect = None;
     }
 
     fn get_or_load_icon(
@@ -84,26 +90,14 @@ impl DockRuntimeState {
         wm_class: &str,
         app_name: &str,
     ) -> Option<egui::TextureId> {
-        let key = if !icon_name.is_empty() {
-            format!("i:{icon_name}")
-        } else if !wm_class.is_empty() {
-            format!("w:{wm_class}")
-        } else {
-            format!("n:{app_name}")
-        };
-        if let Some(entry) = self.icon_cache.get(&key) {
-            return entry.as_ref().map(|t| t.id());
-        }
-        if self.icon_cache.len() >= 48 {
-            self.icon_cache.clear();
-        }
-        let tex = load_app_icon_rgba(icon_name, exec, wm_class, app_name).map(|(w, h, rgba)| {
-            let img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
-            ctx.load_texture(format!("dock_icon_{key}"), img, egui::TextureOptions::LINEAR)
-        });
-        let id = tex.as_ref().map(|t| t.id());
-        self.icon_cache.insert(key, tex);
-        id
+        load_icon_from_cache(
+            &mut self.icon_cache,
+            ctx,
+            icon_name,
+            exec,
+            wm_class,
+            app_name,
+        )
     }
 
     fn get_or_capture_preview(
@@ -127,6 +121,36 @@ impl DockRuntimeState {
     }
 }
 
+fn load_icon_from_cache(
+    cache: &mut HashMap<String, Option<egui::TextureHandle>>,
+    ctx: &egui::Context,
+    icon_name: &str,
+    exec: &str,
+    wm_class: &str,
+    app_name: &str,
+) -> Option<egui::TextureId> {
+    let key = if !icon_name.is_empty() {
+        format!("i:{icon_name}")
+    } else if !wm_class.is_empty() {
+        format!("w:{wm_class}")
+    } else {
+        format!("n:{app_name}")
+    };
+    if let Some(entry) = cache.get(&key) {
+        return entry.as_ref().map(|t| t.id());
+    }
+    if cache.len() >= 64 {
+        cache.clear();
+    }
+    let tex = load_app_icon_rgba(icon_name, exec, wm_class, app_name).map(|(w, h, rgba)| {
+        let img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+        ctx.load_texture(format!("dock_icon_{key}"), img, egui::TextureOptions::LINEAR)
+    });
+    let id = tex.as_ref().map(|t| t.id());
+    cache.insert(key, tex);
+    id
+}
+
 #[derive(Default)]
 pub struct DockUiAction {
     pub toggle_all_apps: bool,
@@ -138,6 +162,7 @@ pub struct DockUiAction {
 
 struct DockPalette {
     is_light: bool,
+    is_modernize: bool,
     bar_fill: Color32,
     glass_sheen: Color32,
     inner_border: Color32,
@@ -155,13 +180,14 @@ impl DockPalette {
             DockColorMode::Dark => false,
             DockColorMode::Light => true,
         };
+        let is_modernize = config.dock_theme == DockTheme::Modernize;
         let [ar, ag, ab] = config.accent_color;
         let default_accent = Color32::from_rgb(ar, ag, ab);
         let blur_alpha = if config.dock_blur_enabled {
             let s = config.dock_blur_strength.clamp(0.0, 1.0);
             (238.0 - s * 78.0).round() as u8
         } else {
-            244
+            246
         };
 
         let (base_rgb, accent, text_rgb) = match config.dock_theme {
@@ -169,6 +195,14 @@ impl DockPalette {
                 let [br, bg, bb, _] = config.bg_color;
                 let [tr, tg, tb] = config.text_color;
                 ([br, bg, bb], default_accent, [tr, tg, tb])
+            }
+            DockTheme::Modernize => {
+                // Quickshell ii/end4-pC colLayer0 & colOnLayer0 matte tonal surface
+                if is_light {
+                    ([242, 244, 249], Color32::from_rgb(48, 108, 214), [24, 28, 36])
+                } else {
+                    ([23, 25, 31], Color32::from_rgb(138, 180, 248), [228, 231, 239])
+                }
             }
             DockTheme::MacOSGlass => {
                 if is_light {
@@ -241,28 +275,35 @@ impl DockPalette {
             base_rgb[0],
             base_rgb[1],
             base_rgb[2],
-            blur_alpha.max(226),
+            blur_alpha.max(228),
         );
         let glass_sheen = if is_light {
             Color32::from_rgba_unmultiplied(255, 255, 255, 92)
         } else {
             Color32::from_rgba_unmultiplied(255, 255, 255, 22)
         };
-        let inner_border = if is_light {
+        let inner_border = if is_modernize {
+            if is_light {
+                Color32::from_rgba_unmultiplied(24, 28, 36, 28)
+            } else {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 24)
+            }
+        } else if is_light {
             Color32::from_rgba_unmultiplied(255, 255, 255, 130)
         } else {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 36)
+            Color32::from_rgba_unmultiplied(255, 255, 255, 32)
         };
         let text = Color32::from_rgb(text_rgb[0], text_rgb[1], text_rgb[2]);
         let muted = Color32::from_rgba_unmultiplied(text_rgb[0], text_rgb[1], text_rgb[2], 172);
         let divider = if is_light {
-            Color32::from_rgba_unmultiplied(24, 28, 36, 38)
+            Color32::from_rgba_unmultiplied(24, 28, 36, 36)
         } else {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 36)
+            Color32::from_rgba_unmultiplied(255, 255, 255, 34)
         };
 
         Self {
             is_light,
+            is_modernize,
             bar_fill,
             glass_sheen,
             inner_border,
@@ -285,10 +326,7 @@ struct DockSlot {
     wm_class: String,
 }
 
-fn collect_dock_slots(
-    config: &Config,
-    running: &[DockRunningApp],
-) -> (Vec<DockSlot>, usize) {
+fn collect_dock_slots(config: &Config, running: &[DockRunningApp]) -> (Vec<DockSlot>, usize) {
     let mut slots: Vec<DockSlot> = Vec::new();
     let mut matched_running: Vec<bool> = vec![false; running.len()];
 
@@ -326,7 +364,6 @@ fn collect_dock_slots(
         if slots.len() >= 18 {
             break;
         }
-        // Group extra running windows by wm_class/app_name
         if let Some(existing) = slots[pinned_count..].iter_mut().find(|s| {
             (!s.wm_class.is_empty() && s.wm_class.eq_ignore_ascii_case(&r.wm_class))
                 || s.name.eq_ignore_ascii_case(&r.app_name)
@@ -362,10 +399,18 @@ pub fn estimate_dock_bar_size(config: &Config, state: &DockRuntimeState) -> Vec2
     let has_running_extra = slots.len() > pinned_count && pinned_count > 0;
     let total_items = 1 + slots.len();
     let div_extra =
-        if pinned_count > 0 { 12.0 } else { 0.0 } + if has_running_extra { 12.0 } else { 0.0 };
+        if !slots.is_empty() { 12.0 } else { 0.0 } + if has_running_extra { 12.0 } else { 0.0 };
+    let tray_extra = if config.dock_show_tray { 76.0 } else { 0.0 };
+    let pin_btn_extra = if config.dock_theme == DockTheme::Modernize {
+        32.0
+    } else {
+        0.0
+    };
     let mut bar_w = (total_items as f32) * icon_sz
         + ((total_items.saturating_sub(1)) as f32) * gap
         + div_extra
+        + tray_extra
+        + pin_btn_extra
         + pad_x * 2.0
         + mag_extra;
 
@@ -378,15 +423,51 @@ pub fn estimate_dock_bar_size(config: &Config, state: &DockRuntimeState) -> Vec2
             .and_then(|i| slots.get(i))
             .is_some_and(|s| !s.windows.is_empty())
     {
-        bar_w = bar_w.max(230.0);
+        bar_w = bar_w.max(240.0);
         158.0
     } else if state.hovered_tooltip.is_some() {
         30.0
     } else {
         0.0
     };
-    let bar_h = icon_sz + 18.0 + mag_extra * 0.5 + overlay_pad;
-    Vec2::new(bar_w.clamp(96.0, 1080.0).round(), bar_h.round())
+    let bar_h = if config.dock_auto_hide && state.auto_hide_reveal < 0.05 && !state.all_apps_open {
+        12.0
+    } else {
+        icon_sz + 18.0 + mag_extra * 0.5 + overlay_pad
+    };
+    Vec2::new(bar_w.clamp(120.0, 1140.0).round(), bar_h.round())
+}
+
+/// Computes the screen-space `(x, y)` position for the All Applications modal across all 12 positions.
+pub fn compute_all_apps_popup_pos(
+    config: &Config,
+    screen_w: f32,
+    screen_h: f32,
+    dock_h: f32,
+) -> Pos2 {
+    let pw = ALL_APPS_POPUP_SIZE.x;
+    let ph = ALL_APPS_POPUP_SIZE.y;
+    let margin = 14.0;
+    let max_x = (screen_w - pw - margin).max(margin);
+    let max_y = (screen_h - ph - margin).max(margin);
+    let above_y = (screen_h - dock_h - ph - 16.0).clamp(margin, max_y);
+    let center_x = ((screen_w - pw) * 0.5).clamp(margin, max_x);
+    let center_y = ((screen_h - ph) * 0.5).clamp(margin, max_y);
+
+    match config.dock_popup_position {
+        DockPopupPosition::AboveDock => Pos2::new(center_x, above_y),
+        DockPopupPosition::CenterScreen => Pos2::new(center_x, center_y),
+        DockPopupPosition::TopLeft => Pos2::new(margin, margin + 28.0),
+        DockPopupPosition::TopCenter => Pos2::new(center_x, margin + 28.0),
+        DockPopupPosition::TopRight => Pos2::new(max_x, margin + 28.0),
+        DockPopupPosition::LeftCenter => Pos2::new(margin, center_y),
+        DockPopupPosition::RightCenter => Pos2::new(max_x, center_y),
+        DockPopupPosition::BottomLeft => Pos2::new(margin, max_y),
+        DockPopupPosition::BottomRight => Pos2::new(max_x, max_y),
+        DockPopupPosition::AboveLeft => Pos2::new(margin, above_y),
+        DockPopupPosition::AboveRight => Pos2::new(max_x, above_y),
+        DockPopupPosition::NearTopBar => Pos2::new(center_x, 68.0_f32.min(max_y)),
+    }
 }
 
 pub fn render_dock_bar(
@@ -411,6 +492,34 @@ pub fn render_dock_bar(
     }
 
     let pal = DockPalette::resolve(config);
+    let canvas = ui.max_rect();
+    let pointer_inside = ui.rect_contains_pointer(canvas.expand(6.0));
+    let keep_shown = !config.dock_auto_hide
+        || pointer_inside
+        || state.all_apps_open
+        || state.context_menu.is_some();
+
+    let target_reveal = if keep_shown { 1.0 } else { 0.0 };
+    if (state.auto_hide_reveal - target_reveal).abs() > 0.01 {
+        state.auto_hide_reveal += (target_reveal - state.auto_hide_reveal) * 0.28;
+        ui.ctx().request_repaint();
+    } else {
+        state.auto_hide_reveal = target_reveal;
+    }
+
+    if config.dock_auto_hide && state.auto_hide_reveal < 0.08 {
+        let strip = Rect::from_center_size(
+            Pos2::new(canvas.center().x, canvas.bottom() - 4.0),
+            Vec2::new(124.0, 5.0),
+        );
+        ui.painter()
+            .rect_filled(strip, CornerRadius::same(3), pal.inner_border);
+        state.hovered_slot = None;
+        state.hovered_tooltip = None;
+        state.last_preview_rect = None;
+        return action;
+    }
+
     let icon_sz = config.dock_icon_size.clamp(26.0, 52.0);
     let pad_x = config.dock_padding.clamp(6.0, 24.0);
     let gap = config.dock_item_margin.clamp(2.0, 18.0);
@@ -425,33 +534,37 @@ pub fn render_dock_bar(
         state.hover_scales.resize(slots.len(), 1.0);
     }
 
-    let canvas = ui.max_rect();
     let bar_h = icon_sz + 18.0;
-    let bar_w = {
-        let has_running_extra = slots.len() > pinned_count && pinned_count > 0;
-        let total_items = 1 + slots.len();
-        let div_extra =
-            if pinned_count > 0 { 12.0 } else { 0.0 } + if has_running_extra { 12.0 } else { 0.0 };
-        ((total_items as f32) * icon_sz
-            + ((total_items.saturating_sub(1)) as f32) * gap
-            + div_extra
-            + pad_x * 2.0)
-            .min(canvas.width())
-    };
+    let has_running_extra = slots.len() > pinned_count && pinned_count > 0;
+    let total_items = 1 + slots.len();
+    let div_extra =
+        if !slots.is_empty() { 12.0 } else { 0.0 } + if has_running_extra { 12.0 } else { 0.0 };
+    let tray_extra = if config.dock_show_tray { 76.0 } else { 0.0 };
+    let pin_btn_extra = if pal.is_modernize { 32.0 } else { 0.0 };
+    let bar_w = ((total_items as f32) * icon_sz
+        + ((total_items.saturating_sub(1)) as f32) * gap
+        + div_extra
+        + tray_extra
+        + pin_btn_extra
+        + pad_x * 2.0)
+        .min(canvas.width());
+
     let bar_x = canvas.center().x - bar_w * 0.5;
     let bar_rect = Rect::from_min_max(
         Pos2::new(bar_x, (canvas.bottom() - bar_h).max(canvas.top())),
         Pos2::new(bar_x + bar_w, canvas.bottom()),
     );
-    let bar_r = CornerRadius::same(22);
+    let cr_u8 = config.dock_corner_radius.clamp(6.0, 28.0).round() as u8;
+    let bar_r = CornerRadius::same(cr_u8);
     let p = ui.painter();
     p.rect_filled(bar_rect, bar_r, pal.bar_fill);
-    // Subtle macOS top glass highlight
-    let sheen_rect = Rect::from_min_max(
-        bar_rect.min + Vec2::new(12.0, 1.0),
-        Pos2::new(bar_rect.max.x - 12.0, bar_rect.min.y + 2.2),
-    );
-    p.rect_filled(sheen_rect, CornerRadius::same(1), pal.glass_sheen);
+    if !pal.is_modernize {
+        let sheen_rect = Rect::from_min_max(
+            bar_rect.min + Vec2::new(12.0, 1.0),
+            Pos2::new(bar_rect.max.x - 12.0, bar_rect.min.y + 2.0),
+        );
+        p.rect_filled(sheen_rect, CornerRadius::same(1), pal.glass_sheen);
+    }
     p.rect_stroke(
         bar_rect,
         bar_r,
@@ -463,7 +576,52 @@ pub fn render_dock_bar(
     let cy = bar_rect.center().y - 1.5;
     let mut new_tooltip: Option<(String, Pos2)> = None;
 
-    // Leftmost All Apps button
+    // Optional Modernize (Quickshell) Pin / Auto-hide button on left
+    if pal.is_modernize {
+        let pin_rect = Rect::from_center_size(Pos2::new(x + 12.0, cy), Vec2::splat(24.0));
+        let pin_resp = ui
+            .interact(
+                pin_rect,
+                ui.scope_id().with("dock_modernize_pin"),
+                Sense::click(),
+            )
+            .on_hover_cursor(CursorIcon::PointingHand);
+        let pinned_on = !config.dock_auto_hide;
+        let pin_bg = if pinned_on {
+            Color32::from_rgba_unmultiplied(pal.accent.r(), pal.accent.g(), pal.accent.b(), 52)
+        } else if pin_resp.hovered() {
+            pal.glass_sheen
+        } else {
+            Color32::TRANSPARENT
+        };
+        ui.painter()
+            .rect_filled(pin_rect, CornerRadius::same(7), pin_bg);
+        let pcol = if pinned_on { pal.accent } else { pal.muted };
+        let pc = pin_rect.center();
+        ui.painter()
+            .circle_filled(Pos2::new(pc.x, pc.y - 2.5), 3.5, pcol);
+        ui.painter().line_segment(
+            [Pos2::new(pc.x, pc.y + 1.0), Pos2::new(pc.x, pc.y + 6.0)],
+            Stroke::new(1.5, pcol),
+        );
+        if pin_resp.hovered() {
+            new_tooltip = Some((
+                if pinned_on {
+                    "Pinned (Click for Auto-Hide)".to_owned()
+                } else {
+                    "Auto-Hide (Click to Pin)".to_owned()
+                },
+                pin_rect.center_top(),
+            ));
+        }
+        if pin_resp.clicked() {
+            config.dock_auto_hide = !config.dock_auto_hide;
+            action.config_changed = true;
+        }
+        x += 32.0;
+    }
+
+    // All Apps button
     let apps_rect = Rect::from_center_size(Pos2::new(x + icon_sz * 0.5, cy), Vec2::splat(icon_sz));
     let apps_resp = ui
         .interact(
@@ -491,9 +649,10 @@ pub fn render_dock_bar(
         CornerRadius::same((icon_sz * 0.28).round() as u8),
         apps_bg,
     );
-    paint_app_grid_icon(
+    paint_launcher_icon(
         ui.painter(),
         apps_draw_rect.shrink(icon_sz * 0.24),
+        config.dock_launcher_icon,
         if state.all_apps_open {
             pal.accent
         } else {
@@ -510,18 +669,18 @@ pub fn render_dock_bar(
     x += icon_sz + gap;
 
     if !slots.is_empty() {
-        paint_dock_divider(ui.painter(), x + 3.0, cy, icon_sz * 0.62, pal.divider);
+        paint_dock_divider(ui.painter(), x + 3.0, cy, icon_sz * 0.60, pal.divider);
         x += 12.0;
     }
 
     let pointer_x = ui.input(|i| i.pointer.hover_pos()).map(|pos| pos.x);
-    let bar_hovered = ui.rect_contains_pointer(bar_rect.expand2(Vec2::new(8.0, 26.0)));
+    let bar_hovered = ui.rect_contains_pointer(bar_rect.expand2(Vec2::new(8.0, 14.0)));
     let mut animating = false;
-    let mut hovered_slot_now: Option<(usize, Pos2)> = None;
+    let mut hovered_slot_now: Option<(usize, f32)> = None;
 
     for (idx, slot) in slots.iter().enumerate() {
         if idx == pinned_count && pinned_count > 0 {
-            paint_dock_divider(ui.painter(), x + 3.0, cy, icon_sz * 0.62, pal.divider);
+            paint_dock_divider(ui.painter(), x + 3.0, cy, icon_sz * 0.60, pal.divider);
             x += 12.0;
         }
         let center_x = x + icon_sz * 0.5;
@@ -588,30 +747,44 @@ pub fn render_dock_bar(
         );
 
         if !slot.windows.is_empty() {
-            let dot_col = if is_focused {
-                pal.accent
+            let dot_col = if is_focused { pal.accent } else { pal.muted };
+            if pal.is_modernize {
+                let count = slot.windows.len().min(3);
+                let dot_w = if is_focused { 10.0 } else { 4.0 };
+                let total_dw = (count as f32) * dot_w + ((count.saturating_sub(1)) as f32) * 3.0;
+                let mut dx = center_x - total_dw * 0.5;
+                for _ in 0..count {
+                    ui.painter().rect_filled(
+                        Rect::from_min_size(
+                            Pos2::new(dx, bar_rect.bottom() - 5.5),
+                            Vec2::new(dot_w, 3.5),
+                        ),
+                        CornerRadius::same(2),
+                        dot_col,
+                    );
+                    dx += dot_w + 3.0;
+                }
             } else {
-                pal.muted
-            };
-            let dot_w = if is_focused {
-                10.0
-            } else if slot.windows.len() > 1 {
-                7.0
-            } else {
-                4.5
-            };
-            ui.painter().rect_filled(
-                Rect::from_center_size(
-                    Pos2::new(center_x, bar_rect.bottom() - 4.5),
-                    Vec2::new(dot_w, 3.0),
-                ),
-                CornerRadius::same(2),
-                dot_col,
-            );
+                let dot_w = if is_focused {
+                    10.0
+                } else if slot.windows.len() > 1 {
+                    7.0
+                } else {
+                    4.5
+                };
+                ui.painter().rect_filled(
+                    Rect::from_center_size(
+                        Pos2::new(center_x, bar_rect.bottom() - 4.5),
+                        Vec2::new(dot_w, 3.0),
+                    ),
+                    CornerRadius::same(2),
+                    dot_col,
+                );
+            }
         }
 
         if resp.hovered() {
-            hovered_slot_now = Some((idx, tile_rect.center_top()));
+            hovered_slot_now = Some((idx, center_x));
             new_tooltip = Some((slot.tooltip.clone(), tile_rect.center_top()));
         }
         if resp.clicked() {
@@ -624,7 +797,7 @@ pub fn render_dock_bar(
             {
                 action.focus_window = Some(win.id.clone());
             } else if !slot.exec.is_empty() {
-                action.launch_exec = Some(slot.exec.to_owned());
+                action.launch_exec = Some(slot.exec.clone());
             }
         }
         if resp.secondary_clicked() {
@@ -648,38 +821,79 @@ pub fn render_dock_bar(
         x += icon_sz + gap;
     }
 
+    // Open System Tray section on the right side of the Dock
+    if config.dock_show_tray {
+        paint_dock_divider(ui.painter(), x + 3.0, cy, icon_sz * 0.60, pal.divider);
+        x += 12.0;
+        let tray_items = list_dock_tray_items();
+        for (ti, item) in tray_items.iter().enumerate() {
+            let trect = Rect::from_center_size(Pos2::new(x + 9.0, cy), Vec2::splat(20.0));
+            let tresp = ui
+                .interact(
+                    trect,
+                    ui.scope_id().with(("dock_tray", ti)),
+                    Sense::click(),
+                )
+                .on_hover_cursor(CursorIcon::PointingHand);
+            if tresp.hovered() {
+                ui.painter()
+                    .rect_filled(trect, CornerRadius::same(6), pal.glass_sheen);
+                new_tooltip = Some((item.label.clone(), trect.center_top()));
+            }
+            let icon = match item.id.as_str() {
+                "wifi" => IconKind::Wifi,
+                "bt" => IconKind::Bluetooth,
+                _ => IconKind::Volume,
+            };
+            let col = if item.status == "on" {
+                pal.accent
+            } else {
+                pal.muted
+            };
+            paint_icon(ui.painter(), trect.shrink(4.0), icon, col);
+            if tresp.clicked() {
+                let cmd = match item.id.as_str() {
+                    "wifi" => ControlsCommand::ToggleWifi,
+                    "bt" => ControlsCommand::ToggleBluetooth,
+                    _ => ControlsCommand::ToggleMute,
+                };
+                dispatch_widget_control(cmd);
+            }
+            x += 22.0;
+        }
+    }
+
     if animating {
         ui.ctx().request_repaint();
     }
 
-    // Track hovered slot for preview card (only keep open if pointer is over icon or preview card)
+    // Hover tracking: close preview immediately when pointer leaves both icon and preview card!
     if let Some((idx, _)) = hovered_slot_now {
         state.hovered_slot = Some(idx);
-    } else if !bar_hovered {
-        // Keep preview alive while pointer is inside the preview area above the bar
-        let over_preview = state.hovered_slot.is_some()
-            && ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| {
-                p.y >= canvas.top() && p.y <= bar_rect.top() + 4.0 && canvas.contains(p)
-            });
+    } else {
+        let over_preview = state
+            .last_preview_rect
+            .is_some_and(|r| ui.rect_contains_pointer(r.expand(4.0)));
         if !over_preview {
             state.hovered_slot = None;
             state.preview_cache = None;
+            state.last_preview_rect = None;
         }
     }
 
-    // 1) Right-click context menu (highest priority)
+    // 1) Right-click context menu
     let mut close_menu = false;
     if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
         close_menu = true;
     }
     if let Some(menu) = state.context_menu.clone() {
-        let menu_w = 176.0;
-        let mut item_count = 1usize; // Pin/Unpin
+        let menu_w = 178.0;
+        let mut item_count = 1usize;
         if !menu.exec.is_empty() {
             item_count += 1;
         }
         if menu.running_id.is_some() {
-            item_count += 3; // Focus, Close, Force Close
+            item_count += 3;
         }
         let menu_h = 14.0 + (item_count as f32) * 26.0;
         let mx = (menu.anchor_x - menu_w * 0.5).clamp(
@@ -765,7 +979,7 @@ pub fn render_dock_bar(
         state.context_menu = None;
     }
 
-    // 2) Hover Window Previews (if no context menu open)
+    // 2) Hover Window Overview Preview
     let mut showed_preview = false;
     if state.context_menu.is_none()
         && config.dock_show_previews
@@ -777,29 +991,21 @@ pub fn render_dock_bar(
         let wins = &slot.windows;
         let shown_wins = wins.len().min(3);
         let card_w = if shown_wins == 1 {
-            168.0
+            174.0
         } else {
-            (shown_wins as f32 * 144.0).min(canvas.width() - 12.0)
+            (shown_wins as f32 * 148.0).min(canvas.width() - 12.0)
         };
         let card_h = 128.0;
-        let anchor_x = bar_rect.left()
-            + pad_x
-            + icon_sz
-            + gap
-            + 12.0
-            + (h_idx as f32) * (icon_sz + gap)
-            + if h_idx >= pinned_count && pinned_count > 0 {
-                12.0
-            } else {
-                0.0
-            }
-            + icon_sz * 0.5;
+        let anchor_x = hovered_slot_now
+            .map(|(_, cx)| cx)
+            .unwrap_or_else(|| bar_rect.center().x);
         let px = (anchor_x - card_w * 0.5).clamp(
             canvas.left() + 4.0,
             (canvas.right() - card_w - 4.0).max(canvas.left() + 4.0),
         );
         let py = (bar_rect.top() - card_h - 6.0).max(canvas.top() + 2.0);
         let prev_rect = Rect::from_min_size(Pos2::new(px, py), Vec2::new(card_w, card_h));
+        state.last_preview_rect = Some(prev_rect);
         ui.painter()
             .rect_filled(prev_rect, CornerRadius::same(12), pal.popup_fill);
         ui.painter().rect_stroke(
@@ -815,9 +1021,10 @@ pub fn render_dock_bar(
             .max(96.0);
         for (wi, win) in wins.iter().take(shown_wins).enumerate() {
             let wx = inner.left() + (wi as f32) * (col_w + 6.0);
-            let wrect = Rect::from_min_size(Pos2::new(wx, inner.top()), Vec2::new(col_w, inner.height()));
+            let wrect =
+                Rect::from_min_size(Pos2::new(wx, inner.top()), Vec2::new(col_w, inner.height()));
             let thumb_rect = Rect::from_min_max(
-                Pos2::new(wrect.left(), wrect.top() + 20.0),
+                Pos2::new(wrect.left(), wrect.top() + 22.0),
                 Pos2::new(wrect.right(), wrect.bottom()),
             );
             let wresp = ui
@@ -875,7 +1082,6 @@ pub fn render_dock_bar(
                 action.focus_window = Some(win.id.clone());
             }
 
-            // Thumbnail or clean window preview card
             if wi == 0
                 && let Some(thumb_id) = state.get_or_capture_preview(ui.ctx(), &win.id)
             {
@@ -887,14 +1093,14 @@ pub fn render_dock_bar(
                 );
             } else {
                 let card_bg = if pal.is_light {
-                    Color32::from_rgba_unmultiplied(20, 24, 34, 18)
+                    Color32::from_rgba_unmultiplied(20, 24, 34, 16)
                 } else {
                     Color32::from_rgba_unmultiplied(255, 255, 255, 14)
                 };
                 ui.painter()
                     .rect_filled(thumb_rect.shrink(2.0), CornerRadius::same(7), card_bg);
                 let icon_prev_rect =
-                    Rect::from_center_size(thumb_rect.center(), Vec2::splat(28.0));
+                    Rect::from_center_size(thumb_rect.center() - Vec2::new(0.0, 6.0), Vec2::splat(28.0));
                 let tex_id = state.get_or_load_icon(
                     ui.ctx(),
                     &slot.icon_name,
@@ -910,11 +1116,21 @@ pub fn render_dock_bar(
                     win.focused.then_some(pal.accent),
                     false,
                 );
+                let status_txt = if win.focused { "Active window" } else { "Running" };
+                ui.painter().text(
+                    Pos2::new(thumb_rect.center().x, thumb_rect.bottom() - 10.0),
+                    Align2::CENTER_CENTER,
+                    status_txt,
+                    FontId::proportional(9.5),
+                    pal.muted,
+                );
             }
         }
+    } else {
+        state.last_preview_rect = None;
     }
 
-    // 3) Simple tooltip for unlaunched pinned apps or All Apps button
+    // 3) Simple tooltip for unlaunched pinned apps / tray / launcher
     state.hovered_tooltip = if !showed_preview && state.context_menu.is_none() {
         new_tooltip.as_ref().map(|(s, _)| s.clone())
     } else {
@@ -974,7 +1190,7 @@ fn dock_menu_item(ui: &mut egui::Ui, label: &str, fg: Color32, hover_bg: Color32
     resp.clicked()
 }
 
-pub const ALL_APPS_POPUP_SIZE: Vec2 = Vec2::new(400.0, 446.0);
+pub const ALL_APPS_POPUP_SIZE: Vec2 = Vec2::new(412.0, 464.0);
 
 pub fn render_all_apps_popup(
     ui: &mut egui::Ui,
@@ -1034,7 +1250,7 @@ pub fn render_all_apps_popup(
                         egui::Button::new(RichText::new(layout_lbl).size(10.5).color(pal.accent))
                             .fill(tint(16))
                             .corner_radius(CornerRadius::same(6))
-                            .min_size(Vec2::new(42.0, 22.0)),
+                            .min_size(Vec2::new(40.0, 22.0)),
                     )
                     .on_hover_cursor(CursorIcon::PointingHand)
                     .clicked()
@@ -1042,6 +1258,23 @@ pub fn render_all_apps_popup(
                     config.dock_all_apps_layout = match config.dock_all_apps_layout {
                         DockAllAppsLayout::GroupedGrid => DockAllAppsLayout::GroupedList,
                         DockAllAppsLayout::GroupedList => DockAllAppsLayout::GroupedGrid,
+                    };
+                    action.config_changed = true;
+                }
+                let grp_lbl = config.dock_all_apps_grouping.label();
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new(grp_lbl).size(10.5).color(pal.text))
+                            .fill(tint(16))
+                            .corner_radius(CornerRadius::same(6))
+                            .min_size(Vec2::new(66.0, 22.0)),
+                    )
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    config.dock_all_apps_grouping = match config.dock_all_apps_grouping {
+                        DockAllAppsGrouping::ByCategory => DockAllAppsGrouping::Alphabetical,
+                        DockAllAppsGrouping::Alphabetical => DockAllAppsGrouping::ByCategory,
                     };
                     action.config_changed = true;
                 }
@@ -1058,45 +1291,86 @@ pub fn render_all_apps_popup(
 
         let query = state.app_search.trim().to_ascii_lowercase();
         let footer_h = if state.confirm_power.is_some() {
-            66.0
+            70.0
         } else {
-            38.0
+            44.0
         };
         let list_h = (ui.available_height() - footer_h).max(100.0);
 
-        let apps_snapshot = state.installed_apps.clone().unwrap_or_default();
         let mut pin_toggle: Option<DockPinnedApp> = None;
+        let ctx_ref = ui.ctx().clone();
+
+        // Borrow installed_apps & icon_cache disjointly — zero cloning per scroll frame!
+        let DockRuntimeState {
+            installed_apps,
+            icon_cache,
+            ..
+        } = state;
+        let apps_slice: &[DockAppEntry] = installed_apps.as_deref().unwrap_or(&[]);
 
         egui::ScrollArea::vertical()
             .id_salt("dock_all_apps_scroll")
             .max_height(list_h)
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                const CAT_ORDER: [&str; 7] = [
-                    "Internet",
-                    "Development",
-                    "Productivity",
-                    "Media",
-                    "Games",
-                    "System",
-                    "Apps",
-                ];
                 let mut total_shown = 0usize;
-                for cat in CAT_ORDER {
-                    let group: Vec<&DockAppEntry> = apps_snapshot
-                        .iter()
-                        .filter(|a| {
-                            a.category == cat
-                                && (query.is_empty() || a.name.to_ascii_lowercase().contains(&query))
-                        })
-                        .collect();
-                    if group.is_empty() {
-                        continue;
+                let mut groups: Vec<(String, Vec<&DockAppEntry>)> = Vec::new();
+                match config.dock_all_apps_grouping {
+                    DockAllAppsGrouping::ByCategory => {
+                        const CAT_ORDER: [&str; 7] = [
+                            "Internet",
+                            "Development",
+                            "Productivity",
+                            "Media",
+                            "Games",
+                            "System",
+                            "Apps",
+                        ];
+                        for cat in CAT_ORDER {
+                            let items: Vec<&DockAppEntry> = apps_slice
+                                .iter()
+                                .filter(|a| {
+                                    a.category == cat
+                                        && (query.is_empty()
+                                            || a.name.to_ascii_lowercase().contains(&query))
+                                })
+                                .collect();
+                            if !items.is_empty() {
+                                groups.push((cat.to_owned(), items));
+                            }
+                        }
                     }
+                    DockAllAppsGrouping::Alphabetical => {
+                        let mut by_letter: Vec<(char, Vec<&DockAppEntry>)> = Vec::new();
+                        for app in apps_slice.iter().filter(|a| {
+                            query.is_empty() || a.name.to_ascii_lowercase().contains(&query)
+                        }) {
+                            let ch = app
+                                .name
+                                .chars()
+                                .next()
+                                .map(|c| {
+                                    let up = c.to_ascii_uppercase();
+                                    if up.is_ascii_alphabetic() { up } else { '#' }
+                                })
+                                .unwrap_or('#');
+                            if let Some(last) = by_letter.last_mut().filter(|(k, _)| *k == ch) {
+                                last.1.push(app);
+                            } else {
+                                by_letter.push((ch, vec![app]));
+                            }
+                        }
+                        for (ch, items) in by_letter {
+                            groups.push((ch.to_string(), items));
+                        }
+                    }
+                }
+
+                for (group_title, group) in groups {
                     total_shown += group.len();
                     ui.add_space(4.0);
                     ui.label(
-                        RichText::new(format!("{cat} ({})", group.len()))
+                        RichText::new(format!("{group_title} ({})", group.len()))
                             .size(10.5)
                             .strong()
                             .color(pal.muted),
@@ -1108,7 +1382,7 @@ pub fn render_all_apps_popup(
                             let avail = ui.available_width();
                             let cols = 4usize;
                             let cell_w = ((avail - 18.0) / cols as f32).max(76.0);
-                            egui::Grid::new(("dock_apps_grid", cat))
+                            egui::Grid::new(("dock_apps_grid", &group_title))
                                 .num_columns(cols)
                                 .spacing(Vec2::new(6.0, 6.0))
                                 .show(ui, |ui| {
@@ -1134,8 +1408,9 @@ pub fn render_all_apps_popup(
                                                 27.0
                                             }),
                                         );
-                                        let tex_id = state.get_or_load_icon(
-                                            ui.ctx(),
+                                        let tex_id = load_icon_from_cache(
+                                            icon_cache,
+                                            &ctx_ref,
                                             &app.icon_name,
                                             &app.exec,
                                             &app.wm_class,
@@ -1204,8 +1479,9 @@ pub fn render_all_apps_popup(
                                         Pos2::new(row_rect.left() + 14.0, row_rect.center().y),
                                         Vec2::splat(22.0),
                                     );
-                                    let tex_id = state.get_or_load_icon(
-                                        ui.ctx(),
+                                    let tex_id = load_icon_from_cache(
+                                        icon_cache,
+                                        &ctx_ref,
                                         &app.icon_name,
                                         &app.exec,
                                         &app.wm_class,
@@ -1346,57 +1622,92 @@ pub fn render_all_apps_popup(
                     }
                 });
             });
+            ui.add_space(4.0);
         }
 
+        // Windows 11-style Account + Power Footer
         ui.horizontal(|ui| {
-            let btn_w = ((ui.available_width() - 12.0) / 3.0).max(80.0);
-            for (act, icon, col) in [
-                (
-                    PowerAction::Sleep,
-                    IconKind::Moon,
-                    Color32::from_rgb(122, 188, 255),
-                ),
-                (
-                    PowerAction::Restart,
-                    IconKind::Refresh,
-                    Color32::from_rgb(236, 184, 86),
-                ),
-                (
-                    PowerAction::Shutdown,
-                    IconKind::Close,
-                    Color32::from_rgb(236, 102, 108),
-                ),
-            ] {
-                let (rect, resp) = ui.allocate_exact_size(Vec2::new(btn_w, 28.0), Sense::click());
-                let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-                let bg = if state.confirm_power == Some(act) {
-                    Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 44)
-                } else if resp.hovered() {
-                    tint(26)
+            let username = current_os_username();
+            let initial = username
+                .chars()
+                .next()
+                .map(|c| c.to_ascii_uppercase().to_string())
+                .unwrap_or_else(|| "U".to_owned());
+            let (acc_rect, _) = ui.allocate_exact_size(Vec2::new(164.0, 32.0), Sense::hover());
+            let av_center = Pos2::new(acc_rect.left() + 14.0, acc_rect.center().y);
+            ui.painter().circle_filled(av_center, 12.0, pal.accent);
+            ui.painter().text(
+                av_center,
+                Align2::CENTER_CENTER,
+                initial,
+                FontId::proportional(11.0),
+                if pal.is_light {
+                    Color32::WHITE
                 } else {
-                    tint(14)
-                };
-                ui.painter().rect_filled(rect, CornerRadius::same(8), bg);
-                paint_icon(
-                    ui.painter(),
-                    Rect::from_center_size(
-                        Pos2::new(rect.left() + 14.0, rect.center().y),
-                        Vec2::splat(11.5),
+                    Color32::from_rgb(16, 18, 24)
+                },
+            );
+            ui.painter().text(
+                Pos2::new(acc_rect.left() + 32.0, acc_rect.center().y - 5.5),
+                Align2::LEFT_CENTER,
+                username,
+                FontId::proportional(11.5),
+                pal.text,
+            );
+            ui.painter().text(
+                Pos2::new(acc_rect.left() + 32.0, acc_rect.center().y + 6.5),
+                Align2::LEFT_CENTER,
+                "Local Account",
+                FontId::proportional(9.0),
+                pal.muted,
+            );
+
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 5.0;
+                for (act, icon, col, tip) in [
+                    (
+                        PowerAction::Shutdown,
+                        IconKind::Close,
+                        Color32::from_rgb(236, 102, 108),
+                        "Shut down",
                     ),
-                    icon,
-                    col,
-                );
-                ui.painter().text(
-                    Pos2::new(rect.left() + 25.0, rect.center().y),
-                    Align2::LEFT_CENTER,
-                    act.label(),
-                    FontId::proportional(11.0),
-                    pal.text,
-                );
-                if resp.clicked() {
-                    state.confirm_power = Some(act);
+                    (
+                        PowerAction::Restart,
+                        IconKind::Refresh,
+                        Color32::from_rgb(236, 184, 86),
+                        "Restart",
+                    ),
+                    (
+                        PowerAction::Sleep,
+                        IconKind::Moon,
+                        Color32::from_rgb(122, 188, 255),
+                        "Sleep",
+                    ),
+                ] {
+                    let (rect, resp) =
+                        ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
+                    let resp = resp
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text(tip);
+                    let bg = if state.confirm_power == Some(act) {
+                        Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 48)
+                    } else if resp.hovered() {
+                        tint(26)
+                    } else {
+                        tint(14)
+                    };
+                    ui.painter().rect_filled(rect, CornerRadius::same(8), bg);
+                    paint_icon(
+                        ui.painter(),
+                        Rect::from_center_size(rect.center(), Vec2::splat(13.0)),
+                        icon,
+                        col,
+                    );
+                    if resp.clicked() {
+                        state.confirm_power = Some(act);
+                    }
                 }
-            }
+            });
         });
     });
 
@@ -1410,15 +1721,100 @@ fn paint_dock_divider(painter: &egui::Painter, x: f32, cy: f32, h: f32, col: Col
     );
 }
 
-fn paint_app_grid_icon(painter: &egui::Painter, rect: Rect, color: Color32) {
-    let step_x = rect.width() / 3.0;
-    let step_y = rect.height() / 3.0;
-    let dot_r = (rect.width().min(rect.height()) * 0.11).clamp(1.4, 3.0);
-    for row in 0..3 {
-        for col in 0..3 {
-            let cx = rect.left() + step_x * (col as f32 + 0.5);
-            let cy = rect.top() + step_y * (row as f32 + 0.5);
-            painter.circle_filled(Pos2::new(cx, cy), dot_r, color);
+fn paint_launcher_icon(
+    painter: &egui::Painter,
+    rect: Rect,
+    kind: DockLauncherIcon,
+    color: Color32,
+) {
+    match kind {
+        DockLauncherIcon::DefaultGrid => {
+            let step_x = rect.width() / 3.0;
+            let step_y = rect.height() / 3.0;
+            let dot_r = (rect.width().min(rect.height()) * 0.11).clamp(1.4, 3.0);
+            for row in 0..3 {
+                for col in 0..3 {
+                    let cx = rect.left() + step_x * (col as f32 + 0.5);
+                    let cy = rect.top() + step_y * (row as f32 + 0.5);
+                    painter.circle_filled(Pos2::new(cx, cy), dot_r, color);
+                }
+            }
+        }
+        DockLauncherIcon::OsLogo => {
+            if cfg!(windows) {
+                // 4-pane Windows grid
+                let gap = 2.0;
+                let half_w = (rect.width() - gap) * 0.5;
+                let half_h = (rect.height() - gap) * 0.5;
+                for (rx, ry) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+                    let pane = Rect::from_min_size(
+                        Pos2::new(
+                            rect.left() + rx * (half_w + gap),
+                            rect.top() + ry * (half_h + gap),
+                        ),
+                        Vec2::new(half_w, half_h),
+                    );
+                    painter.rect_filled(pane, CornerRadius::same(1), color);
+                }
+            } else {
+                // Linux distribution / terminal emblem
+                painter.rect_stroke(
+                    rect,
+                    CornerRadius::same(4),
+                    Stroke::new(1.5, color),
+                    egui::StrokeKind::Inside,
+                );
+                let c = rect.center();
+                painter.line_segment(
+                    [
+                        Pos2::new(c.x - rect.width() * 0.22, c.y - rect.height() * 0.16),
+                        Pos2::new(c.x, c.y),
+                    ],
+                    Stroke::new(1.5, color),
+                );
+                painter.line_segment(
+                    [
+                        Pos2::new(c.x - rect.width() * 0.22, c.y + rect.height() * 0.16),
+                        Pos2::new(c.x, c.y),
+                    ],
+                    Stroke::new(1.5, color),
+                );
+                painter.line_segment(
+                    [
+                        Pos2::new(c.x + 1.0, c.y + rect.height() * 0.16),
+                        Pos2::new(c.x + rect.width() * 0.24, c.y + rect.height() * 0.16),
+                    ],
+                    Stroke::new(1.5, color),
+                );
+            }
+        }
+        DockLauncherIcon::Compass => {
+            let r = rect.width().min(rect.height()) * 0.45;
+            painter.circle_stroke(rect.center(), r, Stroke::new(1.5, color));
+            painter.circle_filled(rect.center(), r * 0.24, color);
+        }
+        DockLauncherIcon::Layers => {
+            let top_r = Rect::from_min_size(rect.min, Vec2::splat(rect.width() * 0.72));
+            let bot_r = Rect::from_min_size(
+                rect.min + Vec2::splat(rect.width() * 0.28),
+                Vec2::splat(rect.width() * 0.72),
+            );
+            painter.rect_stroke(
+                bot_r,
+                CornerRadius::same(3),
+                Stroke::new(1.4, color),
+                egui::StrokeKind::Inside,
+            );
+            painter.rect_filled(top_r, CornerRadius::same(3), color);
+        }
+        DockLauncherIcon::Command => {
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                "⌘",
+                FontId::proportional((rect.height() * 0.85).clamp(11.0, 20.0)),
+                color,
+            );
         }
     }
 }

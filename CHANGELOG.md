@@ -5,6 +5,18 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.5.4] - 2026-12-06
+
+### Added
+- **Modernize (Quickshell) Dock Theme, Auto-Hide, Tray & Custom Launcher (`src/ui/dock.rs`, `src/dock.rs`, `src/config.rs`, `src/ui/settings.rs`):** Added `DockTheme::Modernize` styled after the local `~/.config/quickshell` dock (`colLayer0` tonal matte capsule, pin toggle, active window dot groups), `dock_auto_hide` with smooth bottom-edge hover reveal, `dock_corner_radius` slider (`6–28px`), open system tray section on the dock (`dock_show_tray`), 5 custom All Apps button icons (`DockLauncherIcon`), `By Function` / `A - Z` All Apps grouping (`DockAllAppsGrouping`), Windows-style Account + Power footer, and 12 All Apps popup positions (`DockPopupPosition`).
+- **Independent Per-Widget Dragging, Lyric Widget, Music-Synced Visualizer & Full Calendar (`src/ui/desktop_clock.rs`, `src/config.rs`, `src/platform/{windows_overlay,wayland_layer}.rs`, `src/ui/mod.rs`):** Separated each widget (`Clock`, `Visualizer`, `Calendar`, `Controls`, `Lyric`) into its own independent window/surface so dragging one widget moves only that widget; added the **Lyric** desktop widget (`KaraokeStage`, `DualLine`, `CompactLine`, `MinimalBar`), synced the **Visualizer** widget with live playing music state (`SharedWidgetMedia`), and added `widget_calendar_show_all_dates` for full 6x7 calendar grids.
+- **Game Tab Grid & Default Off (`src/config.rs`, `src/ui/mod.rs`):** Set `show_game_guide` to `false` by default and replaced the direct game view with a 2-column game selection grid that opens each game's guide & docked inline browser inside the Expanded view on click.
+
+### Fixed
+- **Windows Real-Time Dock Settings & Hover Preview Dismissal (`src/platform/windows_overlay.rs`, `src/ui/dock.rs`):** Added `DockCfgSig` change detection to `DockLayeredWindow` and `AllAppsLayeredWindow` so Settings changes apply live without manual triggers, and tightened `last_preview_rect` pointer checks so window previews disappear immediately when unhovered.
+- **Non-Game Idle Mode Fallback (`src/ui/mod.rs`):** When `IdleDisplayMode::System` with FPS-in-games is active and the focused app is not a game, the pill automatically falls back to default/clock idle mode on Windows and Linux.
+- **All Apps Scroll Performance & Real App Icons (`src/ui/dock.rs`, `src/dock.rs`):** Eliminated per-frame `Vec<DockAppEntry>` cloning during All Apps scrolling and expanded Linux icon theme discovery across `Papirus`, `Adwaita`, `breeze`, `WhiteSur`, `Tela`, `Flatpak`, and `hicolor`.
+
 ## [0.5.3] - 2026-12-06
 
 ### Fixed

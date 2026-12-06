@@ -301,6 +301,7 @@ impl WidgetControlsLayout {
 pub enum DockTheme {
     #[default]
     MacOSGlass,
+    Modernize,
     Auto,
     MacOSSonoma,
     MinimalMatte,
@@ -313,8 +314,9 @@ pub enum DockTheme {
 }
 
 impl DockTheme {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::MacOSGlass,
+        Self::Modernize,
         Self::Auto,
         Self::MacOSSonoma,
         Self::MinimalMatte,
@@ -329,6 +331,7 @@ impl DockTheme {
     pub fn label(self) -> &'static str {
         match self {
             Self::MacOSGlass => "macOS Glass",
+            Self::Modernize => "Modernize (Quickshell)",
             Self::Auto => "Follow Island",
             Self::MacOSSonoma => "macOS Sonoma",
             Self::MinimalMatte => "Minimal Matte",
@@ -338,6 +341,130 @@ impl DockTheme {
             Self::CyberNeon => "Cyber Neon",
             Self::EmeraldMist => "Emerald Mist",
             Self::WarmSand => "Warm Sand",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum DockLauncherIcon {
+    #[default]
+    DefaultGrid,
+    OsLogo,
+    Compass,
+    Layers,
+    Command,
+}
+
+impl DockLauncherIcon {
+    pub const ALL: [Self; 5] = [
+        Self::DefaultGrid,
+        Self::OsLogo,
+        Self::Compass,
+        Self::Layers,
+        Self::Command,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::DefaultGrid => "Default Grid",
+            Self::OsLogo => "OS Logo",
+            Self::Compass => "Launchpad",
+            Self::Layers => "Stack",
+            Self::Command => "Action",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum DockAllAppsGrouping {
+    #[default]
+    ByCategory,
+    Alphabetical,
+}
+
+impl DockAllAppsGrouping {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ByCategory => "By Function",
+            Self::Alphabetical => "A - Z",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum DockPopupPosition {
+    #[default]
+    AboveDock,
+    CenterScreen,
+    TopLeft,
+    TopCenter,
+    TopRight,
+    LeftCenter,
+    RightCenter,
+    BottomLeft,
+    BottomRight,
+    AboveLeft,
+    AboveRight,
+    NearTopBar,
+}
+
+impl DockPopupPosition {
+    pub const ALL: [Self; 12] = [
+        Self::AboveDock,
+        Self::CenterScreen,
+        Self::TopLeft,
+        Self::TopCenter,
+        Self::TopRight,
+        Self::LeftCenter,
+        Self::RightCenter,
+        Self::BottomLeft,
+        Self::BottomRight,
+        Self::AboveLeft,
+        Self::AboveRight,
+        Self::NearTopBar,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::AboveDock => "Above Dock",
+            Self::CenterScreen => "Center Screen",
+            Self::TopLeft => "Top Left",
+            Self::TopCenter => "Top Center",
+            Self::TopRight => "Top Right",
+            Self::LeftCenter => "Left Center",
+            Self::RightCenter => "Right Center",
+            Self::BottomLeft => "Bottom Left",
+            Self::BottomRight => "Bottom Right",
+            Self::AboveLeft => "Above Dock (Left)",
+            Self::AboveRight => "Above Dock (Right)",
+            Self::NearTopBar => "Under Island",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum WidgetLyricLayout {
+    #[default]
+    KaraokeStage,
+    DualLine,
+    CompactLine,
+    MinimalBar,
+}
+
+impl WidgetLyricLayout {
+    pub const ALL: [Self; 4] = [
+        Self::KaraokeStage,
+        Self::DualLine,
+        Self::CompactLine,
+        Self::MinimalBar,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::KaraokeStage => "Karaoke Stage",
+            Self::DualLine => "Dual Line",
+            Self::CompactLine => "Compact Line",
+            Self::MinimalBar => "Minimal Bar",
         }
     }
 }
@@ -685,14 +812,27 @@ pub struct Config {
     pub widget_blur_strength: f32,
     pub widget_visualizer_enabled: bool,
     pub widget_visualizer_layout: WidgetVisualizerLayout,
+    pub widget_visualizer_x: f32,
+    pub widget_visualizer_y: f32,
     pub widget_calendar_enabled: bool,
     pub widget_calendar_layout: WidgetCalendarLayout,
+    pub widget_calendar_show_all_dates: bool,
+    pub widget_calendar_x: f32,
+    pub widget_calendar_y: f32,
     pub widget_controls_enabled: bool,
     pub widget_controls_layout: WidgetControlsLayout,
+    pub widget_controls_x: f32,
+    pub widget_controls_y: f32,
+    pub widget_lyric_enabled: bool,
+    pub widget_lyric_layout: WidgetLyricLayout,
+    pub widget_lyric_x: f32,
+    pub widget_lyric_y: f32,
     pub widget_stack_horizontal: bool,
     pub widget_gap: f32,
     pub dock_enabled: bool,
+    pub dock_auto_hide: bool,
     pub dock_icon_size: f32,
+    pub dock_corner_radius: f32,
     pub dock_theme: DockTheme,
     pub dock_color_mode: DockColorMode,
     pub dock_blur_enabled: bool,
@@ -702,6 +842,10 @@ pub struct Config {
     pub dock_padding: f32,
     pub dock_item_margin: f32,
     pub dock_show_previews: bool,
+    pub dock_show_tray: bool,
+    pub dock_launcher_icon: DockLauncherIcon,
+    pub dock_all_apps_grouping: DockAllAppsGrouping,
+    pub dock_popup_position: DockPopupPosition,
     pub dock_sync_windows_taskbar: bool,
     pub dock_all_apps_layout: DockAllAppsLayout,
     pub dock_pinned_apps: Vec<DockPinnedApp>,
@@ -823,14 +967,27 @@ impl Default for Config {
             widget_blur_strength: 0.75,
             widget_visualizer_enabled: false,
             widget_visualizer_layout: WidgetVisualizerLayout::BarsClassic,
+            widget_visualizer_x: 48.0,
+            widget_visualizer_y: 176.0,
             widget_calendar_enabled: false,
-            widget_calendar_layout: WidgetCalendarLayout::TodaySplit,
+            widget_calendar_layout: WidgetCalendarLayout::MonthGrid,
+            widget_calendar_show_all_dates: true,
+            widget_calendar_x: 48.0,
+            widget_calendar_y: 286.0,
             widget_controls_enabled: false,
             widget_controls_layout: WidgetControlsLayout::ControlDeck,
+            widget_controls_x: 320.0,
+            widget_controls_y: 64.0,
+            widget_lyric_enabled: false,
+            widget_lyric_layout: WidgetLyricLayout::KaraokeStage,
+            widget_lyric_x: 320.0,
+            widget_lyric_y: 234.0,
             widget_stack_horizontal: false,
             widget_gap: 10.0,
             dock_enabled: false,
+            dock_auto_hide: false,
             dock_icon_size: 36.0,
+            dock_corner_radius: 20.0,
             dock_theme: DockTheme::MacOSGlass,
             dock_color_mode: DockColorMode::Auto,
             dock_blur_enabled: true,
@@ -840,6 +997,10 @@ impl Default for Config {
             dock_padding: 12.0,
             dock_item_margin: 7.0,
             dock_show_previews: true,
+            dock_show_tray: true,
+            dock_launcher_icon: DockLauncherIcon::DefaultGrid,
+            dock_all_apps_grouping: DockAllAppsGrouping::ByCategory,
+            dock_popup_position: DockPopupPosition::AboveDock,
             dock_sync_windows_taskbar: true,
             dock_all_apps_layout: DockAllAppsLayout::GroupedGrid,
             dock_pinned_apps: Vec::new(),
@@ -892,7 +1053,7 @@ impl Default for Config {
             show_calendar: true,
             show_pomodoro: true,
             show_battery: true,
-            show_game_guide: true,
+            show_game_guide: false,
             start_with_os: false,
             pomodoro_focus_mins: 25,
             pomodoro_short_break_mins: 5,
@@ -1521,9 +1682,18 @@ impl Config {
         cfg.desktop_clock_scale = cfg.desktop_clock_scale.clamp(0.7, 1.8);
         cfg.desktop_clock_x = cfg.desktop_clock_x.clamp(0.0, 10000.0);
         cfg.desktop_clock_y = cfg.desktop_clock_y.clamp(0.0, 10000.0);
+        cfg.widget_visualizer_x = cfg.widget_visualizer_x.clamp(0.0, 10000.0);
+        cfg.widget_visualizer_y = cfg.widget_visualizer_y.clamp(0.0, 10000.0);
+        cfg.widget_calendar_x = cfg.widget_calendar_x.clamp(0.0, 10000.0);
+        cfg.widget_calendar_y = cfg.widget_calendar_y.clamp(0.0, 10000.0);
+        cfg.widget_controls_x = cfg.widget_controls_x.clamp(0.0, 10000.0);
+        cfg.widget_controls_y = cfg.widget_controls_y.clamp(0.0, 10000.0);
+        cfg.widget_lyric_x = cfg.widget_lyric_x.clamp(0.0, 10000.0);
+        cfg.widget_lyric_y = cfg.widget_lyric_y.clamp(0.0, 10000.0);
         cfg.widget_blur_strength = cfg.widget_blur_strength.clamp(0.0, 1.0);
         cfg.widget_gap = cfg.widget_gap.clamp(4.0, 24.0);
         cfg.dock_icon_size = cfg.dock_icon_size.clamp(26.0, 52.0);
+        cfg.dock_corner_radius = cfg.dock_corner_radius.clamp(6.0, 28.0);
         cfg.dock_blur_strength = cfg.dock_blur_strength.clamp(0.0, 1.0);
         cfg.dock_magnification = cfg.dock_magnification.clamp(1.0, 1.5);
         cfg.dock_padding = cfg.dock_padding.clamp(6.0, 24.0);
@@ -1547,6 +1717,7 @@ impl Config {
             || self.widget_visualizer_enabled
             || self.widget_calendar_enabled
             || self.widget_controls_enabled
+            || self.widget_lyric_enabled
     }
 
     pub fn matching_preset(&self) -> Option<&'static ThemePreset> {
@@ -1634,7 +1805,7 @@ mod tests {
         assert_eq!(cfg.background_material, BackgroundMaterial::Solid);
         assert_eq!(cfg.clock_timezone, "Local");
         assert!(cfg.show_notifications && cfg.show_lyrics && cfg.show_todo && cfg.show_calendar);
-        assert!(cfg.show_game_guide);
+        assert!(!cfg.show_game_guide);
         assert!(cfg.notification_sound && cfg.auto_update);
         assert_eq!(cfg.hover_delay_ms, 200);
         assert_eq!(cfg.tab_switch_delay_ms, 120);

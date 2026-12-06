@@ -45,10 +45,12 @@ use crate::lyrics;
 use crate::platform::{self};
 use crate::sysmon::{self, SystemMetrics};
 use crate::tray::TrayController;
-use crate::ui::desktop_clock::{estimate_desktop_clock_size, render_desktop_clock_ui};
+use crate::ui::desktop_clock::{
+    DesktopWidgetKind, estimate_single_widget_size, render_single_widget_ui,
+};
 use crate::ui::dock::{
-    ALL_APPS_POPUP_SIZE, DockRuntimeState, estimate_dock_bar_size, render_all_apps_popup,
-    render_dock_bar,
+    ALL_APPS_POPUP_SIZE, DockRuntimeState, compute_all_apps_popup_pos, estimate_dock_bar_size,
+    render_all_apps_popup, render_dock_bar,
 };
 use crate::ui::soft_render::SoftCanvas;
 use crate::ui::{
@@ -709,7 +711,7 @@ fn run_layered_loop(
         }
     };
     let mut taskbar_win = TaskbarLayeredWindow::default();
-    let mut clock_win = DesktopClockLayeredWindow::default();
+    let mut widget_wins: [DesktopClockLayeredWindow; 5] = Default::default();
     let mut dock_win = DockLayeredWindow::default();
     let mut all_apps_win = AllAppsLayeredWindow::default();
     let mut dock_state = DockRuntimeState::default();
@@ -1033,7 +1035,9 @@ fn run_layered_loop(
             app.is_fullscreen_hidden(),
             &start_time,
         );
-        clock_win.sync(app.config_mut(), wnd_state.ppp, &start_time);
+        for (idx, kind) in DesktopWidgetKind::ALL.iter().enumerate() {
+            widget_wins[idx].sync(*kind, app.config_mut(), wnd_state.ppp, &start_time);
+        }
         dock_win.sync(
             app.config_mut(),
             &mut dock_state,
@@ -1482,21 +1486,18 @@ fn present_aux_layered(
 
 #[derive(PartialEq, Eq)]
 struct DesktopClockCfgSig {
-    clock_enabled: bool,
+    enabled: bool,
     layout: crate::config::DesktopClockLayout,
     date_style: crate::config::WidgetDateStyle,
     widget_theme: crate::config::WidgetTheme,
     remove_border: bool,
     blur_enabled: bool,
     blur_strength_pct: u32,
-    visualizer_enabled: bool,
     visualizer_layout: crate::config::WidgetVisualizerLayout,
-    calendar_enabled: bool,
     calendar_layout: crate::config::WidgetCalendarLayout,
-    controls_enabled: bool,
+    calendar_show_all_dates: bool,
     controls_layout: crate::config::WidgetControlsLayout,
-    stack_horizontal: bool,
-    gap_px: u32,
+    lyric_layout: crate::config::WidgetLyricLayout,
     scale_pct: u32,
     show_date: bool,
     show_seconds: bool,
@@ -1526,8 +1527,14 @@ impl Drop for DesktopClockLayeredWindow {
 }
 
 impl DesktopClockLayeredWindow {
-    fn sync(&mut self, config: &mut Config, ppp: f32, start_time: &Instant) {
-        if !config.any_desktop_widget_enabled() {
+    fn sync(
+        &mut self,
+        kind: DesktopWidgetKind,
+        config: &mut Config,
+        ppp: f32,
+        start_time: &Instant,
+    ) {
+        if !kind.is_enabled(config) {
             if self.hwnd.is_some() {
                 unsafe { destroy_aux_layered_window(&mut self.hwnd, &mut self.state_ptr) };
                 self.dib = None;
@@ -1542,7 +1549,7 @@ impl DesktopClockLayeredWindow {
         }
         if self.hwnd.is_none() {
             let Some((hwnd, ptr, dib, canvas, ctx)) = create_aux_layered_window(
-                "Liebert Desktop Clock",
+                "Liebert Desktop Widget",
                 WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 ppp,
                 false,
@@ -1564,7 +1571,7 @@ impl DesktopClockLayeredWindow {
         wnd.ppp = ppp;
         wnd.drag_screen_enabled = !config.desktop_clock_locked;
 
-        let logical_size = estimate_desktop_clock_size(config);
+        let logical_size = estimate_single_widget_size(config, kind);
         let screen_w = (unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(1) as f32) / ppp.max(1.0);
         let screen_h = (unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(1) as f32) / ppp.max(1.0);
 
@@ -1572,10 +1579,10 @@ impl DesktopClockLayeredWindow {
             let dx = wnd.drag_delta_px.0 as f32 / ppp.max(1.0);
             let dy = wnd.drag_delta_px.1 as f32 / ppp.max(1.0);
             wnd.drag_delta_px = (0, 0);
-            config.desktop_clock_x =
-                (config.desktop_clock_x + dx).clamp(0.0, (screen_w - logical_size.x).max(0.0));
-            config.desktop_clock_y =
-                (config.desktop_clock_y + dy).clamp(0.0, (screen_h - logical_size.y).max(0.0));
+            let (cur_x, cur_y) = kind.position(config);
+            let nx = (cur_x + dx).clamp(0.0, (screen_w - logical_size.x).max(0.0));
+            let ny = (cur_y + dy).clamp(0.0, (screen_h - logical_size.y).max(0.0));
+            kind.set_position(config, nx, ny);
         }
         if wnd.drag_finished {
             wnd.drag_finished = false;
@@ -1583,21 +1590,18 @@ impl DesktopClockLayeredWindow {
         }
 
         let sig = DesktopClockCfgSig {
-            clock_enabled: config.desktop_clock_enabled,
+            enabled: kind.is_enabled(config),
             layout: config.desktop_clock_layout,
             date_style: config.desktop_clock_date_style,
             widget_theme: config.widget_theme,
             remove_border: config.widget_remove_border,
             blur_enabled: config.widget_blur_enabled,
             blur_strength_pct: (config.widget_blur_strength * 100.0).round() as u32,
-            visualizer_enabled: config.widget_visualizer_enabled,
             visualizer_layout: config.widget_visualizer_layout,
-            calendar_enabled: config.widget_calendar_enabled,
             calendar_layout: config.widget_calendar_layout,
-            controls_enabled: config.widget_controls_enabled,
+            calendar_show_all_dates: config.widget_calendar_show_all_dates,
             controls_layout: config.widget_controls_layout,
-            stack_horizontal: config.widget_stack_horizontal,
-            gap_px: config.widget_gap.round() as u32,
+            lyric_layout: config.widget_lyric_layout,
             scale_pct: (config.desktop_clock_scale * 100.0).round() as u32,
             show_date: config.desktop_clock_show_date,
             show_seconds: config.desktop_clock_show_seconds,
@@ -1607,7 +1611,10 @@ impl DesktopClockLayeredWindow {
             accent_color: config.accent_color,
             text_color: config.text_color,
         };
-        let cadence = if config.widget_visualizer_enabled {
+        let cadence = if matches!(
+            kind,
+            DesktopWidgetKind::Visualizer | DesktopWidgetKind::Lyric
+        ) {
             Duration::from_millis(33)
         } else if config.desktop_clock_show_seconds {
             Duration::from_millis(450)
@@ -1627,8 +1634,9 @@ impl DesktopClockLayeredWindow {
         wnd.urgent_redraw = false;
         wnd.pointer_dirty = false;
 
-        let x_px = (config.desktop_clock_x * ppp).round() as i32;
-        let y_px = (config.desktop_clock_y * ppp).round() as i32;
+        let (wx, wy) = kind.position(config);
+        let x_px = (wx * ppp).round() as i32;
+        let y_px = (wy * ppp).round() as i32;
         let Some(dib) = self.dib.as_mut() else { return };
         let Some(canvas) = self.canvas.as_mut() else {
             return;
@@ -1650,11 +1658,66 @@ impl DesktopClockLayeredWindow {
             HWND_BOTTOM,
             &mut self.visible,
             |ui| {
-                let _ = render_desktop_clock_ui(ui, config);
+                let _ = render_single_widget_ui(ui, config, kind);
             },
         );
         self.last_draw = Some(Instant::now());
         self.last_cfg_sig = Some(sig);
+    }
+}
+
+#[derive(PartialEq, Eq)]
+struct DockCfgSig {
+    auto_hide: bool,
+    icon_size_px: u32,
+    corner_radius_px: u32,
+    theme: crate::config::DockTheme,
+    color_mode: crate::config::DockColorMode,
+    blur_enabled: bool,
+    blur_strength_pct: u32,
+    anim_enabled: bool,
+    mag_pct: u32,
+    padding_px: u32,
+    margin_px: u32,
+    show_previews: bool,
+    show_tray: bool,
+    launcher_icon: crate::config::DockLauncherIcon,
+    grouping: crate::config::DockAllAppsGrouping,
+    popup_pos: crate::config::DockPopupPosition,
+    all_apps_layout: crate::config::DockAllAppsLayout,
+    pinned_count: usize,
+    bg_color: [u8; 4],
+    accent_color: [u8; 3],
+    text_color: [u8; 3],
+    theme_mode: crate::config::ThemeMode,
+}
+
+impl DockCfgSig {
+    fn from_config(config: &Config) -> Self {
+        Self {
+            auto_hide: config.dock_auto_hide,
+            icon_size_px: config.dock_icon_size.round() as u32,
+            corner_radius_px: config.dock_corner_radius.round() as u32,
+            theme: config.dock_theme,
+            color_mode: config.dock_color_mode,
+            blur_enabled: config.dock_blur_enabled,
+            blur_strength_pct: (config.dock_blur_strength * 100.0).round() as u32,
+            anim_enabled: config.dock_animation_enabled,
+            mag_pct: (config.dock_magnification * 100.0).round() as u32,
+            padding_px: config.dock_padding.round() as u32,
+            margin_px: config.dock_item_margin.round() as u32,
+            show_previews: config.dock_show_previews,
+            show_tray: config.dock_show_tray,
+            launcher_icon: config.dock_launcher_icon,
+            grouping: config.dock_all_apps_grouping,
+            popup_pos: config.dock_popup_position,
+            all_apps_layout: config.dock_all_apps_layout,
+            pinned_count: config.dock_pinned_apps.len(),
+            bg_color: config.bg_color,
+            accent_color: config.accent_color,
+            text_color: config.text_color,
+            theme_mode: config.theme_mode,
+        }
     }
 }
 
@@ -1667,6 +1730,7 @@ struct DockLayeredWindow {
     egui_ctx: Option<egui::Context>,
     visible: bool,
     last_draw: Option<Instant>,
+    last_cfg_sig: Option<DockCfgSig>,
 }
 
 impl Drop for DockLayeredWindow {
@@ -1691,6 +1755,7 @@ impl DockLayeredWindow {
                 self.egui_ctx = None;
                 self.visible = false;
                 self.last_draw = None;
+                self.last_cfg_sig = None;
                 dock_state.all_apps_open = false;
                 dock_state.free_popup_cache();
                 crate::platform::light::trim_heap();
@@ -1722,11 +1787,16 @@ impl DockLayeredWindow {
         let wnd = unsafe { &mut *ptr };
         wnd.ppp = ppp;
 
+        let sig = DockCfgSig::from_config(config);
+        let animating = (dock_state.auto_hide_reveal > 0.01 && dock_state.auto_hide_reveal < 0.99)
+            || dock_state.hovered_slot.is_some();
         let due = running_changed
+            || animating
             || wnd.urgent_redraw
             || wnd.pointer_dirty
             || !wnd.pending_events.is_empty()
-            || self.last_draw.is_none();
+            || self.last_draw.is_none()
+            || self.last_cfg_sig.as_ref() != Some(&sig);
         if !due {
             return;
         }
@@ -1787,6 +1857,7 @@ impl DockLayeredWindow {
             let _ = config.save();
         }
         self.last_draw = Some(now);
+        self.last_cfg_sig = Some(sig);
     }
 }
 
@@ -1798,6 +1869,7 @@ struct AllAppsLayeredWindow {
     canvas: Option<SoftCanvas>,
     egui_ctx: Option<egui::Context>,
     visible: bool,
+    last_cfg_sig: Option<DockCfgSig>,
 }
 
 impl Drop for AllAppsLayeredWindow {
@@ -1850,26 +1922,33 @@ impl AllAppsLayeredWindow {
         wnd.ppp = ppp;
         wnd.allow_focus_activation = true;
 
-        if self.visible && !wnd.urgent_redraw && !wnd.pointer_dirty && wnd.pending_events.is_empty()
+        let sig = DockCfgSig::from_config(config);
+        if self.visible
+            && !wnd.urgent_redraw
+            && !wnd.pointer_dirty
+            && wnd.pending_events.is_empty()
+            && self.last_cfg_sig.as_ref() == Some(&sig)
         {
             return;
         }
+        self.last_cfg_sig = Some(sig);
         let events = std::mem::take(&mut wnd.pending_events);
         wnd.urgent_redraw = false;
         wnd.pointer_dirty = false;
 
-        let dock_sz = estimate_dock_bar_size(config, dock_state);
         let screen_w_px = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(1);
         let screen_h_px = unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(1);
         let dock_bottom_px = platform::query_taskbar_geometry()
             .map_or(screen_h_px - 48, |t| t.top)
             .min(screen_h_px);
-        let dock_w_px = (dock_sz.x * ppp).round() as i32;
-        let dock_h_px = ((config.dock_icon_size + 18.0) * ppp).round() as i32;
-        let pop_w_px = (ALL_APPS_POPUP_SIZE.x * ppp).round() as i32;
-        let pop_h_px = (ALL_APPS_POPUP_SIZE.y * ppp).round() as i32;
-        let x_px = ((screen_w_px - dock_w_px) / 2).clamp(8, (screen_w_px - pop_w_px - 8).max(8));
-        let y_px = (dock_bottom_px - dock_h_px - pop_h_px - (14.0 * ppp).round() as i32).max(8);
+        let pop_pos = compute_all_apps_popup_pos(
+            config,
+            screen_w_px as f32 / ppp.max(1.0),
+            dock_bottom_px as f32 / ppp.max(1.0),
+            config.dock_icon_size + 18.0,
+        );
+        let x_px = (pop_pos.x * ppp).round() as i32;
+        let y_px = (pop_pos.y * ppp).round() as i32;
 
         let Some(dib) = self.dib.as_mut() else { return };
         let Some(canvas) = self.canvas.as_mut() else {

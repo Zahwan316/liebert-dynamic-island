@@ -13,6 +13,59 @@ pub struct DockAppEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DockTrayItem {
+    pub id: String,
+    pub label: String,
+    pub status: String,
+}
+
+pub fn current_os_username() -> String {
+    std::env::var("USERNAME")
+        .or_else(|_| std::env::var("USER"))
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "User".to_owned())
+}
+
+pub fn list_dock_tray_items() -> Vec<DockTrayItem> {
+    let snap = crate::controls::read_shared_snapshot();
+    let mut items = Vec::with_capacity(4);
+    items.push(DockTrayItem {
+        id: "wifi".to_owned(),
+        label: if snap.wifi_enabled {
+            snap.wifi_active_ssid
+                .clone()
+                .unwrap_or_else(|| "Wi-Fi On".to_owned())
+        } else {
+            "Wi-Fi Off".to_owned()
+        },
+        status: if snap.wifi_enabled { "on" } else { "off" }.to_owned(),
+    });
+    items.push(DockTrayItem {
+        id: "bt".to_owned(),
+        label: if snap.bt_enabled {
+            snap.bt_active_device
+                .clone()
+                .unwrap_or_else(|| "Bluetooth On".to_owned())
+        } else {
+            "Bluetooth Off".to_owned()
+        },
+        status: if snap.bt_enabled { "on" } else { "off" }.to_owned(),
+    });
+    items.push(DockTrayItem {
+        id: "vol".to_owned(),
+        label: if snap.muted {
+            "Audio Muted".to_owned()
+        } else {
+            format!("Volume {}%", snap.volume_pct)
+        },
+        status: if snap.muted { "off" } else { "on" }.to_owned(),
+    });
+    items
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DockRunningApp {
     pub id: String,
     pub title: String,
@@ -793,12 +846,17 @@ fn load_linux_icon_rgba(
             PathBuf::from("/usr/share/icons/Papirus"),
             PathBuf::from("/usr/share/icons/Adwaita"),
             PathBuf::from("/usr/share/icons/breeze"),
+            PathBuf::from("/usr/share/icons/breeze-dark"),
+            PathBuf::from("/usr/share/icons/WhiteSur"),
+            PathBuf::from("/usr/share/icons/Tela"),
             PathBuf::from("/var/lib/flatpak/exports/share/icons/hicolor"),
         ];
         if let Some(home) = std::env::var_os("HOME") {
             let h = PathBuf::from(home);
             search_roots.insert(0, h.join(".local/share/icons/hicolor"));
-            search_roots.insert(1, h.join(".icons"));
+            search_roots.insert(1, h.join(".local/share/icons"));
+            search_roots.insert(2, h.join(".icons"));
+            search_roots.insert(3, h.join(".local/share/flatpak/exports/share/icons/hicolor"));
         }
         'outer: for root in &search_roots {
             for sz in ["48x48", "64x64", "32x32", "128x128", "256x256"] {
@@ -806,6 +864,20 @@ fn load_linux_icon_rgba(
                     let candidate = root.join(sz).join("apps").join(format!("{name_try}.png"));
                     if candidate.is_file() {
                         found_path = Some(candidate);
+                        break 'outer;
+                    }
+                    let alt = root.join("apps").join(sz).join(format!("{name_try}.png"));
+                    if alt.is_file() {
+                        found_path = Some(alt);
+                        break 'outer;
+                    }
+                }
+            }
+            for sz_short in ["48", "64", "32", "128"] {
+                for name_try in [cand, &lower] {
+                    let alt2 = root.join("apps").join(sz_short).join(format!("{name_try}.png"));
+                    if alt2.is_file() {
+                        found_path = Some(alt2);
                         break 'outer;
                     }
                 }

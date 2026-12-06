@@ -40,10 +40,12 @@ use crate::dock::{execute_power_action, focus_running_app, launch_app};
 use crate::lyrics;
 use crate::platform::{self, linux};
 use crate::tray::TrayController;
-use crate::ui::desktop_clock::{estimate_desktop_clock_size, render_desktop_clock_ui};
+use crate::ui::desktop_clock::{
+    DesktopWidgetKind, estimate_single_widget_size, render_single_widget_ui,
+};
 use crate::ui::dock::{
-    ALL_APPS_POPUP_SIZE, DockRuntimeState, estimate_dock_bar_size, render_all_apps_popup,
-    render_dock_bar,
+    ALL_APPS_POPUP_SIZE, DockRuntimeState, compute_all_apps_popup_pos, estimate_dock_bar_size,
+    render_all_apps_popup, render_dock_bar,
 };
 use crate::ui::soft_render::SoftCanvas;
 use crate::ui::{self, AppChannels, IslandApp, OverlayBackendMode, SETTINGS_WINDOW_TITLE};
@@ -169,15 +171,15 @@ struct WaylandState {
     modifiers: Modifiers,
     loop_handle: LoopHandle<'static, Self>,
     pending_events: Vec<Event>,
-    desktop_clock: Option<AuxSurface>,
+    desktop_widgets: [Option<AuxSurface>; 5],
     dock_bar: Option<AuxSurface>,
     dock_all_apps: Option<AuxSurface>,
     kbd_target_all_apps: bool,
     clock_locked: bool,
-    clock_dragging: bool,
+    clock_dragging: Option<usize>,
     clock_drag_offset: Pos2,
-    clock_pos: (f32, f32),
-    clock_drag_save_pending: bool,
+    widget_pos: [(f32, f32); 5],
+    clock_drag_save_pending: Option<usize>,
 }
 
 struct AuxSurfaceSpec<'a> {
@@ -231,8 +233,9 @@ impl WaylandState {
     }
 
     fn aux_surfaces_mut(&mut self) -> impl Iterator<Item = &mut AuxSurface> {
-        self.desktop_clock
+        self.desktop_widgets
             .iter_mut()
+            .flatten()
             .chain(self.dock_bar.iter_mut())
             .chain(self.dock_all_apps.iter_mut())
     }
@@ -432,13 +435,11 @@ impl LayerShellHandler for WaylandState {
             self.needs_redraw = true;
             return;
         }
-        if self
-            .desktop_clock
-            .as_ref()
-            .is_some_and(|a| &a.layer == layer)
-        {
-            self.desktop_clock = None;
-            return;
+        for slot in &mut self.desktop_widgets {
+            if slot.as_ref().is_some_and(|a| &a.layer == layer) {
+                *slot = None;
+                return;
+            }
         }
         if self.dock_bar.as_ref().is_some_and(|a| &a.layer == layer) {
             self.dock_bar = None;
@@ -727,15 +728,16 @@ impl PointerHandler for WaylandState {
                 continue;
             }
 
-            if self
-                .desktop_clock
-                .as_ref()
-                .is_some_and(|a| a.layer.wl_surface() == &event.surface)
+            if let Some(w_idx) = self
+                .desktop_widgets
+                .iter()
+                .position(|s| s.as_ref().is_some_and(|a| a.layer.wl_surface() == &event.surface))
             {
                 let mut moved_to: Option<(f32, f32)> = None;
+                let dragging_this = self.clock_dragging == Some(w_idx);
                 match event.kind {
                     PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
-                        if self.clock_dragging && !self.clock_locked {
+                        if dragging_this && !self.clock_locked {
                             if let Some((cx, cy)) = linux::hypr_cursor_pos() {
                                 moved_to = Some((
                                     (cx - self.clock_drag_offset.x).max(0.0),
@@ -746,15 +748,15 @@ impl PointerHandler for WaylandState {
                                 let dy = pos.y - self.clock_drag_offset.y;
                                 if dx.abs() >= 1.0 || dy.abs() >= 1.0 {
                                     moved_to = Some((
-                                        (self.clock_pos.0 + dx).max(0.0),
-                                        (self.clock_pos.1 + dy).max(0.0),
+                                        (self.widget_pos[w_idx].0 + dx).max(0.0),
+                                        (self.widget_pos[w_idx].1 + dy).max(0.0),
                                     ));
                                 }
                             }
                         }
-                        if let Some(aux) = self.desktop_clock.as_mut() {
+                        if let Some(aux) = self.desktop_widgets[w_idx].as_mut() {
                             aux.pointer_inside = true;
-                            let ev_pos = if self.clock_dragging {
+                            let ev_pos = if dragging_this {
                                 self.clock_drag_offset
                             } else {
                                 pos
@@ -764,8 +766,8 @@ impl PointerHandler for WaylandState {
                         }
                     }
                     PointerEventKind::Leave { .. } => {
-                        if !self.clock_dragging
-                            && let Some(aux) = self.desktop_clock.as_mut()
+                        if !dragging_this
+                            && let Some(aux) = self.desktop_widgets[w_idx].as_mut()
                         {
                             aux.pointer_inside = false;
                             aux.pending_events.push(Event::PointerGone);
@@ -774,12 +776,13 @@ impl PointerHandler for WaylandState {
                     }
                     PointerEventKind::Press { button, .. } => {
                         if button == BTN_LEFT && !self.clock_locked {
-                            self.clock_dragging = true;
+                            self.clock_dragging = Some(w_idx);
                             self.clock_drag_offset = pos;
                         }
-                        if let (Some(btn), Some(aux)) =
-                            (map_wayland_button(button), self.desktop_clock.as_mut())
-                        {
+                        if let (Some(btn), Some(aux)) = (
+                            map_wayland_button(button),
+                            self.desktop_widgets[w_idx].as_mut(),
+                        ) {
                             aux.pending_events.push(Event::PointerButton {
                                 pos,
                                 button: btn,
@@ -790,13 +793,14 @@ impl PointerHandler for WaylandState {
                         }
                     }
                     PointerEventKind::Release { button, .. } => {
-                        if button == BTN_LEFT && self.clock_dragging {
-                            self.clock_dragging = false;
-                            self.clock_drag_save_pending = true;
+                        if button == BTN_LEFT && dragging_this {
+                            self.clock_dragging = None;
+                            self.clock_drag_save_pending = Some(w_idx);
                         }
-                        if let (Some(btn), Some(aux)) =
-                            (map_wayland_button(button), self.desktop_clock.as_mut())
-                        {
+                        if let (Some(btn), Some(aux)) = (
+                            map_wayland_button(button),
+                            self.desktop_widgets[w_idx].as_mut(),
+                        ) {
                             aux.pending_events.push(Event::PointerButton {
                                 pos,
                                 button: btn,
@@ -808,8 +812,10 @@ impl PointerHandler for WaylandState {
                     }
                     PointerEventKind::Axis { .. } => {}
                 }
-                if let (Some((nx, ny)), Some(aux)) = (moved_to, self.desktop_clock.as_ref()) {
-                    self.clock_pos = (nx, ny);
+                if let (Some((nx, ny)), Some(aux)) =
+                    (moved_to, self.desktop_widgets[w_idx].as_ref())
+                {
+                    self.widget_pos[w_idx] = (nx, ny);
                     aux.layer
                         .set_margin(ny.round() as i32, 0, 0, nx.round() as i32);
                     aux.layer.commit();
@@ -1058,15 +1064,21 @@ pub fn try_run_layer_shell(
         modifiers: Modifiers::NONE,
         loop_handle: loop_handle.clone(),
         pending_events: Vec::new(),
-        desktop_clock: None,
+        desktop_widgets: Default::default(),
         dock_bar: None,
         dock_all_apps: None,
         kbd_target_all_apps: false,
         clock_locked: config.desktop_clock_locked,
-        clock_dragging: false,
+        clock_dragging: None,
         clock_drag_offset: Pos2::ZERO,
-        clock_pos: (config.desktop_clock_x, config.desktop_clock_y),
-        clock_drag_save_pending: false,
+        widget_pos: [
+            DesktopWidgetKind::Clock.position(&config),
+            DesktopWidgetKind::Visualizer.position(&config),
+            DesktopWidgetKind::Calendar.position(&config),
+            DesktopWidgetKind::Controls.position(&config),
+            DesktopWidgetKind::Lyric.position(&config),
+        ],
+        clock_drag_save_pending: None,
     };
     wl_state.create_layer_surface(
         &qh,
@@ -1176,7 +1188,7 @@ pub fn try_run_layer_shell(
     let mut last_draw = Instant::now();
     let mut last_recreate_attempt = Instant::now() - Duration::from_secs(5);
     let mut recreate_backoff = Duration::from_millis(120);
-    let mut clock_host = AuxRenderHost::new();
+    let mut widget_hosts: [AuxRenderHost; 5] = std::array::from_fn(|_| AuxRenderHost::new());
     let mut dock_host = AuxRenderHost::new();
     let mut all_apps_host = AuxRenderHost::new();
     let mut dock_state = DockRuntimeState::default();
@@ -1188,10 +1200,12 @@ pub fn try_run_layer_shell(
                 SettingsIpcCmd::ConfigUpdated => {
                     let loaded = Config::load();
                     wl_state.clock_locked = loaded.desktop_clock_locked;
-                    if !wl_state.clock_dragging {
-                        wl_state.clock_pos = (loaded.desktop_clock_x, loaded.desktop_clock_y);
+                    if wl_state.clock_dragging.is_none() {
+                        for (idx, kind) in DesktopWidgetKind::ALL.iter().enumerate() {
+                            wl_state.widget_pos[idx] = kind.position(&loaded);
+                        }
                     }
-                    if let Some(aux) = wl_state.desktop_clock.as_mut() {
+                    for aux in wl_state.desktop_widgets.iter_mut().flatten() {
                         aux.needs_redraw = true;
                     }
                     if let Some(aux) = wl_state.dock_bar.as_mut() {
@@ -1248,7 +1262,7 @@ pub fn try_run_layer_shell(
             &conn,
             &mut wl_state,
             &mut app,
-            &mut clock_host,
+            &mut widget_hosts,
             &mut dock_host,
             &mut all_apps_host,
             &mut dock_state,
@@ -1498,7 +1512,9 @@ pub fn try_run_layer_shell(
     }
 
     drop(active_buffer);
-    clock_host.clear();
+    for host in &mut widget_hosts {
+        host.clear();
+    }
     dock_host.clear();
     all_apps_host.clear();
     match fallback_reason {
@@ -1513,7 +1529,7 @@ fn sync_wayland_aux_widgets(
     conn: &Connection,
     wl_state: &mut WaylandState,
     app: &mut IslandApp,
-    clock_host: &mut AuxRenderHost,
+    widget_hosts: &mut [AuxRenderHost; 5],
     dock_host: &mut AuxRenderHost,
     all_apps_host: &mut AuxRenderHost,
     dock_state: &mut DockRuntimeState,
@@ -1523,149 +1539,156 @@ fn sync_wayland_aux_widgets(
     let mut flushed = false;
     let screen_w = platform::primary_monitor_logical_width(1.0).max(640.0);
 
-    // 1. Desktop Widgets (Layer::Bottom)
-    if app.config().any_desktop_widget_enabled() {
-        let want_sz = estimate_desktop_clock_size(app.config());
-        let want_w = want_sz.x.round().max(40.0) as u32;
-        let want_h = want_sz.y.round().max(24.0) as u32;
-        if wl_state.desktop_clock.is_none() {
-            let aux = wl_state.create_aux_surface(
-                qh,
-                AuxSurfaceSpec {
-                    layer_level: Layer::Bottom,
-                    anchor: Anchor::TOP | Anchor::LEFT,
-                    kbd: KeyboardInteractivity::None,
-                    namespace: CLOCK_NAMESPACE,
-                    width: want_w,
-                    height: want_h,
-                    margin_top: wl_state.clock_pos.1.round().max(0.0) as i32,
-                    margin_bottom: 0,
-                    margin_left: wl_state.clock_pos.0.round().max(0.0) as i32,
-                },
-            );
-            wl_state.desktop_clock = Some(aux);
-            flushed = true;
-        }
-        if wl_state.clock_drag_save_pending {
-            wl_state.clock_drag_save_pending = false;
-            let nx = wl_state
-                .clock_pos
-                .0
-                .clamp(0.0, (screen_w - want_w as f32).max(0.0));
-            let ny = wl_state.clock_pos.1.max(0.0);
-            wl_state.clock_pos = (nx, ny);
-            let cfg = app.config_mut();
-            cfg.desktop_clock_x = nx;
-            cfg.desktop_clock_y = ny;
-            let _ = cfg.save();
-        }
-        if let Some(aux) = wl_state.desktop_clock.as_mut()
-            && aux.configured
-        {
-            let x_i = wl_state.clock_pos.0.round().max(0.0) as i32;
-            let y_i = wl_state.clock_pos.1.round().max(0.0) as i32;
-            let pos_or_size_changed = want_w != clock_host.committed_w
-                || want_h != clock_host.committed_h
-                || x_i != clock_host.committed_x
-                || y_i != clock_host.committed_y
-                || aux.scale_factor != clock_host.committed_scale;
-            let time_due = now >= clock_host.next_repaint
-                || app.config().widget_visualizer_enabled
-                || (app.config().desktop_clock_show_seconds
-                    && clock_host.last_draw.elapsed() >= Duration::from_millis(500));
-            if pos_or_size_changed || aux.needs_redraw || time_due {
-                let font_name = app.config().font_name.clone();
-                let cfg_snap = app.config().clone();
-                let scale = aux.scale_factor.max(1);
-                let ppp = scale as f32;
-                let events = std::mem::take(&mut aux.pending_events);
-                let raw_input = RawInput {
-                    screen_rect: Some(Rect::from_min_size(
-                        Pos2::ZERO,
-                        Vec2::new(want_w as f32, want_h as f32),
-                    )),
-                    max_texture_side: Some(1024),
-                    time: Some(start_time.elapsed().as_secs_f64()),
-                    events,
-                    ..Default::default()
-                };
-                let ctx = clock_host.ensure_ctx(&font_name).clone();
-                ctx.set_pixels_per_point(ppp);
-                let mut out_action = Default::default();
-                let mut full_output = ctx.run_ui(raw_input, |ui| {
-                    out_action = render_desktop_clock_ui(ui, &cfg_snap);
-                });
-                let _ = out_action;
-                let clipped = ctx.tessellate(full_output.shapes, ppp);
-                clock_host
-                    .soft
-                    .update_textures_before_paint(&mut full_output.textures_delta);
-                let phys_w = (want_w * scale as u32).max(1);
-                let phys_h = (want_h * scale as u32).max(1);
-                let byte_len = (phys_w as usize) * (phys_h as usize) * 4;
-                if clock_host.pool.is_none()
-                    || clock_host
-                        .pool
-                        .as_ref()
-                        .is_some_and(|p| p.len() < byte_len.max(4096))
-                {
-                    clock_host.active_buffer = None;
-                    clock_host.pool =
-                        SlotPool::new((byte_len * 2).max(64 * 1024), &wl_state.shm_state).ok();
-                }
-                if let Some(pool) = clock_host.pool.as_mut()
-                    && let Ok((buf, bytes)) = pool.create_buffer(
-                        phys_w as i32,
-                        phys_h as i32,
-                        (phys_w * 4) as i32,
-                        wl_shm::Format::Argb8888,
-                    )
-                {
+    // 1. Desktop Widgets (Layer::Bottom, independent per-widget drag & surfaces)
+    for (w_idx, kind) in DesktopWidgetKind::ALL.iter().enumerate() {
+        let clock_host = &mut widget_hosts[w_idx];
+        if kind.is_enabled(app.config()) {
+            let want_sz = estimate_single_widget_size(app.config(), *kind);
+            let want_w = want_sz.x.round().max(40.0) as u32;
+            let want_h = want_sz.y.round().max(24.0) as u32;
+            if wl_state.desktop_widgets[w_idx].is_none() {
+                let aux = wl_state.create_aux_surface(
+                    qh,
+                    AuxSurfaceSpec {
+                        layer_level: Layer::Bottom,
+                        anchor: Anchor::TOP | Anchor::LEFT,
+                        kbd: KeyboardInteractivity::None,
+                        namespace: CLOCK_NAMESPACE,
+                        width: want_w,
+                        height: want_h,
+                        margin_top: wl_state.widget_pos[w_idx].1.round().max(0.0) as i32,
+                        margin_bottom: 0,
+                        margin_left: wl_state.widget_pos[w_idx].0.round().max(0.0) as i32,
+                    },
+                );
+                wl_state.desktop_widgets[w_idx] = Some(aux);
+                flushed = true;
+            }
+            if wl_state.clock_drag_save_pending == Some(w_idx) {
+                wl_state.clock_drag_save_pending = None;
+                let nx = wl_state.widget_pos[w_idx]
+                    .0
+                    .clamp(0.0, (screen_w - want_w as f32).max(0.0));
+                let ny = wl_state.widget_pos[w_idx].1.max(0.0);
+                wl_state.widget_pos[w_idx] = (nx, ny);
+                let cfg = app.config_mut();
+                kind.set_position(cfg, nx, ny);
+                let _ = cfg.save();
+            }
+            if let Some(aux) = wl_state.desktop_widgets[w_idx].as_mut()
+                && aux.configured
+            {
+                let x_i = wl_state.widget_pos[w_idx].0.round().max(0.0) as i32;
+                let y_i = wl_state.widget_pos[w_idx].1.round().max(0.0) as i32;
+                let pos_or_size_changed = want_w != clock_host.committed_w
+                    || want_h != clock_host.committed_h
+                    || x_i != clock_host.committed_x
+                    || y_i != clock_host.committed_y
+                    || aux.scale_factor != clock_host.committed_scale;
+                let animated_widget = matches!(
+                    kind,
+                    DesktopWidgetKind::Visualizer | DesktopWidgetKind::Lyric
+                );
+                let time_due = now >= clock_host.next_repaint
+                    || animated_widget
+                    || (app.config().desktop_clock_show_seconds
+                        && clock_host.last_draw.elapsed() >= Duration::from_millis(500));
+                if pos_or_size_changed || aux.needs_redraw || time_due {
+                    let font_name = app.config().font_name.clone();
+                    let cfg_snap = app.config().clone();
+                    let scale = aux.scale_factor.max(1);
+                    let ppp = scale as f32;
+                    let events = std::mem::take(&mut aux.pending_events);
+                    let raw_input = RawInput {
+                        screen_rect: Some(Rect::from_min_size(
+                            Pos2::ZERO,
+                            Vec2::new(want_w as f32, want_h as f32),
+                        )),
+                        max_texture_side: Some(1024),
+                        time: Some(start_time.elapsed().as_secs_f64()),
+                        events,
+                        ..Default::default()
+                    };
+                    let ctx = clock_host.ensure_ctx(&font_name).clone();
+                    ctx.set_pixels_per_point(ppp);
+                    let mut out_action = Default::default();
+                    let mut full_output = ctx.run_ui(raw_input, |ui| {
+                        out_action = render_single_widget_ui(ui, &cfg_snap, *kind);
+                    });
+                    let _ = out_action;
+                    let clipped = ctx.tessellate(full_output.shapes, ppp);
                     clock_host
                         .soft
-                        .rasterize(phys_w, phys_h, ppp, &clipped, bytes, true);
-                    let wl_surf = aux.layer.wl_surface();
-                    if want_w != clock_host.committed_w || want_h != clock_host.committed_h {
-                        aux.layer.set_size(want_w, want_h);
+                        .update_textures_before_paint(&mut full_output.textures_delta);
+                    let phys_w = (want_w * scale as u32).max(1);
+                    let phys_h = (want_h * scale as u32).max(1);
+                    let byte_len = (phys_w as usize) * (phys_h as usize) * 4;
+                    if clock_host.pool.is_none()
+                        || clock_host
+                            .pool
+                            .as_ref()
+                            .is_some_and(|p| p.len() < byte_len.max(4096))
+                    {
+                        clock_host.active_buffer = None;
+                        clock_host.pool =
+                            SlotPool::new((byte_len * 2).max(64 * 1024), &wl_state.shm_state).ok();
                     }
-                    if x_i != clock_host.committed_x || y_i != clock_host.committed_y {
-                        aux.layer.set_margin(y_i, 0, 0, x_i);
+                    if let Some(pool) = clock_host.pool.as_mut()
+                        && let Ok((buf, bytes)) = pool.create_buffer(
+                            phys_w as i32,
+                            phys_h as i32,
+                            (phys_w * 4) as i32,
+                            wl_shm::Format::Argb8888,
+                        )
+                    {
+                        clock_host
+                            .soft
+                            .rasterize(phys_w, phys_h, ppp, &clipped, bytes, true);
+                        let wl_surf = aux.layer.wl_surface();
+                        if want_w != clock_host.committed_w || want_h != clock_host.committed_h {
+                            aux.layer.set_size(want_w, want_h);
+                        }
+                        if x_i != clock_host.committed_x || y_i != clock_host.committed_y {
+                            aux.layer.set_margin(y_i, 0, 0, x_i);
+                        }
+                        if scale != clock_host.committed_scale {
+                            wl_surf.set_buffer_scale(scale);
+                        }
+                        let _ = buf.attach_to(wl_surf);
+                        wl_surf.damage_buffer(0, 0, phys_w as i32, phys_h as i32);
+                        wl_surf.commit();
+                        clock_host.active_buffer = Some(buf);
+                        clock_host.committed_w = want_w;
+                        clock_host.committed_h = want_h;
+                        clock_host.committed_x = x_i;
+                        clock_host.committed_y = y_i;
+                        clock_host.committed_scale = scale;
+                        flushed = true;
                     }
-                    if scale != clock_host.committed_scale {
-                        wl_surf.set_buffer_scale(scale);
-                    }
-                    let _ = buf.attach_to(wl_surf);
-                    wl_surf.damage_buffer(0, 0, phys_w as i32, phys_h as i32);
-                    wl_surf.commit();
-                    clock_host.active_buffer = Some(buf);
-                    clock_host.committed_w = want_w;
-                    clock_host.committed_h = want_h;
-                    clock_host.committed_x = x_i;
-                    clock_host.committed_y = y_i;
-                    clock_host.committed_scale = scale;
-                    flushed = true;
+                    clock_host
+                        .soft
+                        .free_textures_after_paint(full_output.textures_delta);
+                    aux.needs_redraw = false;
+                    clock_host.last_draw = now;
+                    let step_ms = if animated_widget {
+                        33
+                    } else if cfg_snap.desktop_clock_show_seconds {
+                        500
+                    } else {
+                        5000
+                    };
+                    clock_host.next_repaint = now + Duration::from_millis(step_ms);
                 }
-                clock_host
-                    .soft
-                    .free_textures_after_paint(full_output.textures_delta);
-                aux.needs_redraw = false;
-                clock_host.last_draw = now;
-                let step_ms = if cfg_snap.widget_visualizer_enabled {
-                    33
-                } else if cfg_snap.desktop_clock_show_seconds {
-                    500
-                } else {
-                    5000
-                };
-                clock_host.next_repaint = now + Duration::from_millis(step_ms);
             }
+        } else if wl_state.desktop_widgets[w_idx].is_some() {
+            wl_state.desktop_widgets[w_idx] = None;
+            if wl_state.clock_dragging == Some(w_idx) {
+                wl_state.clock_dragging = None;
+            }
+            clock_host.clear();
+            platform::trim_heap();
+            flushed = true;
         }
-    } else if wl_state.desktop_clock.is_some() {
-        wl_state.desktop_clock = None;
-        wl_state.clock_dragging = false;
-        clock_host.clear();
-        platform::trim_heap();
-        flushed = true;
     }
 
     // 2. Desktop Dock (Layer::Top) + All Apps Floating Popup (Layer::Overlay)
@@ -1790,20 +1813,27 @@ fn sync_wayland_aux_widgets(
         if dock_state.all_apps_open {
             let pop_w = ALL_APPS_POPUP_SIZE.x.round() as u32;
             let pop_h = ALL_APPS_POPUP_SIZE.y.round() as u32;
-            let left_m = ((screen_w - dock_sz.x) * 0.5).max(8.0).round() as i32;
-            let bot_m = (app.config().dock_icon_size + 34.0).round() as i32;
+            let screen_h = 900.0_f32;
+            let pop_pos = compute_all_apps_popup_pos(
+                app.config(),
+                screen_w,
+                screen_h,
+                app.config().dock_icon_size + 26.0,
+            );
+            let left_m = pop_pos.x.round() as i32;
+            let top_m = pop_pos.y.round() as i32;
             if wl_state.dock_all_apps.is_none() {
                 let aux = wl_state.create_aux_surface(
                     qh,
                     AuxSurfaceSpec {
                         layer_level: Layer::Overlay,
-                        anchor: Anchor::BOTTOM | Anchor::LEFT,
+                        anchor: Anchor::TOP | Anchor::LEFT,
                         kbd: KeyboardInteractivity::OnDemand,
                         namespace: ALL_APPS_NAMESPACE,
                         width: pop_w,
                         height: pop_h,
-                        margin_top: 0,
-                        margin_bottom: bot_m,
+                        margin_top: top_m,
+                        margin_bottom: 0,
                         margin_left: left_m,
                     },
                 );
@@ -1814,7 +1844,7 @@ fn sync_wayland_aux_widgets(
                 && aux.configured
             {
                 let moved = left_m != all_apps_host.committed_x
-                    || bot_m != all_apps_host.committed_y
+                    || top_m != all_apps_host.committed_y
                     || aux.scale_factor != all_apps_host.committed_scale;
                 if moved || aux.needs_redraw || all_apps_host.committed_w == 0 {
                     let font_name = app.config().font_name.clone();
@@ -1895,9 +1925,9 @@ fn sync_wayland_aux_widgets(
                                 .rasterize(phys_w, phys_h, ppp, &clipped, bytes, true);
                             let wl_surf = aux.layer.wl_surface();
                             if left_m != all_apps_host.committed_x
-                                || bot_m != all_apps_host.committed_y
+                                || top_m != all_apps_host.committed_y
                             {
-                                aux.layer.set_margin(0, 0, bot_m, left_m);
+                                aux.layer.set_margin(top_m, 0, 0, left_m);
                             }
                             if scale != all_apps_host.committed_scale {
                                 wl_surf.set_buffer_scale(scale);
@@ -1909,7 +1939,7 @@ fn sync_wayland_aux_widgets(
                             all_apps_host.committed_w = pop_w;
                             all_apps_host.committed_h = pop_h;
                             all_apps_host.committed_x = left_m;
-                            all_apps_host.committed_y = bot_m;
+                            all_apps_host.committed_y = top_m;
                             all_apps_host.committed_scale = scale;
                             flushed = true;
                         }
