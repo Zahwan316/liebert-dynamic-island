@@ -5,6 +5,11 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.5.6] - 2026-12-06
+
+### Fixed
+- **Windows Clippy CI Gate (`src/ui/dock.rs`):** Annotated `dock_active_input_rects` (used by Linux Wayland input masking) with `#[cfg_attr(not(target_os = "linux"), allow(dead_code))]` so Windows `-D warnings` passes cleanly.
+
 ## [0.5.5] - 2026-12-06
 
 ### Added

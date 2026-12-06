@@ -10,6 +10,9 @@ tags:
 
 ## 2026-12-06
 
+### Fixed (v0.5.6)
+- `src/ui/dock.rs`: Menambahkan `#[cfg_attr(not(target_os = "linux"), allow(dead_code))]` pada `dock_active_input_rects` agar clippy Windows (`-D warnings`) lolos bersih.
+
 ### Added (v0.5.5)
 - `src/config.rs`, `src/ui/{dock,settings}.rs`: Menambahkan gaya dock **`Notch Pill`** (`DockTheme::NotchPill`) dan slider **`Auto-hide delay`** (`dock_auto_hide_delay_ms` `0–3000 ms`) di Settings Dock (`NEW`).
 - `src/ui/mod.rs`, `src/platform/{windows_overlay,wayland_layer}.rs`: Menyembunyikan Dock otomatis saat ada aplikasi fullscreen aktif di Windows dan Linux.

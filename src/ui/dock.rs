@@ -454,6 +454,7 @@ pub fn estimate_dock_bar_size(config: &Config, state: &DockRuntimeState) -> Vec2
     Vec2::new(bar_w.clamp(120.0, 1140.0).round(), bar_h.round())
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn dock_active_input_rects(config: &Config, state: &DockRuntimeState, win_w: f32, win_h: f32) -> Vec<Rect> {
     if config.dock_auto_hide && state.auto_hide_reveal < 0.08 && !state.all_apps_open {
         return vec![Rect::from_min_max(
