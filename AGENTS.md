@@ -60,3 +60,7 @@ Root vault Obsidian proyek berada di `/docs` (`.obsidian/` tetap di `.gitignore`
 ## 9. Settings UI Convention — `NEW` Badge (User Preference)
 - **Setiap menambah settingan baru, wajib menambahkan badge `NEW` di sampingnya** pada `src/ui/settings.rs` menggunakan helper bersama (`setting_toggle_row_new`, `setting_row_new`, `setting_field_header_with_badge`, atau `paint_new_badge`), berbentuk pill borderless (`Stroke::NONE`) ber-kontras tinggi mengikuti `readable_accent`.
 
+## 10. Pre-Push & Pre-Release Test/Clippy Verification Gate (User Preference)
+- **Wajib cek & verifikasi test sebelum push/release ke GitHub:** Sebelum melakukan `git push` atau membuat tag release (`v*`), **wajib** menjalankan `cargo test` dan `cargo clippy --all-targets -- -D warnings` hingga seluruh test dan lint lolos tanpa error/warning.
+- **Audit lintas platform (`#[cfg(windows)]` & `#[cfg(target_os = "linux")]`):** Jika host tidak dapat melakukan cross-compile penuh untuk target OS lain, wajib mengaudit seluruh diff kode platform-spesifik (termasuk aturan clippy seperti `collapsible_if`, `dead_code`, serta kesesuaian signature API `windows 0.62` / `zbus 6.5`) sebelum push/release agar `runtest` di GitHub Actions CI tidak mengalami error.
+

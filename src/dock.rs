@@ -1253,16 +1253,15 @@ fn list_windows_running_apps() -> Vec<DockRunningApp> {
             return BOOL(1);
         }
         // Resolve real UWP child CoreWindow PID inside ApplicationFrameWindow
-        if cname == "ApplicationFrameWindow" {
-            if let Ok(core) =
+        if cname == "ApplicationFrameWindow"
+            && let Ok(core) =
                 unsafe { FindWindowExW(Some(hwnd), None, w!("Windows.UI.Core.CoreWindow"), None) }
-                && !core.is_invalid()
-            {
-                let mut core_pid = 0u32;
-                unsafe { GetWindowThreadProcessId(core, Some(&mut core_pid)) };
-                if core_pid != 0 && core_pid != ctx.self_pid {
-                    pid = core_pid;
-                }
+            && !core.is_invalid()
+        {
+            let mut core_pid = 0u32;
+            unsafe { GetWindowThreadProcessId(core, Some(&mut core_pid)) };
+            if core_pid != 0 && core_pid != ctx.self_pid {
+                pid = core_pid;
             }
         }
         let mut title_buf = vec![0u16; (tlen as usize + 1).min(256)];
