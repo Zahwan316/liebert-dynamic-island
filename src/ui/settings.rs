@@ -1495,7 +1495,7 @@ pub fn render_settings_viewport(ctx: &egui::Context, st: SettingsWindowState<'_>
                 });
 
             if cal_refresh_req {
-                let _ = ds.config.save();
+                let _ = ds.config.save_preserving_widget_positions();
                 let _ = ds.calendar_cmd_tx.send(CalendarCommand::Refresh);
             }
             if check_update_requested {
@@ -1694,7 +1694,7 @@ impl StandaloneSettingsApp {
                 self.applied_font_name = self.config.font_name.clone();
                 crate::ui::apply_configured_fonts_light(ui.ctx(), &self.applied_font_name);
             }
-            if let Err(err) = self.config.save() {
+            if let Err(err) = self.config.save_preserving_widget_positions() {
                 eprintln!("Failed to save config: {err}");
             } else {
                 if let Err(err) = platform_light::set_autostart(self.config.start_with_os) {
@@ -2751,6 +2751,18 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                     Some("Hide dock until cursor moves to the bottom edge"),
                     accent,
                 );
+                if config.dock_auto_hide {
+                    changed |= setting_slider_row_new(
+                        ui,
+                        &mut config.dock_auto_hide_delay_ms,
+                        0..=3000,
+                        Some(50.0),
+                        |v| format!("{v} ms"),
+                        "Auto-hide delay",
+                        Some("Delay before dock slides down after pointer leaves"),
+                        accent,
+                    );
+                }
                 changed |= setting_toggle_row_new(
                     ui,
                     &mut config.dock_show_tray,
@@ -3107,6 +3119,7 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                         config.widget_controls_y = 64.0;
                         config.widget_lyric_x = 320.0;
                         config.widget_lyric_y = 234.0;
+                        let _ = config.save();
                         changed = true;
                     }
                 },

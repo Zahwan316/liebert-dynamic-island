@@ -1038,15 +1038,18 @@ fn run_layered_loop(
         for (idx, kind) in DesktopWidgetKind::ALL.iter().enumerate() {
             widget_wins[idx].sync(*kind, app.config_mut(), wnd_state.ppp, &start_time);
         }
+        let fs_active = app.is_any_fullscreen_active();
         dock_win.sync(
             app.config_mut(),
             &mut dock_state,
+            fs_active,
             wnd_state.ppp,
             &start_time,
         );
         all_apps_win.sync(
             app.config_mut(),
             &mut dock_state,
+            fs_active,
             wnd_state.ppp,
             &start_time,
         );
@@ -1669,6 +1672,7 @@ impl DesktopClockLayeredWindow {
 #[derive(PartialEq, Eq)]
 struct DockCfgSig {
     auto_hide: bool,
+    auto_hide_delay_ms: u64,
     icon_size_px: u32,
     corner_radius_px: u32,
     theme: crate::config::DockTheme,
@@ -1696,6 +1700,7 @@ impl DockCfgSig {
     fn from_config(config: &Config) -> Self {
         Self {
             auto_hide: config.dock_auto_hide,
+            auto_hide_delay_ms: config.dock_auto_hide_delay_ms,
             icon_size_px: config.dock_icon_size.round() as u32,
             corner_radius_px: config.dock_corner_radius.round() as u32,
             theme: config.dock_theme,
@@ -1744,10 +1749,11 @@ impl DockLayeredWindow {
         &mut self,
         config: &mut Config,
         dock_state: &mut DockRuntimeState,
+        fullscreen_active: bool,
         ppp: f32,
         start_time: &Instant,
     ) {
-        if !config.dock_enabled {
+        if !config.dock_enabled || fullscreen_active {
             if self.hwnd.is_some() {
                 unsafe { destroy_aux_layered_window(&mut self.hwnd, &mut self.state_ptr) };
                 self.dib = None;
@@ -1788,8 +1794,7 @@ impl DockLayeredWindow {
         wnd.ppp = ppp;
 
         let sig = DockCfgSig::from_config(config);
-        let animating = (dock_state.auto_hide_reveal > 0.01 && dock_state.auto_hide_reveal < 0.99)
-            || dock_state.hovered_slot.is_some();
+        let animating = dock_state.needs_animation_tick() || dock_state.hovered_slot.is_some();
         let due = running_changed
             || animating
             || wnd.urgent_redraw
@@ -1883,10 +1888,11 @@ impl AllAppsLayeredWindow {
         &mut self,
         config: &mut Config,
         dock_state: &mut DockRuntimeState,
+        fullscreen_active: bool,
         ppp: f32,
         start_time: &Instant,
     ) {
-        if !config.dock_enabled || !dock_state.all_apps_open {
+        if !config.dock_enabled || !dock_state.all_apps_open || fullscreen_active {
             if self.hwnd.is_some() {
                 unsafe { destroy_aux_layered_window(&mut self.hwnd, &mut self.state_ptr) };
                 self.dib = None;

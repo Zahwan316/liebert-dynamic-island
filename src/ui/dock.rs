@@ -41,13 +41,19 @@ pub struct DockRuntimeState {
     pub confirm_power: Option<PowerAction>,
     pub hovered_tooltip: Option<String>,
     pub hovered_slot: Option<usize>,
+    pub hover_leave_since: Option<Instant>,
     pub last_preview_rect: Option<Rect>,
+    pub last_bar_rect: Option<Rect>,
+    pub last_menu_rect: Option<Rect>,
     pub hover_scales: Vec<f32>,
     pub auto_hide_reveal: f32,
+    pub auto_hide_leave_since: Option<Instant>,
     pub context_menu: Option<DockContextMenu>,
     pub taskbar_synced: bool,
     icon_cache: HashMap<String, Option<egui::TextureHandle>>,
     preview_cache: Option<(String, Instant, egui::TextureHandle)>,
+    cached_groups_key: Option<(String, DockAllAppsGrouping, usize)>,
+    cached_groups: Vec<(String, Vec<usize>)>,
 }
 
 impl DockRuntimeState {
@@ -80,6 +86,14 @@ impl DockRuntimeState {
         self.confirm_power = None;
         self.preview_cache = None;
         self.last_preview_rect = None;
+        self.cached_groups_key = None;
+        self.cached_groups.clear();
+    }
+
+    pub fn needs_animation_tick(&self) -> bool {
+        (self.auto_hide_reveal > 0.01 && self.auto_hide_reveal < 0.99)
+            || self.hover_leave_since.is_some()
+            || self.auto_hide_leave_since.is_some()
     }
 
     fn get_or_load_icon(
@@ -90,6 +104,7 @@ impl DockRuntimeState {
         wm_class: &str,
         app_name: &str,
     ) -> Option<egui::TextureId> {
+        let mut load_state = (usize::MAX, false);
         load_icon_from_cache(
             &mut self.icon_cache,
             ctx,
@@ -97,6 +112,7 @@ impl DockRuntimeState {
             exec,
             wm_class,
             app_name,
+            &mut load_state,
         )
     }
 
@@ -128,6 +144,7 @@ fn load_icon_from_cache(
     exec: &str,
     wm_class: &str,
     app_name: &str,
+    load_state: &mut (usize, bool),
 ) -> Option<egui::TextureId> {
     let key = if !icon_name.is_empty() {
         format!("i:{icon_name}")
@@ -139,7 +156,12 @@ fn load_icon_from_cache(
     if let Some(entry) = cache.get(&key) {
         return entry.as_ref().map(|t| t.id());
     }
-    if cache.len() >= 64 {
+    if load_state.0 == 0 {
+        load_state.1 = true;
+        return None;
+    }
+    load_state.0 -= 1;
+    if cache.len() >= 256 {
         cache.clear();
     }
     let tex = load_app_icon_rgba(icon_name, exec, wm_class, app_name).map(|(w, h, rgba)| {
@@ -202,6 +224,14 @@ impl DockPalette {
                     ([242, 244, 249], Color32::from_rgb(48, 108, 214), [24, 28, 36])
                 } else {
                     ([23, 25, 31], Color32::from_rgb(138, 180, 248), [228, 231, 239])
+                }
+            }
+            DockTheme::NotchPill => {
+                // Dynamic Island signature obsidian notch-pill aesthetic
+                if is_light {
+                    ([245, 246, 250], default_accent, [18, 20, 26])
+                } else {
+                    ([16, 16, 20], default_accent, [245, 245, 248])
                 }
             }
             DockTheme::MacOSGlass => {
@@ -414,28 +444,41 @@ pub fn estimate_dock_bar_size(config: &Config, state: &DockRuntimeState) -> Vec2
         + pad_x * 2.0
         + mag_extra;
 
-    let overlay_pad = if state.context_menu.is_some() {
-        bar_w = bar_w.max(210.0);
-        164.0
-    } else if config.dock_show_previews
-        && state
-            .hovered_slot
-            .and_then(|i| slots.get(i))
-            .is_some_and(|s| !s.windows.is_empty())
-    {
-        bar_w = bar_w.max(240.0);
-        158.0
-    } else if state.hovered_tooltip.is_some() {
-        30.0
-    } else {
-        0.0
-    };
+    // Keep width & height stable when revealed so hovering/unhovering never resizes or jumps the dock.
+    bar_w = bar_w.max(250.0);
     let bar_h = if config.dock_auto_hide && state.auto_hide_reveal < 0.05 && !state.all_apps_open {
         12.0
     } else {
-        icon_sz + 18.0 + mag_extra * 0.5 + overlay_pad
+        icon_sz + 18.0 + mag_extra * 0.5 + 164.0
     };
     Vec2::new(bar_w.clamp(120.0, 1140.0).round(), bar_h.round())
+}
+
+pub fn dock_active_input_rects(config: &Config, state: &DockRuntimeState, win_w: f32, win_h: f32) -> Vec<Rect> {
+    if config.dock_auto_hide && state.auto_hide_reveal < 0.08 && !state.all_apps_open {
+        return vec![Rect::from_min_max(
+            Pos2::new(((win_w - 140.0) * 0.5).max(0.0), (win_h - 12.0).max(0.0)),
+            Pos2::new(((win_w + 140.0) * 0.5).min(win_w), win_h),
+        )];
+    }
+    let mut rects = Vec::with_capacity(3);
+    if let Some(br) = state.last_bar_rect {
+        rects.push(br.expand(2.0));
+    } else {
+        let icon_sz = config.dock_icon_size.clamp(26.0, 52.0);
+        let bar_h = icon_sz + 18.0;
+        rects.push(Rect::from_min_max(
+            Pos2::new(0.0, (win_h - bar_h).max(0.0)),
+            Pos2::new(win_w, win_h),
+        ));
+    }
+    if let Some(pr) = state.last_preview_rect {
+        rects.push(pr.expand(2.0));
+    }
+    if let Some(mr) = state.last_menu_rect {
+        rects.push(mr.expand(2.0));
+    }
+    rects
 }
 
 /// Computes the screen-space `(x, y)` position for the All Applications modal across all 12 positions.
@@ -494,10 +537,25 @@ pub fn render_dock_bar(
     let pal = DockPalette::resolve(config);
     let canvas = ui.max_rect();
     let pointer_inside = ui.rect_contains_pointer(canvas.expand(6.0));
-    let keep_shown = !config.dock_auto_hide
+    let now = Instant::now();
+    let want_shown = !config.dock_auto_hide
         || pointer_inside
         || state.all_apps_open
         || state.context_menu.is_some();
+
+    let keep_shown = if want_shown {
+        state.auto_hide_leave_since = None;
+        true
+    } else {
+        let leave_at = *state.auto_hide_leave_since.get_or_insert(now);
+        let delay = Duration::from_millis(config.dock_auto_hide_delay_ms);
+        if now.duration_since(leave_at) < delay {
+            ui.ctx().request_repaint_after(Duration::from_millis(40));
+            true
+        } else {
+            false
+        }
+    };
 
     let target_reveal = if keep_shown { 1.0 } else { 0.0 };
     if (state.auto_hide_reveal - target_reveal).abs() > 0.01 {
@@ -515,8 +573,11 @@ pub fn render_dock_bar(
         ui.painter()
             .rect_filled(strip, CornerRadius::same(3), pal.inner_border);
         state.hovered_slot = None;
+        state.hover_leave_since = None;
         state.hovered_tooltip = None;
         state.last_preview_rect = None;
+        state.last_bar_rect = None;
+        state.last_menu_rect = None;
         return action;
     }
 
@@ -554,23 +615,30 @@ pub fn render_dock_bar(
         Pos2::new(bar_x, (canvas.bottom() - bar_h).max(canvas.top())),
         Pos2::new(bar_x + bar_w, canvas.bottom()),
     );
-    let cr_u8 = config.dock_corner_radius.clamp(6.0, 28.0).round() as u8;
+    state.last_bar_rect = Some(bar_rect);
+    let cr_u8 = if config.dock_theme == DockTheme::NotchPill {
+        ((bar_h * 0.5).round() as u8).clamp(14, 28)
+    } else {
+        config.dock_corner_radius.clamp(6.0, 28.0).round() as u8
+    };
     let bar_r = CornerRadius::same(cr_u8);
     let p = ui.painter();
     p.rect_filled(bar_rect, bar_r, pal.bar_fill);
-    if !pal.is_modernize {
+    if !pal.is_modernize && config.dock_theme != DockTheme::NotchPill {
         let sheen_rect = Rect::from_min_max(
             bar_rect.min + Vec2::new(12.0, 1.0),
             Pos2::new(bar_rect.max.x - 12.0, bar_rect.min.y + 2.0),
         );
         p.rect_filled(sheen_rect, CornerRadius::same(1), pal.glass_sheen);
     }
-    p.rect_stroke(
-        bar_rect,
-        bar_r,
-        Stroke::new(1.0, pal.inner_border),
-        egui::StrokeKind::Inside,
-    );
+    if config.dock_theme != DockTheme::NotchPill {
+        p.rect_stroke(
+            bar_rect,
+            bar_r,
+            Stroke::new(1.0, pal.inner_border),
+            egui::StrokeKind::Inside,
+        );
+    }
 
     let mut x = bar_rect.left() + pad_x;
     let cy = bar_rect.center().y - 1.5;
@@ -867,17 +935,26 @@ pub fn render_dock_bar(
         ui.ctx().request_repaint();
     }
 
-    // Hover tracking: close preview immediately when pointer leaves both icon and preview card!
+    // Hover tracking with 350ms bridge delay so moving to/from preview or across gaps doesn't snap shut.
     if let Some((idx, _)) = hovered_slot_now {
         state.hovered_slot = Some(idx);
+        state.hover_leave_since = None;
     } else {
         let over_preview = state
             .last_preview_rect
-            .is_some_and(|r| ui.rect_contains_pointer(r.expand(4.0)));
-        if !over_preview {
-            state.hovered_slot = None;
-            state.preview_cache = None;
-            state.last_preview_rect = None;
+            .is_some_and(|r| ui.rect_contains_pointer(r.expand(8.0)));
+        if over_preview {
+            state.hover_leave_since = None;
+        } else if state.hovered_slot.is_some() {
+            let leave_at = *state.hover_leave_since.get_or_insert(now);
+            if now.duration_since(leave_at) < Duration::from_millis(350) {
+                ui.ctx().request_repaint_after(Duration::from_millis(40));
+            } else {
+                state.hovered_slot = None;
+                state.hover_leave_since = None;
+                state.preview_cache = None;
+                state.last_preview_rect = None;
+            }
         }
     }
 
@@ -886,6 +963,7 @@ pub fn render_dock_bar(
     if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
         close_menu = true;
     }
+    state.last_menu_rect = None;
     if let Some(menu) = state.context_menu.clone() {
         let menu_w = 178.0;
         let mut item_count = 1usize;
@@ -902,6 +980,7 @@ pub fn render_dock_bar(
         );
         let my = (bar_rect.top() - menu_h - 6.0).max(canvas.top() + 2.0);
         let menu_rect = Rect::from_min_size(Pos2::new(mx, my), Vec2::new(menu_w, menu_h));
+        state.last_menu_rect = Some(menu_rect);
         ui.painter()
             .rect_filled(menu_rect, CornerRadius::same(12), pal.popup_fill);
         ui.painter().rect_stroke(
@@ -1300,13 +1379,79 @@ pub fn render_all_apps_popup(
         let mut pin_toggle: Option<DockPinnedApp> = None;
         let ctx_ref = ui.ctx().clone();
 
-        // Borrow installed_apps & icon_cache disjointly — zero cloning per scroll frame!
+        // Borrow installed_apps, icon_cache & cached_groups disjointly — zero per-frame allocations!
         let DockRuntimeState {
             installed_apps,
             icon_cache,
+            cached_groups_key,
+            cached_groups,
             ..
         } = state;
         let apps_slice: &[DockAppEntry] = installed_apps.as_deref().unwrap_or(&[]);
+        let key_now = (
+            query.clone(),
+            config.dock_all_apps_grouping,
+            apps_slice.len(),
+        );
+        if cached_groups_key.as_ref() != Some(&key_now) {
+            cached_groups.clear();
+            match config.dock_all_apps_grouping {
+                DockAllAppsGrouping::ByCategory => {
+                    const CAT_ORDER: [&str; 7] = [
+                        "Internet",
+                        "Development",
+                        "Productivity",
+                        "Media",
+                        "Games",
+                        "System",
+                        "Apps",
+                    ];
+                    for cat in CAT_ORDER {
+                        let items: Vec<usize> = apps_slice
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(i, a)| {
+                                (a.category == cat
+                                    && (query.is_empty()
+                                        || a.name.to_ascii_lowercase().contains(&query)))
+                                .then_some(i)
+                            })
+                            .collect();
+                        if !items.is_empty() {
+                            cached_groups.push((cat.to_owned(), items));
+                        }
+                    }
+                }
+                DockAllAppsGrouping::Alphabetical => {
+                    let mut by_letter: Vec<(char, Vec<usize>)> = Vec::new();
+                    for (i, app) in apps_slice.iter().enumerate() {
+                        if !query.is_empty() && !app.name.to_ascii_lowercase().contains(&query) {
+                            continue;
+                        }
+                        let ch = app
+                            .name
+                            .chars()
+                            .next()
+                            .map(|c| {
+                                let up = c.to_ascii_uppercase();
+                                if up.is_ascii_alphabetic() { up } else { '#' }
+                            })
+                            .unwrap_or('#');
+                        if let Some(last) = by_letter.last_mut().filter(|(k, _)| *k == ch) {
+                            last.1.push(i);
+                        } else {
+                            by_letter.push((ch, vec![i]));
+                        }
+                    }
+                    for (ch, items) in by_letter {
+                        cached_groups.push((ch.to_string(), items));
+                    }
+                }
+            }
+            *cached_groups_key = Some(key_now);
+        }
+
+        let mut load_state = (4usize, false);
 
         egui::ScrollArea::vertical()
             .id_salt("dock_all_apps_scroll")
@@ -1314,59 +1459,7 @@ pub fn render_all_apps_popup(
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 let mut total_shown = 0usize;
-                let mut groups: Vec<(String, Vec<&DockAppEntry>)> = Vec::new();
-                match config.dock_all_apps_grouping {
-                    DockAllAppsGrouping::ByCategory => {
-                        const CAT_ORDER: [&str; 7] = [
-                            "Internet",
-                            "Development",
-                            "Productivity",
-                            "Media",
-                            "Games",
-                            "System",
-                            "Apps",
-                        ];
-                        for cat in CAT_ORDER {
-                            let items: Vec<&DockAppEntry> = apps_slice
-                                .iter()
-                                .filter(|a| {
-                                    a.category == cat
-                                        && (query.is_empty()
-                                            || a.name.to_ascii_lowercase().contains(&query))
-                                })
-                                .collect();
-                            if !items.is_empty() {
-                                groups.push((cat.to_owned(), items));
-                            }
-                        }
-                    }
-                    DockAllAppsGrouping::Alphabetical => {
-                        let mut by_letter: Vec<(char, Vec<&DockAppEntry>)> = Vec::new();
-                        for app in apps_slice.iter().filter(|a| {
-                            query.is_empty() || a.name.to_ascii_lowercase().contains(&query)
-                        }) {
-                            let ch = app
-                                .name
-                                .chars()
-                                .next()
-                                .map(|c| {
-                                    let up = c.to_ascii_uppercase();
-                                    if up.is_ascii_alphabetic() { up } else { '#' }
-                                })
-                                .unwrap_or('#');
-                            if let Some(last) = by_letter.last_mut().filter(|(k, _)| *k == ch) {
-                                last.1.push(app);
-                            } else {
-                                by_letter.push((ch, vec![app]));
-                            }
-                        }
-                        for (ch, items) in by_letter {
-                            groups.push((ch.to_string(), items));
-                        }
-                    }
-                }
-
-                for (group_title, group) in groups {
+                for (group_title, group) in cached_groups.iter() {
                     total_shown += group.len();
                     ui.add_space(4.0);
                     ui.label(
@@ -1382,70 +1475,77 @@ pub fn render_all_apps_popup(
                             let avail = ui.available_width();
                             let cols = 4usize;
                             let cell_w = ((avail - 18.0) / cols as f32).max(76.0);
-                            egui::Grid::new(("dock_apps_grid", &group_title))
+                            egui::Grid::new(("dock_apps_grid", group_title))
                                 .num_columns(cols)
                                 .spacing(Vec2::new(6.0, 6.0))
                                 .show(ui, |ui| {
-                                    for (idx, app) in group.iter().enumerate() {
+                                    for (idx, &app_idx) in group.iter().enumerate() {
+                                        let app = &apps_slice[app_idx];
                                         let (cell_rect, cell_resp) = ui.allocate_exact_size(
                                             Vec2::new(cell_w, 64.0),
                                             Sense::click(),
                                         );
-                                        let cell_resp =
-                                            cell_resp.on_hover_cursor(CursorIcon::PointingHand);
-                                        if cell_resp.hovered() {
-                                            ui.painter().rect_filled(
-                                                cell_rect,
-                                                CornerRadius::same(10),
-                                                tint(24),
+                                        if ui.is_rect_visible(cell_rect) {
+                                            let cell_resp =
+                                                cell_resp.on_hover_cursor(CursorIcon::PointingHand);
+                                            if cell_resp.hovered() {
+                                                ui.painter().rect_filled(
+                                                    cell_rect,
+                                                    CornerRadius::same(10),
+                                                    tint(24),
+                                                );
+                                            }
+                                            let icon_rect = Rect::from_center_size(
+                                                Pos2::new(
+                                                    cell_rect.center().x,
+                                                    cell_rect.top() + 21.0,
+                                                ),
+                                                Vec2::splat(if cell_resp.hovered() {
+                                                    30.0
+                                                } else {
+                                                    27.0
+                                                }),
                                             );
-                                        }
-                                        let icon_rect = Rect::from_center_size(
-                                            Pos2::new(cell_rect.center().x, cell_rect.top() + 21.0),
-                                            Vec2::splat(if cell_resp.hovered() {
-                                                30.0
-                                            } else {
-                                                27.0
-                                            }),
-                                        );
-                                        let tex_id = load_icon_from_cache(
-                                            icon_cache,
-                                            &ctx_ref,
-                                            &app.icon_name,
-                                            &app.exec,
-                                            &app.wm_class,
-                                            &app.name,
-                                        );
-                                        paint_dock_app_tile(
-                                            ui.painter(),
-                                            icon_rect,
-                                            &app.name,
-                                            tex_id,
-                                            None,
-                                            cell_resp.hovered(),
-                                        );
-                                        let short: String = app.name.chars().take(12).collect();
-                                        ui.painter().text(
-                                            Pos2::new(
-                                                cell_rect.center().x,
-                                                cell_rect.bottom() - 10.0,
-                                            ),
-                                            Align2::CENTER_CENTER,
-                                            short,
-                                            FontId::proportional(10.0),
-                                            pal.text,
-                                        );
-                                        if cell_resp.clicked() {
-                                            action.launch_exec = Some(app.exec.clone());
-                                            action.toggle_all_apps = true;
-                                        }
-                                        if cell_resp.secondary_clicked() {
-                                            pin_toggle = Some(DockPinnedApp {
-                                                name: app.name.clone(),
-                                                exec: app.exec.clone(),
-                                                icon_name: app.icon_name.clone(),
-                                                wm_class: app.wm_class.clone(),
-                                            });
+                                            let tex_id = load_icon_from_cache(
+                                                icon_cache,
+                                                &ctx_ref,
+                                                &app.icon_name,
+                                                &app.exec,
+                                                &app.wm_class,
+                                                &app.name,
+                                                &mut load_state,
+                                            );
+                                            paint_dock_app_tile(
+                                                ui.painter(),
+                                                icon_rect,
+                                                &app.name,
+                                                tex_id,
+                                                None,
+                                                cell_resp.hovered(),
+                                            );
+                                            let short: String = app.name.chars().take(12).collect();
+                                            ui.painter().text(
+                                                Pos2::new(
+                                                    cell_rect.center().x,
+                                                    cell_rect.bottom() - 10.0,
+                                                ),
+                                                Align2::CENTER_CENTER,
+                                                short,
+                                                FontId::proportional(10.0),
+                                                pal.text,
+                                            );
+                                            if cell_resp.clicked() {
+                                                action.launch_exec = Some(app.exec.clone());
+                                                action.toggle_all_apps = true;
+                                            }
+                                            if cell_resp.secondary_clicked() {
+                                                pin_toggle = Some(DockPinnedApp {
+                                                    name: app.name.clone(),
+                                                    exec: app.exec.clone(),
+                                                    icon_name: app.icon_name.clone(),
+                                                    wm_class: app.wm_class.clone(),
+                                                });
+                                            }
                                         }
                                         if (idx + 1) % cols == 0 {
                                             ui.end_row();
@@ -1454,7 +1554,8 @@ pub fn render_all_apps_popup(
                                 });
                         }
                         DockAllAppsLayout::GroupedList => {
-                            for app in group {
+                            for &app_idx in group {
+                                let app = &apps_slice[app_idx];
                                 let is_pinned = config.dock_pinned_apps.iter().any(|p| {
                                     p.name.eq_ignore_ascii_case(&app.name)
                                         || (!p.wm_class.is_empty()
@@ -1466,45 +1567,48 @@ pub fn render_all_apps_popup(
                                         Vec2::new(row_w, 30.0),
                                         Sense::click(),
                                     );
-                                    let row_resp =
-                                        row_resp.on_hover_cursor(CursorIcon::PointingHand);
-                                    if row_resp.hovered() {
-                                        ui.painter().rect_filled(
-                                            row_rect,
-                                            CornerRadius::same(8),
-                                            tint(22),
+                                    if ui.is_rect_visible(row_rect) {
+                                        let row_resp =
+                                            row_resp.on_hover_cursor(CursorIcon::PointingHand);
+                                        if row_resp.hovered() {
+                                            ui.painter().rect_filled(
+                                                row_rect,
+                                                CornerRadius::same(8),
+                                                tint(22),
+                                            );
+                                        }
+                                        let icon_rect = Rect::from_center_size(
+                                            Pos2::new(row_rect.left() + 14.0, row_rect.center().y),
+                                            Vec2::splat(22.0),
                                         );
-                                    }
-                                    let icon_rect = Rect::from_center_size(
-                                        Pos2::new(row_rect.left() + 14.0, row_rect.center().y),
-                                        Vec2::splat(22.0),
-                                    );
-                                    let tex_id = load_icon_from_cache(
-                                        icon_cache,
-                                        &ctx_ref,
-                                        &app.icon_name,
-                                        &app.exec,
-                                        &app.wm_class,
-                                        &app.name,
-                                    );
-                                    paint_dock_app_tile(
-                                        ui.painter(),
-                                        icon_rect,
-                                        &app.name,
-                                        tex_id,
-                                        None,
-                                        row_resp.hovered(),
-                                    );
-                                    ui.painter().text(
-                                        Pos2::new(icon_rect.right() + 8.0, row_rect.center().y),
-                                        Align2::LEFT_CENTER,
-                                        &app.name,
-                                        FontId::proportional(11.8),
-                                        pal.text,
-                                    );
-                                    if row_resp.clicked() {
-                                        action.launch_exec = Some(app.exec.clone());
-                                        action.toggle_all_apps = true;
+                                        let tex_id = load_icon_from_cache(
+                                            icon_cache,
+                                            &ctx_ref,
+                                            &app.icon_name,
+                                            &app.exec,
+                                            &app.wm_class,
+                                            &app.name,
+                                            &mut load_state,
+                                        );
+                                        paint_dock_app_tile(
+                                            ui.painter(),
+                                            icon_rect,
+                                            &app.name,
+                                            tex_id,
+                                            None,
+                                            row_resp.hovered(),
+                                        );
+                                        ui.painter().text(
+                                            Pos2::new(icon_rect.right() + 8.0, row_rect.center().y),
+                                            Align2::LEFT_CENTER,
+                                            &app.name,
+                                            FontId::proportional(11.8),
+                                            pal.text,
+                                        );
+                                        if row_resp.clicked() {
+                                            action.launch_exec = Some(app.exec.clone());
+                                            action.toggle_all_apps = true;
+                                        }
                                     }
 
                                     let pin_lbl = if is_pinned { "Pinned" } else { "Pin" };
@@ -1554,6 +1658,9 @@ pub fn render_all_apps_popup(
                     });
                 }
             });
+        if load_state.1 {
+            ui.ctx().request_repaint();
+        }
 
         if let Some(target) = pin_toggle {
             if let Some(pos) = config.dock_pinned_apps.iter().position(|p| {

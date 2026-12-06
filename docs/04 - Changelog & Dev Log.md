@@ -10,6 +10,16 @@ tags:
 
 ## 2026-12-06
 
+### Added (v0.5.5)
+- `src/config.rs`, `src/ui/{dock,settings}.rs`: Menambahkan gaya dock **`Notch Pill`** (`DockTheme::NotchPill`) dan slider **`Auto-hide delay`** (`dock_auto_hide_delay_ms` `0–3000 ms`) di Settings Dock (`NEW`).
+- `src/ui/mod.rs`, `src/platform/{windows_overlay,wayland_layer}.rs`: Menyembunyikan Dock otomatis saat ada aplikasi fullscreen aktif di Windows dan Linux.
+
+### Fixed (v0.5.5)
+- `src/config.rs`, `src/ui/settings.rs`: Menambahkan `Config::save_preserving_widget_positions` agar mengubah settingan widget di proses Settings tidak mereset posisi widget yang sudah di-drag di desktop.
+- `src/ui/mod.rs`: Memanggil `sync_shared_widget_media` pada `logic()` setelah `PlatformEvent` sehingga Widget Lyric & Visualizer langsung mendeteksi media yang diputar di Windows, Wayland, dan X11.
+- `src/platform/wayland_layer.rs`, `src/ui/dock.rs`: Menerapkan `wl_surface.set_input_region` pada `dock_bar` agar area transparan di atas dock tidak memblokir klik kanan desktop maupun hot-area Hyprland.
+- `src/ui/dock.rs`, `src/dock.rs`, `Cargo.toml`: Menstabilkan tinggi jendela dock agar tidak berubah-ubah, menambahkan delay `350 ms` sebelum overview preview hilang, menggunakan `PrintWindow` (`PW_RENDERFULLCONTENT`) untuk thumbnail Windows yang akurat, dan mengoptimalkan scroll All Apps dengan `ui.is_rect_visible` culling + cache grup + cache 256 ikon.
+
 ### Added (v0.5.4)
 - `src/ui/dock.rs`, `src/dock.rs`, `src/config.rs`, `src/ui/settings.rs`: Menambahkan tema **Modernize** (referensi `~/.config/quickshell`), `dock_auto_hide` (Windows & Linux), slider `dock_corner_radius`, tray terbuka di dock (`dock_show_tray`), 5 ikon kustom tombol All Apps (`DockLauncherIcon`), pengelompokan **By Function** & **A - Z**, footer Account + Power bergaya Windows, serta 12 posisi popup All Apps (`DockPopupPosition`).
 - `src/ui/desktop_clock.rs`, `src/platform/{windows_overlay,wayland_layer}.rs`, `src/ui/mod.rs`: Memisahkan drag-and-drop tiap widget (`Clock`, `Visualizer`, `Calendar`, `Controls`, `Lyric`) secara independen, menambah **Lyric Widget** (4 layout), menyinkronkan **Visualizer Widget** dengan status musik aktif (`SharedWidgetMedia`), serta menambah opsi `widget_calendar_show_all_dates` untuk tampilan kalender penuh 6x7.

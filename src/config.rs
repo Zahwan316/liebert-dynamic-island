@@ -302,6 +302,7 @@ pub enum DockTheme {
     #[default]
     MacOSGlass,
     Modernize,
+    NotchPill,
     Auto,
     MacOSSonoma,
     MinimalMatte,
@@ -314,9 +315,10 @@ pub enum DockTheme {
 }
 
 impl DockTheme {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::MacOSGlass,
         Self::Modernize,
+        Self::NotchPill,
         Self::Auto,
         Self::MacOSSonoma,
         Self::MinimalMatte,
@@ -332,6 +334,7 @@ impl DockTheme {
         match self {
             Self::MacOSGlass => "macOS Glass",
             Self::Modernize => "Modernize (Quickshell)",
+            Self::NotchPill => "Notch Pill",
             Self::Auto => "Follow Island",
             Self::MacOSSonoma => "macOS Sonoma",
             Self::MinimalMatte => "Minimal Matte",
@@ -831,6 +834,7 @@ pub struct Config {
     pub widget_gap: f32,
     pub dock_enabled: bool,
     pub dock_auto_hide: bool,
+    pub dock_auto_hide_delay_ms: u64,
     pub dock_icon_size: f32,
     pub dock_corner_radius: f32,
     pub dock_theme: DockTheme,
@@ -986,6 +990,7 @@ impl Default for Config {
             widget_gap: 10.0,
             dock_enabled: false,
             dock_auto_hide: false,
+            dock_auto_hide_delay_ms: 400,
             dock_icon_size: 36.0,
             dock_corner_radius: 20.0,
             dock_theme: DockTheme::MacOSGlass,
@@ -1693,6 +1698,7 @@ impl Config {
         cfg.widget_blur_strength = cfg.widget_blur_strength.clamp(0.0, 1.0);
         cfg.widget_gap = cfg.widget_gap.clamp(4.0, 24.0);
         cfg.dock_icon_size = cfg.dock_icon_size.clamp(26.0, 52.0);
+        cfg.dock_auto_hide_delay_ms = cfg.dock_auto_hide_delay_ms.clamp(0, 3000);
         cfg.dock_corner_radius = cfg.dock_corner_radius.clamp(6.0, 28.0);
         cfg.dock_blur_strength = cfg.dock_blur_strength.clamp(0.0, 1.0);
         cfg.dock_magnification = cfg.dock_magnification.clamp(1.0, 1.5);
@@ -1710,6 +1716,25 @@ impl Config {
         }
         let encoded = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
         fs::write(path, encoded)
+    }
+
+    /// Saves config while preserving live widget coordinates on disk (used by the Settings
+    /// process so changing widget appearance never overwrites dragged desktop positions).
+    pub fn save_preserving_widget_positions(&mut self) -> std::io::Result<()> {
+        if Self::path().is_some_and(|p| p.is_file()) {
+            let disk = Self::load();
+            self.desktop_clock_x = disk.desktop_clock_x;
+            self.desktop_clock_y = disk.desktop_clock_y;
+            self.widget_visualizer_x = disk.widget_visualizer_x;
+            self.widget_visualizer_y = disk.widget_visualizer_y;
+            self.widget_calendar_x = disk.widget_calendar_x;
+            self.widget_calendar_y = disk.widget_calendar_y;
+            self.widget_controls_x = disk.widget_controls_x;
+            self.widget_controls_y = disk.widget_controls_y;
+            self.widget_lyric_x = disk.widget_lyric_x;
+            self.widget_lyric_y = disk.widget_lyric_y;
+        }
+        self.save()
     }
 
     pub fn any_desktop_widget_enabled(&self) -> bool {

@@ -5,6 +5,18 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.5.5] - 2026-12-06
+
+### Added
+- **Notch Pill Dock Style & Configurable Auto-Hide Delay (`src/config.rs`, `src/ui/dock.rs`, `src/ui/settings.rs`):** Added `DockTheme::NotchPill` matching the Dynamic Island's matte obsidian pill silhouette, plus `dock_auto_hide_delay_ms` (`0–3000 ms`) slider in Dock Settings (`NEW`).
+- **Auto-Hide Dock in Fullscreen (`src/ui/mod.rs`, `src/platform/{windows_overlay,wayland_layer}.rs`):** Automatically hides the Dock and All Apps popup whenever any fullscreen application is active on Windows and Linux.
+
+### Fixed
+- **Widget Position Preservation Across Settings Edits (`src/config.rs`, `src/ui/settings.rs`):** Added `Config::save_preserving_widget_positions` so changing any widget setting in the separate Settings process no longer overwrites dragged desktop widget coordinates.
+- **Media Detection for Lyric & Visualizer Widgets (`src/ui/mod.rs`):** Wired `sync_shared_widget_media` directly into `PlatformEvent::MediaUpdated` / `LyricsLoaded` handling in `logic()` so Windows, Wayland, and X11 all detect live media playback immediately.
+- **Hyprland Desktop Right-Click & Hot-Area Input Mask (`src/platform/wayland_layer.rs`, `src/ui/dock.rs`):** Applied `wl_surface.set_input_region` on `dock_bar` using `dock_active_input_rects` so transparent headroom above the dock passes clicks and hot-corner triggers through cleanly.
+- **Dock Height Stability, Hover Overview Delay & Windows Thumbnails (`src/ui/dock.rs`, `src/dock.rs`, `Cargo.toml`):** Stabilized dock window height when revealed, added a `350 ms` hover-leave bridge delay before closing window overview previews, switched Windows window capture to `PrintWindow` (`PW_RENDERFULLCONTENT`) for hardware-accelerated apps, and virtualized/throttled All Apps icon loading (`256`-entry cache, `ui.is_rect_visible` culling, cached groups) for smooth 60 FPS scrolling.
+
 ## [0.5.4] - 2026-12-06
 
 ### Added

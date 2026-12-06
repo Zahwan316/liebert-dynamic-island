@@ -1223,7 +1223,8 @@ fn capture_windows_preview_rgba(id: &str) -> Option<(u32, u32, Vec<u8>)> {
         DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, HALFTONE, ReleaseDC, SRCCOPY,
         SelectObject, SetStretchBltMode, StretchBlt,
     };
-    use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, IsIconic, IsWindowVisible};
+    use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsIconic, IsWindowVisible};
 
     let raw = id.strip_prefix("hwnd:")?.parse::<isize>().ok()?;
     let hwnd = HWND(raw as *mut c_void);
@@ -1232,7 +1233,7 @@ fn capture_windows_preview_rgba(id: &str) -> Option<(u32, u32, Vec<u8>)> {
             return None;
         }
         let mut rc = RECT::default();
-        if GetClientRect(hwnd, &mut rc).is_err() {
+        if GetWindowRect(hwnd, &mut rc).is_err() {
             return None;
         }
         let sw = rc.right - rc.left;
@@ -1241,19 +1242,41 @@ fn capture_windows_preview_rgba(id: &str) -> Option<(u32, u32, Vec<u8>)> {
             return None;
         }
 
-        const TW: i32 = 144;
-        const TH: i32 = 84;
-        let src_dc = GetDC(Some(hwnd));
-        if src_dc.is_invalid() {
+        const TW: i32 = 160;
+        const TH: i32 = 96;
+        let screen_dc = GetDC(None);
+        if screen_dc.is_invalid() {
             return None;
         }
-        let dst_dc = CreateCompatibleDC(Some(src_dc));
-        let bmp = CreateCompatibleBitmap(src_dc, TW, TH);
+        let full_dc = CreateCompatibleDC(Some(screen_dc));
+        let full_bmp = CreateCompatibleBitmap(screen_dc, sw, sh);
+        let dst_dc = CreateCompatibleDC(Some(screen_dc));
+        let dst_bmp = CreateCompatibleBitmap(screen_dc, TW, TH);
         let mut rgba = Vec::new();
-        if !dst_dc.is_invalid() && !bmp.is_invalid() {
-            let old = SelectObject(dst_dc, bmp.into());
+        if !full_dc.is_invalid() && !full_bmp.is_invalid() && !dst_dc.is_invalid() && !dst_bmp.is_invalid() {
+            let old_full = SelectObject(full_dc, full_bmp.into());
+            // PW_RENDERFULLCONTENT (2) captures DWM/hardware-accelerated apps (Chrome, Electron, etc.)
+            let printed = PrintWindow(hwnd, full_dc, PRINT_WINDOW_FLAGS(2)).as_bool();
+            let old_dst = SelectObject(dst_dc, dst_bmp.into());
             let _ = SetStretchBltMode(dst_dc, HALFTONE);
-            let ok = StretchBlt(dst_dc, 0, 0, TW, TH, Some(src_dc), 0, 0, sw, sh, SRCCOPY).as_bool();
+            let ok = if printed {
+                StretchBlt(dst_dc, 0, 0, TW, TH, Some(full_dc), 0, 0, sw, sh, SRCCOPY).as_bool()
+            } else {
+                StretchBlt(
+                    dst_dc,
+                    0,
+                    0,
+                    TW,
+                    TH,
+                    Some(screen_dc),
+                    rc.left,
+                    rc.top,
+                    sw,
+                    sh,
+                    SRCCOPY,
+                )
+                .as_bool()
+            };
             if ok {
                 rgba.resize((TW * TH * 4) as usize, 0);
                 let mut bmi = BITMAPINFO {
@@ -1270,7 +1293,7 @@ fn capture_windows_preview_rgba(id: &str) -> Option<(u32, u32, Vec<u8>)> {
                 };
                 if GetDIBits(
                     dst_dc,
-                    bmp,
+                    dst_bmp,
                     0,
                     TH as u32,
                     Some(rgba.as_mut_ptr().cast()),
@@ -1288,15 +1311,22 @@ fn capture_windows_preview_rgba(id: &str) -> Option<(u32, u32, Vec<u8>)> {
                     }
                 }
             }
-            SelectObject(dst_dc, old);
+            SelectObject(dst_dc, old_dst);
+            SelectObject(full_dc, old_full);
         }
-        if !bmp.is_invalid() {
-            let _ = DeleteObject(bmp.into());
+        if !dst_bmp.is_invalid() {
+            let _ = DeleteObject(dst_bmp.into());
         }
         if !dst_dc.is_invalid() {
             let _ = DeleteDC(dst_dc);
         }
-        let _ = ReleaseDC(Some(hwnd), src_dc);
+        if !full_bmp.is_invalid() {
+            let _ = DeleteObject(full_bmp.into());
+        }
+        if !full_dc.is_invalid() {
+            let _ = DeleteDC(full_dc);
+        }
+        let _ = ReleaseDC(None, screen_dc);
         (!rgba.is_empty()).then_some((TW as u32, TH as u32, rgba))
     }
 }

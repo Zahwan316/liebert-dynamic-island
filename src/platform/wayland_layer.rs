@@ -44,8 +44,8 @@ use crate::ui::desktop_clock::{
     DesktopWidgetKind, estimate_single_widget_size, render_single_widget_ui,
 };
 use crate::ui::dock::{
-    ALL_APPS_POPUP_SIZE, DockRuntimeState, compute_all_apps_popup_pos, estimate_dock_bar_size,
-    render_all_apps_popup, render_dock_bar,
+    ALL_APPS_POPUP_SIZE, DockRuntimeState, compute_all_apps_popup_pos, dock_active_input_rects,
+    estimate_dock_bar_size, render_all_apps_popup, render_dock_bar,
 };
 use crate::ui::soft_render::SoftCanvas;
 use crate::ui::{self, AppChannels, IslandApp, OverlayBackendMode, SETTINGS_WINDOW_TITLE};
@@ -1692,7 +1692,7 @@ fn sync_wayland_aux_widgets(
     }
 
     // 2. Desktop Dock (Layer::Top) + All Apps Floating Popup (Layer::Overlay)
-    if app.config().dock_enabled {
+    if app.config().dock_enabled && !app.is_any_fullscreen_active() {
         let running_changed = dock_state.refresh_running_if_due(now);
         let dock_sz = estimate_dock_bar_size(app.config(), dock_state);
         let want_w = dock_sz.x.round().max(64.0) as u32;
@@ -1721,7 +1721,11 @@ fn sync_wayland_aux_widgets(
             let size_changed = want_w != dock_host.committed_w
                 || want_h != dock_host.committed_h
                 || aux.scale_factor != dock_host.committed_scale;
-            if size_changed || aux.needs_redraw || running_changed {
+            if size_changed
+                || aux.needs_redraw
+                || running_changed
+                || dock_state.needs_animation_tick()
+            {
                 let font_name = app.config().font_name.clone();
                 let scale = aux.scale_factor.max(1);
                 let ppp = scale as f32;
@@ -1792,6 +1796,22 @@ fn sync_wayland_aux_widgets(
                     }
                     if scale != dock_host.committed_scale {
                         wl_surf.set_buffer_scale(scale);
+                    }
+                    if let Ok(region) = Region::new(&wl_state.compositor) {
+                        for r in dock_active_input_rects(
+                            app.config(),
+                            dock_state,
+                            want_w as f32,
+                            want_h as f32,
+                        ) {
+                            region.add(
+                                r.left().floor() as i32,
+                                r.top().floor() as i32,
+                                r.width().ceil().max(1.0) as i32,
+                                r.height().ceil().max(1.0) as i32,
+                            );
+                        }
+                        wl_surf.set_input_region(Some(region.wl_region()));
                     }
                     let _ = buf.attach_to(wl_surf);
                     wl_surf.damage_buffer(0, 0, phys_w as i32, phys_h as i32);

@@ -747,6 +747,10 @@ impl IslandApp {
         }
     }
 
+    pub fn is_any_fullscreen_active(&self) -> bool {
+        self.last_fullscreen_exclusive || self.last_fullscreen_windowed
+    }
+
     fn sync_shared_widget_media(&self, _now: Instant) {
         if !(self.config.widget_visualizer_enabled || self.config.widget_lyric_enabled) {
             return;
@@ -1641,6 +1645,7 @@ impl IslandApp {
                 }
             }
         }
+        self.sync_shared_widget_media(now);
 
         let want_controls_polling =
             matches!(self.active_tab, IslandTab::Controls | IslandTab::Screenshot);
@@ -3498,7 +3503,7 @@ impl IslandApp {
             });
         }
 
-        if self.config.dock_enabled {
+        if self.config.dock_enabled && !self.is_any_fullscreen_active() {
             self.dock_state.refresh_running_if_due(now);
             let sz = dock::estimate_dock_bar_size(&self.config, &self.dock_state);
             let dock_x = ((mon_size.x - sz.x) * 0.5).max(0.0);
