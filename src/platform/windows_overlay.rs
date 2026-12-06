@@ -1480,6 +1480,19 @@ fn present_aux_layered(
     }
 }
 
+#[derive(PartialEq, Eq)]
+struct DesktopClockCfgSig {
+    layout: crate::config::DesktopClockLayout,
+    scale_pct: u32,
+    show_date: bool,
+    show_seconds: bool,
+    show_background: bool,
+    locked: bool,
+    bg_color: [u8; 4],
+    accent_color: [u8; 3],
+    text_color: [u8; 3],
+}
+
 #[derive(Default)]
 struct DesktopClockLayeredWindow {
     hwnd: Option<HWND>,
@@ -1489,17 +1502,7 @@ struct DesktopClockLayeredWindow {
     egui_ctx: Option<egui::Context>,
     visible: bool,
     last_draw: Option<Instant>,
-    last_cfg_sig: Option<(
-        crate::config::DesktopClockLayout,
-        u32,
-        bool,
-        bool,
-        bool,
-        bool,
-        [u8; 4],
-        [u8; 3],
-        [u8; 3],
-    )>,
+    last_cfg_sig: Option<DesktopClockCfgSig>,
 }
 
 impl Drop for DesktopClockLayeredWindow {
@@ -1565,17 +1568,17 @@ impl DesktopClockLayeredWindow {
             let _ = config.save();
         }
 
-        let sig = (
-            config.desktop_clock_layout,
-            (config.desktop_clock_scale * 100.0).round() as u32,
-            config.desktop_clock_show_date,
-            config.desktop_clock_show_seconds,
-            config.desktop_clock_show_background,
-            config.desktop_clock_locked,
-            config.bg_color,
-            config.accent_color,
-            config.text_color,
-        );
+        let sig = DesktopClockCfgSig {
+            layout: config.desktop_clock_layout,
+            scale_pct: (config.desktop_clock_scale * 100.0).round() as u32,
+            show_date: config.desktop_clock_show_date,
+            show_seconds: config.desktop_clock_show_seconds,
+            show_background: config.desktop_clock_show_background,
+            locked: config.desktop_clock_locked,
+            bg_color: config.bg_color,
+            accent_color: config.accent_color,
+            text_color: config.text_color,
+        };
         let cadence = if config.desktop_clock_show_seconds {
             Duration::from_millis(450)
         } else {

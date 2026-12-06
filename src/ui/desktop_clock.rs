@@ -7,6 +7,7 @@ use crate::clock::format_clock_with_date;
 use crate::config::{Config, DesktopClockLayout, ThemeMode};
 use crate::ui::icons::{IconKind, paint_icon};
 
+#[cfg_attr(windows, allow(dead_code))]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DesktopClockOutput {
     pub drag_delta: Option<Vec2>,
