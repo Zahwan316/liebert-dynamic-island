@@ -14,10 +14,13 @@ use crate::calendar_types::{
 };
 use crate::clock_light::{format_clock, is_valid_timezone};
 use crate::config::{
-    BackgroundMaterial, COMMON_TIMEZONES, Config, DesktopClockLayout, IdleDisplayMode,
-    IdlePillIcon, IdlePillModule, KaraokeAnimation, KaraokeLyricMode, LyricLayout, SliderShape,
-    TRANSLATE_LANGUAGES, TaskbarFormat, TaskbarPosition, TextAlign, ThemeMode,
+    BackgroundMaterial, COMMON_TIMEZONES, Config, DesktopClockLayout, DockAllAppsLayout,
+    DockColorMode, DockTheme, IdleDisplayMode, IdlePillIcon, IdlePillModule, KaraokeAnimation,
+    KaraokeLyricMode, LyricLayout, SliderShape, TRANSLATE_LANGUAGES, TaskbarFormat,
+    TaskbarPosition, TextAlign, ThemeMode, WidgetCalendarLayout, WidgetControlsLayout,
+    WidgetDateStyle, WidgetTheme, WidgetVisualizerLayout,
 };
+use crate::dock::discover_windows_taskbar_pinned_apps;
 use crate::discord::{DISCORD_DEFAULT_REDIRECT_URI, run_discord_oauth_browser};
 use crate::platform::light::{self as platform_light, InstalledFont};
 use crate::todo::TodoStore;
@@ -654,32 +657,41 @@ fn setting_row_inner(
 ) {
     let pal = SettingsPalette::of(ui);
     let avail = ui.available_width();
-    let label_max = (avail * 0.56).max(120.0);
+    let render_label = |ui: &mut egui::Ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        if let Some(accent) = new_accent {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.add(
+                    egui::Label::new(RichText::new(title).size(12.5).color(pal.text)).wrap(),
+                );
+                paint_new_badge(ui, accent);
+            });
+        } else {
+            ui.add(egui::Label::new(RichText::new(title).size(12.5).color(pal.text)).wrap());
+        }
+        if let Some(h) = hint {
+            ui.add(egui::Label::new(RichText::new(h).size(10.5).color(pal.subtle)).wrap());
+        }
+    };
+    if avail < 360.0 {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = SP_1;
+            render_label(ui);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = SP_2;
+                add_right(ui);
+            });
+        });
+        return;
+    }
+    let label_max = (avail * 0.54).clamp(120.0, (avail - 130.0).max(120.0));
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = SP_3;
         ui.allocate_ui_with_layout(
             Vec2::new(label_max, 0.0),
             egui::Layout::top_down(egui::Align::Min),
-            |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                if let Some(accent) = new_accent {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        ui.add(
-                            egui::Label::new(RichText::new(title).size(12.5).color(pal.text))
-                                .wrap(),
-                        );
-                        paint_new_badge(ui, accent);
-                    });
-                } else {
-                    ui.add(
-                        egui::Label::new(RichText::new(title).size(12.5).color(pal.text)).wrap(),
-                    );
-                }
-                if let Some(h) = hint {
-                    ui.add(egui::Label::new(RichText::new(h).size(10.5).color(pal.subtle)).wrap());
-                }
-            },
+            render_label,
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = SP_2;
@@ -1044,6 +1056,8 @@ fn render_active_settings_tab_scroll(ui: &mut egui::Ui, st: &mut SettingsBodySta
                 st.installed_fonts,
                 st.font_search,
             ),
+            SettingsTab::Dock => render_dock_tab(ui, st.config, st.config_dirty),
+            SettingsTab::Widgets => render_widgets_tab(ui, st.config, st.config_dirty),
             SettingsTab::Lyrics => {
                 render_lyrics_tab(ui, st.config, st.config_dirty);
             }
@@ -2049,9 +2063,10 @@ fn render_display_tab(
     ui.add_space(SP_3);
 
     settings_section(ui, "Idle & clock", None, |ui| {
+        let control_w = (ui.available_width() * 0.40).clamp(124.0, 196.0);
         setting_row(ui, "Idle pill mode", None, |ui| {
             egui::ComboBox::from_id_salt("idle_display_mode")
-                .width(196.0)
+                .width(control_w)
                 .selected_text(config.idle_display.label())
                 .show_ui(ui, |ui| {
                     for mode in IdleDisplayMode::ALL {
@@ -2086,47 +2101,53 @@ fn render_display_tab(
             if config.idle_custom_modules.is_empty() {
                 setting_overview(ui, "No modules selected — showing Custom Text fallback.");
             } else {
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::new(SP_1, SP_1);
-                    let len = config.idle_custom_modules.len();
-                    for (idx, &module) in config.idle_custom_modules.iter().enumerate() {
-                        egui::Frame::NONE
-                            .fill(pal.tint(20))
-                            .corner_radius(CornerRadius::same(7))
-                            .inner_margin(egui::Margin::symmetric(7, 4))
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 4.0;
-                                    ui.label(
-                                        RichText::new(module.label())
-                                            .size(11.0)
-                                            .strong()
-                                            .color(pal.text_strong),
-                                    );
-                                    if idx > 0
-                                        && ui.small_button("◀").on_hover_text("Move left").clicked()
-                                    {
-                                        move_left = Some(idx);
-                                    }
-                                    if idx + 1 < len
-                                        && ui
-                                            .small_button("▶")
-                                            .on_hover_text("Move right")
+                let chip_area_w = ui.available_width().max(180.0);
+                let len = config.idle_custom_modules.len();
+                egui::Frame::NONE
+                    .fill(pal.subcard_bg)
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(egui::Margin::same(8))
+                    .show(ui, |ui| {
+                        ui.set_width((chip_area_w - 16.0).max(140.0));
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                            for (idx, &module) in config.idle_custom_modules.iter().enumerate() {
+                                egui::Frame::NONE
+                                    .fill(pal.tint(22))
+                                    .corner_radius(CornerRadius::same(7))
+                                    .inner_margin(egui::Margin::symmetric(8, 4))
+                                    .show(ui, |ui| {
+                                        ui.spacing_mut().item_spacing.x = 4.0;
+                                        ui.label(
+                                            RichText::new(module.label())
+                                                .size(11.0)
+                                                .strong()
+                                                .color(pal.text_strong),
+                                        );
+                                        if idx > 0
+                                            && ui.small_button("◀").on_hover_text("Move left").clicked()
+                                        {
+                                            move_left = Some(idx);
+                                        }
+                                        if idx + 1 < len
+                                            && ui
+                                                .small_button("▶")
+                                                .on_hover_text("Move right")
+                                                .clicked()
+                                        {
+                                            move_right = Some(idx);
+                                        }
+                                        if ui
+                                            .small_button("×")
+                                            .on_hover_text("Remove module")
                                             .clicked()
-                                    {
-                                        move_right = Some(idx);
-                                    }
-                                    if ui
-                                        .small_button("×")
-                                        .on_hover_text("Remove module")
-                                        .clicked()
-                                    {
-                                        remove_idx = Some(idx);
-                                    }
-                                });
-                            });
-                    }
-                });
+                                        {
+                                            remove_idx = Some(idx);
+                                        }
+                                    });
+                            }
+                        });
+                    });
             }
             if let Some(i) = move_left
                 && i > 0
@@ -2145,27 +2166,54 @@ fn render_display_tab(
                 changed = true;
             }
             ui.add_space(SP_1);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(SP_1, SP_1);
-                for &module in &IdlePillModule::ALL {
-                    let active = config.idle_custom_modules.contains(&module);
-                    let lbl = if active {
-                        format!("✓ {}", module.label())
-                    } else {
-                        format!("+ {}", module.label())
-                    };
-                    if settings_button(ui, &lbl, active, accent).clicked() {
-                        if let Some(pos) =
-                            config.idle_custom_modules.iter().position(|m| *m == module)
-                        {
-                            config.idle_custom_modules.remove(pos);
+            let avail_w = ui.available_width().max(180.0);
+            let cols = ((avail_w + SP_1) / 118.0).floor().clamp(2.0, 4.0) as usize;
+            let cell_w = ((avail_w - SP_1 * (cols.saturating_sub(1) as f32)) / cols as f32).max(88.0);
+            egui::Grid::new("idle_custom_module_picker")
+                .num_columns(cols)
+                .spacing(Vec2::new(SP_1, SP_1))
+                .show(ui, |ui| {
+                    for (i, &module) in IdlePillModule::ALL.iter().enumerate() {
+                        let active = config.idle_custom_modules.contains(&module);
+                        let lbl = if active {
+                            format!("✓ {}", module.label())
                         } else {
-                            config.idle_custom_modules.push(module);
+                            format!("+ {}", module.label())
+                        };
+                        let accent_col = pal.readable_accent(accent);
+                        let fill = if active {
+                            accent_col
+                        } else {
+                            pal.widget_inactive
+                        };
+                        let fg = if active {
+                            pal.contrast_on(accent_col)
+                        } else {
+                            pal.text
+                        };
+                        if ui
+                            .add_sized(
+                                [cell_w, 26.0],
+                                egui::Button::new(RichText::new(lbl).size(11.0).color(fg))
+                                    .fill(fill)
+                                    .corner_radius(CornerRadius::same(7)),
+                            )
+                            .clicked()
+                        {
+                            if let Some(pos) =
+                                config.idle_custom_modules.iter().position(|m| *m == module)
+                            {
+                                config.idle_custom_modules.remove(pos);
+                            } else {
+                                config.idle_custom_modules.push(module);
+                            }
+                            changed = true;
                         }
-                        changed = true;
+                        if (i + 1) % cols == 0 {
+                            ui.end_row();
+                        }
                     }
-                }
-            });
+                });
             if config
                 .idle_custom_modules
                 .contains(&IdlePillModule::CustomText)
@@ -2179,7 +2227,7 @@ fn render_display_tab(
                     accent,
                     |ui| {
                         egui::ComboBox::from_id_salt("idle_custom_icon")
-                            .width(196.0)
+                            .width(control_w)
                             .selected_text(config.idle_custom_icon.label())
                             .show_ui(ui, |ui| {
                                 for icon in IdlePillIcon::ALL {
@@ -2207,7 +2255,7 @@ fn render_display_tab(
                             .add(
                                 egui::TextEdit::singleline(&mut config.idle_custom_text)
                                     .hint_text("Liebert")
-                                    .desired_width(196.0),
+                                    .desired_width(control_w),
                             )
                             .changed();
                     },
@@ -2294,113 +2342,6 @@ fn render_display_tab(
             accent,
         );
     });
-
-    ui.add_space(SP_3);
-
-    settings_section(
-        ui,
-        "Desktop clock widget",
-        Some((
-            if config.desktop_clock_enabled {
-                "Visible"
-            } else {
-                "Off"
-            },
-            pal.muted,
-        )),
-        |ui| {
-            changed |= setting_toggle_row_new(
-                ui,
-                &mut config.desktop_clock_enabled,
-                "Show desktop clock widget",
-                Some(
-                    "Floating clock on desktop (Windows & Linux/Hyprland); drag & drop to position",
-                ),
-                accent,
-            );
-            ui.add_enabled_ui(config.desktop_clock_enabled, |ui| {
-                setting_row_new(
-                    ui,
-                    "Clock layout",
-                    Some("Choose visual arrangement for the desktop clock"),
-                    accent,
-                    |ui| {
-                        egui::ComboBox::from_id_salt("desktop_clock_layout")
-                            .width(196.0)
-                            .selected_text(config.desktop_clock_layout.label())
-                            .show_ui(ui, |ui| {
-                                for layout in DesktopClockLayout::ALL {
-                                    if ui
-                                        .selectable_value(
-                                            &mut config.desktop_clock_layout,
-                                            layout,
-                                            layout.label(),
-                                        )
-                                        .changed()
-                                    {
-                                        changed = true;
-                                    }
-                                }
-                            });
-                    },
-                );
-                changed |= setting_slider_row_new(
-                    ui,
-                    &mut config.desktop_clock_scale,
-                    0.7..=1.8,
-                    Some(0.05),
-                    |v| format!("{v:.2}x"),
-                    "Clock widget scale",
-                    None,
-                    accent,
-                );
-                changed |= setting_toggle_row_new(
-                    ui,
-                    &mut config.desktop_clock_show_date,
-                    "Show date & timezone",
-                    None,
-                    accent,
-                );
-                changed |= setting_toggle_row_new(
-                    ui,
-                    &mut config.desktop_clock_show_seconds,
-                    "Show seconds on desktop clock",
-                    None,
-                    accent,
-                );
-                changed |= setting_toggle_row_new(
-                    ui,
-                    &mut config.desktop_clock_show_background,
-                    "Show backdrop card",
-                    Some("Disable for clean floating text on wallpaper"),
-                    accent,
-                );
-                changed |= setting_toggle_row_new(
-                    ui,
-                    &mut config.desktop_clock_locked,
-                    "Lock widget position",
-                    Some("Prevents accidental drag & drop"),
-                    accent,
-                );
-                setting_row_new(
-                    ui,
-                    "Widget coordinates",
-                    Some(&format!(
-                        "X: {:.0} px · Y: {:.0} px (drag widget directly on desktop)",
-                        config.desktop_clock_x, config.desktop_clock_y
-                    )),
-                    accent,
-                    |ui| {
-                        if settings_button(ui, "Reset position", false, accent).clicked() {
-                            config.desktop_clock_x = 48.0;
-                            config.desktop_clock_y = 64.0;
-                            changed = true;
-                        }
-                    },
-                );
-            });
-        },
-    );
 
     ui.add_space(SP_3);
 
@@ -2689,6 +2630,590 @@ fn paint_lyric_layout_preview(
     }
 }
 
+fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bool) {
+    let mut changed = false;
+    let accent = config.accent_color;
+    let pal = SettingsPalette::of(ui);
+    let accent_col = pal.readable_accent(accent);
+    let control_w = (ui.available_width() * 0.40).clamp(124.0, 196.0);
+
+    settings_section(
+        ui,
+        "Desktop Dock",
+        Some((
+            if config.dock_enabled { "Enabled" } else { "Off" },
+            pal.muted,
+        )),
+        |ui| {
+            changed |= setting_toggle_row_new(
+                ui,
+                &mut config.dock_enabled,
+                "Enable macOS-style app dock",
+                Some(
+                    "Bottom dock with real app icons, hover window previews, right-click actions, and All Apps launcher",
+                ),
+                accent,
+            );
+            ui.add_enabled_ui(config.dock_enabled, |ui| {
+                setting_row_new(
+                    ui,
+                    "Dock theme",
+                    Some("Visual material & color palette for the dock"),
+                    accent,
+                    |ui| {
+                        egui::ComboBox::from_id_salt("dock_theme_combo")
+                            .width(control_w)
+                            .selected_text(config.dock_theme.label())
+                            .show_ui(ui, |ui| {
+                                for theme in DockTheme::ALL {
+                                    if ui
+                                        .selectable_value(
+                                            &mut config.dock_theme,
+                                            theme,
+                                            theme.label(),
+                                        )
+                                        .changed()
+                                    {
+                                        changed = true;
+                                    }
+                                }
+                            });
+                    },
+                );
+                setting_row_new(
+                    ui,
+                    "Dock appearance mode",
+                    Some("Override Dark or Light mode independently from the Island"),
+                    accent,
+                    |ui| {
+                        changed |= segmented_bar(
+                            ui,
+                            &[
+                                (DockColorMode::Auto, DockColorMode::Auto.label()),
+                                (DockColorMode::Dark, DockColorMode::Dark.label()),
+                                (DockColorMode::Light, DockColorMode::Light.label()),
+                            ],
+                            &mut config.dock_color_mode,
+                            accent,
+                        );
+                    },
+                );
+                changed |= setting_toggle_row_new(
+                    ui,
+                    &mut config.dock_blur_enabled,
+                    "Dock frosted blur",
+                    Some("Translucent glass backdrop on dock & popups"),
+                    accent,
+                );
+                if config.dock_blur_enabled {
+                    changed |= setting_slider_row_new(
+                        ui,
+                        &mut config.dock_blur_strength,
+                        0.0..=1.0,
+                        Some(0.05),
+                        |v| format!("{:.0}%", v * 100.0),
+                        "Blur intensity",
+                        None,
+                        accent,
+                    );
+                }
+                changed |= setting_toggle_row_new(
+                    ui,
+                    &mut config.dock_animation_enabled,
+                    "Hover magnification animation",
+                    Some("Smooth macOS-style parabolic zoom when hovering icons"),
+                    accent,
+                );
+                if config.dock_animation_enabled {
+                    changed |= setting_slider_row_new(
+                        ui,
+                        &mut config.dock_magnification,
+                        1.0..=1.5,
+                        Some(0.02),
+                        |v| format!("{v:.2}x"),
+                        "Magnification scale",
+                        None,
+                        accent,
+                    );
+                }
+                changed |= setting_toggle_row_new(
+                    ui,
+                    &mut config.dock_show_previews,
+                    "Hover window previews",
+                    Some("Show open window previews & quick close when hovering an app"),
+                    accent,
+                );
+            });
+        },
+    );
+
+    ui.add_space(SP_3);
+
+    ui.add_enabled_ui(config.dock_enabled, |ui| {
+        settings_section(ui, "Sizing, spacing & launcher", None, |ui| {
+            changed |= setting_slider_row_new(
+                ui,
+                &mut config.dock_icon_size,
+                26.0..=52.0,
+                Some(2.0),
+                |v| format!("{v:.0} px"),
+                "Icon size",
+                None,
+                accent,
+            );
+            changed |= setting_slider_row_new(
+                ui,
+                &mut config.dock_padding,
+                6.0..=24.0,
+                Some(1.0),
+                |v| format!("{v:.0} px"),
+                "Dock padding",
+                Some("Inner horizontal padding around dock edges"),
+                accent,
+            );
+            changed |= setting_slider_row_new(
+                ui,
+                &mut config.dock_item_margin,
+                2.0..=18.0,
+                Some(1.0),
+                |v| format!("{v:.0} px"),
+                "App margin / gap",
+                Some("Spacing between dock application icons"),
+                accent,
+            );
+            setting_row_new(
+                ui,
+                "All Apps modal layout",
+                Some("Grouped category view when opening All Applications"),
+                accent,
+                |ui| {
+                    changed |= segmented_bar(
+                        ui,
+                        &[
+                            (DockAllAppsLayout::GroupedGrid, "Grid"),
+                            (DockAllAppsLayout::GroupedList, "List"),
+                        ],
+                        &mut config.dock_all_apps_layout,
+                        accent,
+                    );
+                },
+            );
+        });
+
+        ui.add_space(SP_3);
+
+        settings_section(ui, "Pinned applications", None, |ui| {
+            #[cfg(windows)]
+            {
+                changed |= setting_toggle_row_new(
+                    ui,
+                    &mut config.dock_sync_windows_taskbar,
+                    "Sync Windows Taskbar pinned apps",
+                    Some("Automatically import apps pinned to the Windows Taskbar"),
+                    accent,
+                );
+                setting_row_new(
+                    ui,
+                    "Import from Windows Taskbar",
+                    Some("Merge current Windows Taskbar pinned shortcuts now"),
+                    accent,
+                    |ui| {
+                        if settings_button(ui, "Import now", false, accent).clicked() {
+                            for pin in discover_windows_taskbar_pinned_apps() {
+                                let exists = config.dock_pinned_apps.iter().any(|p| {
+                                    p.name.eq_ignore_ascii_case(&pin.name)
+                                        || (!p.wm_class.is_empty()
+                                            && p.wm_class.eq_ignore_ascii_case(&pin.wm_class))
+                                });
+                                if !exists {
+                                    config.dock_pinned_apps.push(pin);
+                                    changed = true;
+                                }
+                            }
+                        }
+                    },
+                );
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = discover_windows_taskbar_pinned_apps;
+            }
+
+            if config.dock_pinned_apps.is_empty() {
+                setting_overview(
+                    ui,
+                    "No pinned apps yet. Right-click any dock icon or open All Apps to pin.",
+                );
+            } else {
+                setting_field_header_with_badge(
+                    ui,
+                    "Pinned dock apps",
+                    "Click × to unpin, or right-click icons directly on the dock",
+                    Some(accent),
+                );
+                let mut remove_pin: Option<usize> = None;
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                    for (idx, app) in config.dock_pinned_apps.iter().enumerate() {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(format!("{}  ×", app.name))
+                                        .size(10.5)
+                                        .color(pal.contrast_on(accent_col)),
+                                )
+                                .fill(accent_col)
+                                .corner_radius(CornerRadius::same(10)),
+                            )
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            remove_pin = Some(idx);
+                        }
+                    }
+                });
+                if let Some(idx) = remove_pin {
+                    config.dock_pinned_apps.remove(idx);
+                    changed = true;
+                }
+            }
+        });
+    });
+
+    if changed {
+        *config_dirty = true;
+    }
+}
+
+fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bool) {
+    let mut changed = false;
+    let accent = config.accent_color;
+    let pal = SettingsPalette::of(ui);
+    let control_w = (ui.available_width() * 0.40).clamp(124.0, 196.0);
+
+    settings_section(
+        ui,
+        "Widget Theme, Blur & Surface",
+        Some((
+            if config.any_desktop_widget_enabled() {
+                "Active"
+            } else {
+                "Off"
+            },
+            pal.muted,
+        )),
+        |ui| {
+            setting_row_new(
+                ui,
+                "Widget theme",
+                Some("Applies across Clock, Date, Visualizer, Calendar, and Controls widgets"),
+                accent,
+                |ui| {
+                    egui::ComboBox::from_id_salt("widget_theme_combo")
+                        .width(control_w)
+                        .selected_text(config.widget_theme.label())
+                        .show_ui(ui, |ui| {
+                            for theme in WidgetTheme::ALL {
+                                if ui
+                                    .selectable_value(
+                                        &mut config.widget_theme,
+                                        theme,
+                                        theme.label(),
+                                    )
+                                    .changed()
+                                {
+                                    changed = true;
+                                }
+                            }
+                        });
+                },
+            );
+            changed |= setting_toggle_row_new(
+                ui,
+                &mut config.widget_blur_enabled,
+                "Widget frosted blur",
+                Some("Translucent frosted glass surface for all desktop widgets"),
+                accent,
+            );
+            if config.widget_blur_enabled {
+                changed |= setting_slider_row_new(
+                    ui,
+                    &mut config.widget_blur_strength,
+                    0.0..=1.0,
+                    Some(0.05),
+                    |v| format!("{:.0}%", v * 100.0),
+                    "Blur intensity",
+                    None,
+                    accent,
+                );
+            }
+            changed |= setting_toggle_row_new(
+                ui,
+                &mut config.widget_remove_border,
+                "Remove widget border",
+                Some("Clean borderless cards without outline strokes"),
+                accent,
+            );
+            changed |= setting_toggle_row_new(
+                ui,
+                &mut config.desktop_clock_show_background,
+                "Show widget backdrop card",
+                Some("Disable for floating typography directly over wallpaper"),
+                accent,
+            );
+            changed |= setting_slider_row_new(
+                ui,
+                &mut config.desktop_clock_scale,
+                0.7..=1.8,
+                Some(0.05),
+                |v| format!("{v:.2}x"),
+                "Widget scale",
+                None,
+                accent,
+            );
+            changed |= setting_toggle_row_new(
+                ui,
+                &mut config.widget_stack_horizontal,
+                "Arrange widgets horizontally",
+                Some("Place enabled widgets side-by-side instead of stacked"),
+                accent,
+            );
+            changed |= setting_slider_row_new(
+                ui,
+                &mut config.widget_gap,
+                4.0..=24.0,
+                Some(1.0),
+                |v| format!("{v:.0} px"),
+                "Widget spacing",
+                None,
+                accent,
+            );
+            changed |= setting_toggle_row_new(
+                ui,
+                &mut config.desktop_clock_locked,
+                "Lock widget position",
+                Some("Prevents accidental drag & drop on desktop"),
+                accent,
+            );
+            setting_row_new(
+                ui,
+                "Widget coordinates",
+                Some(&format!(
+                    "X: {:.0} px · Y: {:.0} px (drag widgets directly on desktop)",
+                    config.desktop_clock_x, config.desktop_clock_y
+                )),
+                accent,
+                |ui| {
+                    if settings_button(ui, "Reset position", false, accent).clicked() {
+                        config.desktop_clock_x = 48.0;
+                        config.desktop_clock_y = 64.0;
+                        changed = true;
+                    }
+                },
+            );
+        },
+    );
+
+    ui.add_space(SP_3);
+
+    settings_section(ui, "Clock & Date Widget", None, |ui| {
+        changed |= setting_toggle_row_new(
+            ui,
+            &mut config.desktop_clock_enabled,
+            "Show Clock & Date widget",
+            Some("Floating clock & stylized date widget (Windows & Linux)"),
+            accent,
+        );
+        ui.add_enabled_ui(config.desktop_clock_enabled, |ui| {
+            setting_row_new(
+                ui,
+                "Clock & Date layout",
+                Some("8 layouts including Date Focus, Glass Banner, and Vertical Badge"),
+                accent,
+                |ui| {
+                    egui::ComboBox::from_id_salt("desktop_clock_layout")
+                        .width(control_w)
+                        .selected_text(config.desktop_clock_layout.label())
+                        .show_ui(ui, |ui| {
+                            for layout in DesktopClockLayout::ALL {
+                                if ui
+                                    .selectable_value(
+                                        &mut config.desktop_clock_layout,
+                                        layout,
+                                        layout.label(),
+                                    )
+                                    .changed()
+                                {
+                                    changed = true;
+                                }
+                            }
+                        });
+                },
+            );
+            setting_row_new(
+                ui,
+                "Date style",
+                Some("Format and presentation of the date readout"),
+                accent,
+                |ui| {
+                    egui::ComboBox::from_id_salt("widget_date_style")
+                        .width(control_w)
+                        .selected_text(config.desktop_clock_date_style.label())
+                        .show_ui(ui, |ui| {
+                            for style in WidgetDateStyle::ALL {
+                                if ui
+                                    .selectable_value(
+                                        &mut config.desktop_clock_date_style,
+                                        style,
+                                        style.label(),
+                                    )
+                                    .changed()
+                                {
+                                    changed = true;
+                                }
+                            }
+                        });
+                },
+            );
+            changed |= setting_toggle_row_new(
+                ui,
+                &mut config.desktop_clock_show_date,
+                "Show date & timezone",
+                None,
+                accent,
+            );
+            changed |= setting_toggle_row_new(
+                ui,
+                &mut config.desktop_clock_show_seconds,
+                "Show seconds",
+                None,
+                accent,
+            );
+        });
+    });
+
+    ui.add_space(SP_3);
+
+    settings_section(ui, "Visualizer Widget", None, |ui| {
+        changed |= setting_toggle_row_new(
+            ui,
+            &mut config.widget_visualizer_enabled,
+            "Show Audio Visualizer widget",
+            Some("Animated spectrum & waveform widget on desktop"),
+            accent,
+        );
+        ui.add_enabled_ui(config.widget_visualizer_enabled, |ui| {
+            setting_row_new(
+                ui,
+                "Visualizer layout",
+                Some("Classic Bars, Mirror Wave, Orbital Pulse, or Minimal Pill"),
+                accent,
+                |ui| {
+                    egui::ComboBox::from_id_salt("widget_visualizer_layout")
+                        .width(control_w)
+                        .selected_text(config.widget_visualizer_layout.label())
+                        .show_ui(ui, |ui| {
+                            for layout in WidgetVisualizerLayout::ALL {
+                                if ui
+                                    .selectable_value(
+                                        &mut config.widget_visualizer_layout,
+                                        layout,
+                                        layout.label(),
+                                    )
+                                    .changed()
+                                {
+                                    changed = true;
+                                }
+                            }
+                        });
+                },
+            );
+        });
+    });
+
+    ui.add_space(SP_3);
+
+    settings_section(ui, "Calendar Widget", None, |ui| {
+        changed |= setting_toggle_row_new(
+            ui,
+            &mut config.widget_calendar_enabled,
+            "Show Calendar widget",
+            Some("Month grid, today split, week strip, or compact agenda"),
+            accent,
+        );
+        ui.add_enabled_ui(config.widget_calendar_enabled, |ui| {
+            setting_row_new(
+                ui,
+                "Calendar layout",
+                None,
+                accent,
+                |ui| {
+                    egui::ComboBox::from_id_salt("widget_calendar_layout")
+                        .width(control_w)
+                        .selected_text(config.widget_calendar_layout.label())
+                        .show_ui(ui, |ui| {
+                            for layout in WidgetCalendarLayout::ALL {
+                                if ui
+                                    .selectable_value(
+                                        &mut config.widget_calendar_layout,
+                                        layout,
+                                        layout.label(),
+                                    )
+                                    .changed()
+                                {
+                                    changed = true;
+                                }
+                            }
+                        });
+                },
+            );
+        });
+    });
+
+    ui.add_space(SP_3);
+
+    settings_section(ui, "Controls Widget", None, |ui| {
+        changed |= setting_toggle_row_new(
+            ui,
+            &mut config.widget_controls_enabled,
+            "Show Controls widget",
+            Some("Interactive Wi-Fi, Bluetooth, Night Light, Volume & Brightness on desktop"),
+            accent,
+        );
+        ui.add_enabled_ui(config.widget_controls_enabled, |ui| {
+            setting_row_new(
+                ui,
+                "Controls layout",
+                Some("Control Deck, Compact Toggles, Sliders & Media, or Minimal Bar"),
+                accent,
+                |ui| {
+                    egui::ComboBox::from_id_salt("widget_controls_layout")
+                        .width(control_w)
+                        .selected_text(config.widget_controls_layout.label())
+                        .show_ui(ui, |ui| {
+                            for layout in WidgetControlsLayout::ALL {
+                                if ui
+                                    .selectable_value(
+                                        &mut config.widget_controls_layout,
+                                        layout,
+                                        layout.label(),
+                                    )
+                                    .changed()
+                                {
+                                    changed = true;
+                                }
+                            }
+                        });
+                },
+            );
+        });
+    });
+
+    if changed {
+        *config_dirty = true;
+    }
+}
+
 fn render_lyrics_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bool) {
     let mut changed = false;
     let accent = config.accent_color;
@@ -2969,77 +3494,6 @@ fn render_features_tab(
     let accent = config.accent_color;
     let pal = SettingsPalette::of(ui);
     let accent_col = pal.readable_accent(accent);
-
-    settings_section(
-        ui,
-        "Desktop dock",
-        Some((
-            if config.dock_enabled {
-                "Enabled"
-            } else {
-                "Off"
-            },
-            pal.muted,
-        )),
-        |ui| {
-            changed |= setting_toggle_row_new(
-                ui,
-                &mut config.dock_enabled,
-                "Enable desktop app dock",
-                Some(
-                    "Bottom dock with pinned & active apps, All Apps launcher, and power controls",
-                ),
-                accent,
-            );
-            ui.add_enabled_ui(config.dock_enabled, |ui| {
-                changed |= setting_slider_row_new(
-                    ui,
-                    &mut config.dock_icon_size,
-                    26.0..=48.0,
-                    Some(2.0),
-                    |v| format!("{v:.0} px"),
-                    "Dock icon size",
-                    None,
-                    accent,
-                );
-                if !config.dock_pinned_apps.is_empty() {
-                    setting_field_header_with_badge(
-                        ui,
-                        "Pinned dock apps",
-                        "Right-click dock icons or use All Apps to pin/unpin",
-                        Some(accent),
-                    );
-                    let mut remove_pin: Option<usize> = None;
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                        for (idx, app) in config.dock_pinned_apps.iter().enumerate() {
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new(format!("{}  ×", app.name))
-                                            .size(10.5)
-                                            .color(pal.contrast_on(accent_col)),
-                                    )
-                                    .fill(accent_col)
-                                    .corner_radius(CornerRadius::same(10)),
-                                )
-                                .on_hover_cursor(CursorIcon::PointingHand)
-                                .clicked()
-                            {
-                                remove_pin = Some(idx);
-                            }
-                        }
-                    });
-                    if let Some(idx) = remove_pin {
-                        config.dock_pinned_apps.remove(idx);
-                        changed = true;
-                    }
-                }
-            });
-        },
-    );
-
-    ui.add_space(SP_3);
 
     settings_section(ui, "Visibility & fullscreen", None, |ui| {
         changed |= setting_toggle_row(

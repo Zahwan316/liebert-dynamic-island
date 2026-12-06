@@ -91,6 +91,30 @@ pub enum ControlsCommand {
     SetRecordOutput(bool),
 }
 
+static SHARED_CONTROLS: std::sync::OnceLock<
+    std::sync::Mutex<(SystemControlsSnapshot, Option<mpsc::Sender<ControlsCommand>>)>,
+> = std::sync::OnceLock::new();
+
+fn shared_controls_slot()
+-> &'static std::sync::Mutex<(SystemControlsSnapshot, Option<mpsc::Sender<ControlsCommand>>)> {
+    SHARED_CONTROLS.get_or_init(|| std::sync::Mutex::new((SystemControlsSnapshot::default(), None)))
+}
+
+pub fn read_shared_snapshot() -> SystemControlsSnapshot {
+    shared_controls_slot()
+        .lock()
+        .map(|g| g.0.clone())
+        .unwrap_or_default()
+}
+
+pub fn dispatch_widget_control(cmd: ControlsCommand) {
+    if let Ok(g) = shared_controls_slot().lock()
+        && let Some(tx) = &g.1
+    {
+        let _ = tx.send(cmd);
+    }
+}
+
 pub struct ControlsHandle {
     pub cmd_tx: mpsc::Sender<ControlsCommand>,
     pub snap_rx: mpsc::Receiver<SystemControlsSnapshot>,
@@ -102,6 +126,9 @@ impl ControlsHandle {
         let (cmd_tx, cmd_rx) = mpsc::channel::<ControlsCommand>();
         let (snap_tx, snap_rx) = mpsc::channel::<SystemControlsSnapshot>();
         let worker_cmd_tx = cmd_tx.clone();
+        if let Ok(mut g) = shared_controls_slot().lock() {
+            g.1 = Some(cmd_tx.clone());
+        }
 
         let _ = std::thread::Builder::new()
             .name("os-controls".to_owned())
@@ -142,6 +169,9 @@ fn controls_worker_loop(
     let mut downloading_recorder = false;
 
     refresh_all(&mut backend, &mut snapshot, false);
+    if let Ok(mut g) = shared_controls_slot().lock() {
+        g.0 = snapshot.clone();
+    }
     let _ = snap_tx.send(snapshot.clone());
     on_wake();
 
@@ -348,6 +378,9 @@ fn controls_worker_loop(
         }
 
         if changed {
+            if let Ok(mut g) = shared_controls_slot().lock() {
+                g.0 = snapshot.clone();
+            }
             let _ = snap_tx.send(snapshot.clone());
             on_wake();
         }

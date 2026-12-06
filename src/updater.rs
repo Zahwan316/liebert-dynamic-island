@@ -11,6 +11,10 @@ pub const GITHUB_RELEASES_API: &str =
     "https://api.github.com/repos/Zahwan316/liebert-dynamic-island/releases/latest";
 pub const GITHUB_RELEASES_PAGE: &str =
     "https://github.com/Zahwan316/liebert-dynamic-island/releases";
+pub const GITHUB_RELEASES_LATEST_WEB: &str =
+    "https://github.com/Zahwan316/liebert-dynamic-island/releases/latest";
+pub const GITHUB_RELEASES_EXPANDED_ASSETS_BASE: &str =
+    "https://github.com/Zahwan316/liebert-dynamic-island/releases/expanded_assets/";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateAsset {
@@ -198,27 +202,150 @@ pub fn select_asset_for_target(
 }
 
 pub fn check_latest_release(current_version: &str) -> UpdateCheckOutcome {
-    let mut resp = match crate::net::http_agent()
+    let api_resp = crate::net::http_agent()
         .get(GITHUB_RELEASES_API)
         .header(
             "User-Agent",
             &format!("LiebertDynamicIsland/{current_version}"),
         )
         .header("Accept", "application/vnd.github+json")
+        .config()
+        .http_status_as_error(false)
+        .build()
+        .call();
+
+    match api_resp {
+        Ok(mut resp) if resp.status().as_u16() == 200 => match resp.body_mut().read_to_string() {
+            Ok(body) => parse_release_json(&body, current_version),
+            Err(_) => check_latest_release_web(current_version),
+        },
+        Ok(resp) if matches!(resp.status().as_u16(), 403 | 429) => {
+            // GitHub REST API unauthenticated rate limit hit; use rate-limit-free web fallback.
+            check_latest_release_web(current_version)
+        }
+        Ok(resp) => {
+            let status = resp.status().as_u16();
+            match check_latest_release_web(current_version) {
+                UpdateCheckOutcome::Error(_) => {
+                    UpdateCheckOutcome::Error(format!("Update check failed: http status {status}"))
+                }
+                ok => ok,
+            }
+        }
+        Err(err) => match check_latest_release_web(current_version) {
+            UpdateCheckOutcome::Error(_) => {
+                UpdateCheckOutcome::Error(format!("Update check failed: {err}"))
+            }
+            ok => ok,
+        },
+    }
+}
+
+/// Rate-limit-free fallback using `github.com/<owner>/<repo>/releases/latest` redirect
+/// and `releases/expanded_assets/<tag>` HTML.
+pub fn check_latest_release_web(current_version: &str) -> UpdateCheckOutcome {
+    let ua = format!("LiebertDynamicIsland/{current_version}");
+    let resp = match crate::net::http_agent()
+        .get(GITHUB_RELEASES_LATEST_WEB)
+        .header("User-Agent", &ua)
+        .config()
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .build()
         .call()
     {
         Ok(r) => r,
         Err(err) => return UpdateCheckOutcome::Error(format!("Update check failed: {err}")),
     };
 
-    let body = match resp.body_mut().read_to_string() {
-        Ok(s) => s,
-        Err(err) => {
-            return UpdateCheckOutcome::Error(format!("Failed reading release JSON: {err}"));
-        }
+    let status = resp.status().as_u16();
+    let Some(location) = resp.headers().get("location").and_then(|v| v.to_str().ok()) else {
+        return UpdateCheckOutcome::Error(format!(
+            "Update check failed: http status {status} (missing redirect)"
+        ));
+    };
+    let Some(tag_name) = parse_tag_from_location(location) else {
+        return UpdateCheckOutcome::Error("Could not parse latest release tag".to_owned());
+    };
+    let version = tag_name.trim_start_matches(['v', 'V']).to_owned();
+    if version.is_empty() {
+        return UpdateCheckOutcome::Error("Empty release tag from GitHub".to_owned());
+    }
+    if !is_newer_version(&version, current_version) {
+        return UpdateCheckOutcome::UpToDate {
+            latest_version: version,
+        };
+    }
+
+    let expanded_url = format!("{GITHUB_RELEASES_EXPANDED_ASSETS_BASE}{tag_name}");
+    let assets = match crate::net::http_agent()
+        .get(&expanded_url)
+        .header("User-Agent", &ua)
+        .call()
+    {
+        Ok(mut r) => r
+            .body_mut()
+            .read_to_string()
+            .map(|html| parse_expanded_assets_html(&html, &tag_name))
+            .unwrap_or_default(),
+        Err(_) => Vec::new(),
     };
 
-    parse_release_json(&body, current_version)
+    let asset = select_current_platform_asset(&assets);
+    UpdateCheckOutcome::UpdateAvailable(UpdateReleaseInfo {
+        version,
+        tag_name: tag_name.clone(),
+        html_url: format!("{GITHUB_RELEASES_PAGE}/tag/{tag_name}"),
+        notes: "New release available on GitHub Releases.".to_owned(),
+        asset,
+    })
+}
+
+pub fn parse_tag_from_location(location: &str) -> Option<String> {
+    let tag = location
+        .split("/releases/tag/")
+        .nth(1)?
+        .split(['?', '#'])
+        .next()?
+        .trim()
+        .trim_end_matches('/');
+    (!tag.is_empty()).then(|| tag.to_owned())
+}
+
+pub fn parse_expanded_assets_html(html: &str, tag_name: &str) -> Vec<UpdateAsset> {
+    let needle = format!("/Zahwan316/liebert-dynamic-island/releases/download/{tag_name}/");
+    let mut assets = Vec::new();
+    let mut rest = html;
+    while let Some(idx) = rest.find(&needle) {
+        let after = &rest[idx + needle.len()..];
+        let Some(end) = after.find('"') else {
+            break;
+        };
+        let raw_name = &after[..end];
+        let name = raw_name.split(['?', '#']).next().unwrap_or(raw_name).trim();
+        if !name.is_empty() && !assets.iter().any(|a: &UpdateAsset| a.name == name) {
+            assets.push(UpdateAsset {
+                name: name.to_owned(),
+                download_url: format!("https://github.com{needle}{name}"),
+                size: 0,
+            });
+        }
+        rest = &after[end..];
+    }
+    assets
+}
+
+fn select_current_platform_asset(assets: &[UpdateAsset]) -> Option<UpdateAsset> {
+    let win_installed = if cfg!(windows) {
+        std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join("uninstall.exe").is_file()))
+            .unwrap_or(false)
+    } else {
+        false
+    };
+    let linux_appimage = cfg!(target_os = "linux") && std::env::var_os("APPIMAGE").is_some();
+    select_asset_for_target(assets, cfg!(windows), win_installed, linux_appimage)
 }
 
 pub fn parse_release_json(raw_json: &str, current_version: &str) -> UpdateCheckOutcome {
@@ -288,16 +415,7 @@ pub fn parse_release_json(raw_json: &str, current_version: &str) -> UpdateCheckO
         })
         .unwrap_or_default();
 
-    let win_installed = if cfg!(windows) {
-        std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(|d| d.join("uninstall.exe").is_file()))
-            .unwrap_or(false)
-    } else {
-        false
-    };
-    let linux_appimage = cfg!(target_os = "linux") && std::env::var_os("APPIMAGE").is_some();
-    let asset = select_asset_for_target(&assets, cfg!(windows), win_installed, linux_appimage);
+    let asset = select_current_platform_asset(&assets);
 
     UpdateCheckOutcome::UpdateAvailable(UpdateReleaseInfo {
         version,
@@ -367,6 +485,14 @@ pub fn spawn_release_listener(
                         }
                         if let Ok(body) = resp.body_mut().read_to_string() {
                             let outcome = parse_release_json(&body, current_version);
+                            if tx.send(UpdateWorkerMsg::Checked(outcome)).is_err() {
+                                return;
+                            }
+                            wake();
+                        }
+                    } else if matches!(status, 403 | 429) {
+                        let outcome = check_latest_release_web(current_version);
+                        if !matches!(outcome, UpdateCheckOutcome::Error(_)) {
                             if tx.send(UpdateWorkerMsg::Checked(outcome)).is_err() {
                                 return;
                             }
@@ -1084,5 +1210,30 @@ mod tests {
     fn normalize_linux_path_collapses_leading_double_slashes() {
         let cleaned = normalize_linux_path(std::ffi::OsStr::new("//opt//liebert//app.AppImage"));
         assert_eq!(cleaned, PathBuf::from("/opt/liebert/app.AppImage"));
+    }
+
+    #[test]
+    fn web_fallback_parses_tag_and_expanded_assets() {
+        assert_eq!(
+            parse_tag_from_location(
+                "https://github.com/Zahwan316/liebert-dynamic-island/releases/tag/v0.5.1"
+            )
+            .as_deref(),
+            Some("v0.5.1")
+        );
+        let html = r#"
+            <a href="/Zahwan316/liebert-dynamic-island/releases/download/v0.5.1/Liebert_Dynamic_Island-0.5.1-x86_64.AppImage">AppImage</a>
+            <a href="/Zahwan316/liebert-dynamic-island/releases/download/v0.5.1/liebert-dynamic-island-windows-x86_64-setup.exe">Setup</a>
+        "#;
+        let assets = parse_expanded_assets_html(html, "v0.5.1");
+        assert_eq!(assets.len(), 2);
+        assert_eq!(
+            assets[0].download_url,
+            "https://github.com/Zahwan316/liebert-dynamic-island/releases/download/v0.5.1/Liebert_Dynamic_Island-0.5.1-x86_64.AppImage"
+        );
+        assert_eq!(
+            assets[1].name,
+            "liebert-dynamic-island-windows-x86_64-setup.exe"
+        );
     }
 }

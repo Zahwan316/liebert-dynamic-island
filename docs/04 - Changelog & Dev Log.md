@@ -10,6 +10,19 @@ tags:
 
 ## 2026-12-06
 
+### Added (v0.5.2)
+- `src/dock.rs`, `src/ui/dock.rs`, `src/config.rs`: **macOS-style Desktop Dock**: menambahkan 10 tema (`DockTheme`), mode Dark/Light/Auto (`DockColorMode`), frosted blur + intensitas, animasi magnifikasi parabolik saat hover, opsi padding & margin antar aplikasi, sinkronisasi pinned apps dari Windows Taskbar (`User Pinned\TaskBar`), ikon aplikasi asli (Windows `SHGetFileInfoW`, Linux icon themes PNG dengan cache terbatas 48 tekstur), hover window preview (live thumbnail Windows + quick close), menu klik-kanan (`Open`, `Focus`, `Pin/Unpin`, `Close`, `Force Close`), serta pengelompokan kategori Grid/List pada popup All Applications.
+- `src/ui/desktop_clock.rs`, `src/config.rs`, `src/controls.rs`, `src/platform/{wayland_layer,windows_overlay}.rs`, `src/ui/mod.rs`: **Desktop Widgets Suite**: menambahkan widget **Visualizer** (4 layout), **Calendar** (4 layout), dan **Controls** interaktif (4 layout, terhubung ke `ControlsHandle` tanpa thread tambahan), memperluas widget **Clock & Date** menjadi 8 layout (`DateFocus`, `GlassBanner`, `VerticalBadge`, dll.) + 6 `WidgetDateStyle`, serta menambahkan 10 tema widget (`WidgetTheme`), frosted blur, dan opsi `Remove widget border`.
+- `src/ui/{icons,settings}.rs`: Memisahkan tab Settings **`Dock`** dan **`Widgets`** untuk Windows dan Linux lengkap dengan badge `NEW`.
+
+### Fixed (v0.5.2)
+- `src/updater.rs`: Memperbaiki error `Update check failed: http status 403` akibat rate limit REST API GitHub dengan fallback bebas rate-limit ke `releases/latest` redirect + `releases/expanded_assets/<tag>` pada `check_latest_release` dan `spawn_release_listener` (Windows & Linux).
+- `src/ui/settings.rs`: Memperbaiki responsivitas bagian **Custom Idle Pill Mode** (`setting_row_inner`, chip modul aktif, dan grid pemilih modul) agar tidak overflow pada lebar jendela sempit di Windows dan Linux.
+
+### Measured (v0.5.2)
+- `cargo test` (**148 passed, 0 failed**) dan `cargo clippy --all-targets -- -D warnings` bersih di Linux; `Liebert_Dynamic_Island-0.5.2-x86_64.AppImage` (`5.6M`), `liebert-dynamic-island-linux-x86_64.tar.gz` (`5.3M`), `liebert-dynamic-island-aur-0.5.2.tar.gz` (`729 B`).
+- Pengukuran memori overlay Wayland release: `Rss: 14,532 kB`, `Pss: 11,899 kB` (utang teknis ~1.9 MB PSS di atas target `< 10 MB`; Windows tidak dapat diukur langsung di host Linux).
+
 ### Added (v0.5.1 carry-over dari v0.4.9/v0.5.0)
 - `src/config.rs`, `src/ui/{mod,settings}.rs`: **Modular Custom Idle Pill**: memperluas `IdleDisplayMode::Custom` dengan `IdlePillModule` (12 modul ringkas dari tab lain: `Mascot`, `Clock`, `Battery`, `Temperature`, `Usage`, `Fps`, `Network`, `Pomodoro`, `Music`, `NextEvent`, `Todo`, `CustomText`), lengkap dengan kontrol tambah/hapus/urut di Settings (`NEW`).
 - `src/ui/desktop_clock.rs`, `src/config.rs`, `src/ui/settings.rs`, `src/platform/{wayland_layer,windows_overlay,linux}.rs`, `src/ui/mod.rs`: **Desktop Clock Widget** (default `false`): tampil di desktop (`Layer::Bottom` Wayland/Hyprland, `HWND_BOTTOM` Windows, viewport sekunder X11) dengan drag-and-drop koordinat, 5 tata letak (`Minimal`, `Stacked`, `SplitCard`, `Editorial`, `CompactPill`), scale, date/seconds/backdrop toggles, dan lock posisi (kontrol `NEW`).

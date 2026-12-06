@@ -1482,7 +1482,21 @@ fn present_aux_layered(
 
 #[derive(PartialEq, Eq)]
 struct DesktopClockCfgSig {
+    clock_enabled: bool,
     layout: crate::config::DesktopClockLayout,
+    date_style: crate::config::WidgetDateStyle,
+    widget_theme: crate::config::WidgetTheme,
+    remove_border: bool,
+    blur_enabled: bool,
+    blur_strength_pct: u32,
+    visualizer_enabled: bool,
+    visualizer_layout: crate::config::WidgetVisualizerLayout,
+    calendar_enabled: bool,
+    calendar_layout: crate::config::WidgetCalendarLayout,
+    controls_enabled: bool,
+    controls_layout: crate::config::WidgetControlsLayout,
+    stack_horizontal: bool,
+    gap_px: u32,
     scale_pct: u32,
     show_date: bool,
     show_seconds: bool,
@@ -1513,7 +1527,7 @@ impl Drop for DesktopClockLayeredWindow {
 
 impl DesktopClockLayeredWindow {
     fn sync(&mut self, config: &mut Config, ppp: f32, start_time: &Instant) {
-        if !config.desktop_clock_enabled {
+        if !config.any_desktop_widget_enabled() {
             if self.hwnd.is_some() {
                 unsafe { destroy_aux_layered_window(&mut self.hwnd, &mut self.state_ptr) };
                 self.dib = None;
@@ -1569,7 +1583,21 @@ impl DesktopClockLayeredWindow {
         }
 
         let sig = DesktopClockCfgSig {
+            clock_enabled: config.desktop_clock_enabled,
             layout: config.desktop_clock_layout,
+            date_style: config.desktop_clock_date_style,
+            widget_theme: config.widget_theme,
+            remove_border: config.widget_remove_border,
+            blur_enabled: config.widget_blur_enabled,
+            blur_strength_pct: (config.widget_blur_strength * 100.0).round() as u32,
+            visualizer_enabled: config.widget_visualizer_enabled,
+            visualizer_layout: config.widget_visualizer_layout,
+            calendar_enabled: config.widget_calendar_enabled,
+            calendar_layout: config.widget_calendar_layout,
+            controls_enabled: config.widget_controls_enabled,
+            controls_layout: config.widget_controls_layout,
+            stack_horizontal: config.widget_stack_horizontal,
+            gap_px: config.widget_gap.round() as u32,
             scale_pct: (config.desktop_clock_scale * 100.0).round() as u32,
             show_date: config.desktop_clock_show_date,
             show_seconds: config.desktop_clock_show_seconds,
@@ -1579,7 +1607,9 @@ impl DesktopClockLayeredWindow {
             accent_color: config.accent_color,
             text_color: config.text_color,
         };
-        let cadence = if config.desktop_clock_show_seconds {
+        let cadence = if config.widget_visualizer_enabled {
+            Duration::from_millis(33)
+        } else if config.desktop_clock_show_seconds {
             Duration::from_millis(450)
         } else {
             Duration::from_millis(2500)

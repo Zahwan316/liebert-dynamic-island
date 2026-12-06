@@ -1523,8 +1523,8 @@ fn sync_wayland_aux_widgets(
     let mut flushed = false;
     let screen_w = platform::primary_monitor_logical_width(1.0).max(640.0);
 
-    // 1. Desktop Clock Widget (Layer::Bottom)
-    if app.config().desktop_clock_enabled {
+    // 1. Desktop Widgets (Layer::Bottom)
+    if app.config().any_desktop_widget_enabled() {
         let want_sz = estimate_desktop_clock_size(app.config());
         let want_w = want_sz.x.round().max(40.0) as u32;
         let want_h = want_sz.y.round().max(24.0) as u32;
@@ -1570,6 +1570,7 @@ fn sync_wayland_aux_widgets(
                 || y_i != clock_host.committed_y
                 || aux.scale_factor != clock_host.committed_scale;
             let time_due = now >= clock_host.next_repaint
+                || app.config().widget_visualizer_enabled
                 || (app.config().desktop_clock_show_seconds
                     && clock_host.last_draw.elapsed() >= Duration::from_millis(500));
             if pos_or_size_changed || aux.needs_redraw || time_due {
@@ -1649,7 +1650,9 @@ fn sync_wayland_aux_widgets(
                     .free_textures_after_paint(full_output.textures_delta);
                 aux.needs_redraw = false;
                 clock_host.last_draw = now;
-                let step_ms = if cfg_snap.desktop_clock_show_seconds {
+                let step_ms = if cfg_snap.widget_visualizer_enabled {
+                    33
+                } else if cfg_snap.desktop_clock_show_seconds {
                     500
                 } else {
                     5000

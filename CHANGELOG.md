@@ -5,6 +5,21 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.5.2] - 2026-12-06
+
+### Added
+- **macOS-Style Dock, Real App Icons, Previews & Context Menu (`src/dock.rs`, `src/ui/dock.rs`, `src/config.rs`):** Upgraded the desktop dock with macOS-inspired frosted glass design, 10 themes (`DockTheme`), independent Dark/Light/Auto mode (`DockColorMode`), frosted blur intensity, smooth parabolic hover magnification, configurable dock padding and app margin/spacing, real OS app icons (`SHGetFileInfoW` on Windows, icon theme PNG loader on Linux with bounded 48-icon texture cache), Windows Taskbar pinned app sync (`User Pinned\TaskBar`), hover window previews (with live Windows thumbnails and quick close), right-click context menu (`Open / New Window`, `Focus Window`, `Pin / Unpin`, `Close Window`, `Force Close`), and grouped category Grid/List views in the All Apps launcher.
+- **Expanded Desktop Widgets (`src/ui/desktop_clock.rs`, `src/config.rs`, `src/controls.rs`, `src/platform/{wayland_layer,windows_overlay}.rs`, `src/ui/mod.rs`):** Added **Visualizer** (4 layouts: `BarsClassic`, `MirrorWave`, `OrbitalPulse`, `MinimalPill`), **Calendar** (4 layouts: `TodaySplit`, `MonthGrid`, `AgendaCompact`, `WeekStrip`), and interactive **Controls** (`ControlDeck`, `CompactToggles`, `SliderFocus`, `MinimalBar` sharing `ControlsHandle`) desktop widgets alongside **Clock & Date** (expanded to 8 layouts including `DateFocus`, `GlassBanner`, `VerticalBadge` + 6 `WidgetDateStyle` formats), unified across 10 `WidgetTheme` presets, frosted blur, and a `Remove widget border` toggle.
+- **Dedicated `Dock` & `Widgets` Settings Tabs (`src/ui/icons.rs`, `src/ui/settings.rs`):** Separated Dock and Desktop Widgets into dedicated Settings tabs on both Windows and Linux with `NEW` badges on all newly added options.
+
+### Fixed
+- **Update Checker HTTP 403 Rate-Limit Error (`src/updater.rs`):** Added a rate-limit-free `github.com/<owner>/<repo>/releases/latest` + `releases/expanded_assets/<tag>` fallback in both `check_latest_release` and `spawn_release_listener` when `api.github.com` returns HTTP 403/429 on Windows and Linux.
+- **Custom Idle Pill Responsiveness in Settings (`src/ui/settings.rs`):** Fixed layout overflow/clipping in `setting_row_inner`, the active `Custom pill modules` chip bar, and the module picker grid on narrow Settings windows across Windows and Linux.
+
+### Measured
+- `cargo test` (**148 passed, 0 failed**) and `cargo clippy --all-targets -- -D warnings` clean on Linux; Windows build/installer (`installer.nsi`) handled by `.github/workflows/release.yml` (`x86_64-w64-mingw32-gcc` and `makensis` not installed on this Linux host).
+- Linux release binary `12M` (`Liebert_Dynamic_Island-0.5.2-x86_64.AppImage` `5.6M`, `liebert-dynamic-island-linux-x86_64.tar.gz` `5.3M`, `liebert-dynamic-island-aur-0.5.2.tar.gz` `729 B`); Wayland overlay runtime measured at `Rss: 14,532 kB` (`Pss: 11,899 kB` — above `< 10 MB` target by ~1.9 MB PSS).
+
 ## [0.5.1] - 2026-12-06
 
 *(Carry-over release combining all unpublished v0.4.9/v0.5.0 fixes and features plus the Windows CI clippy fixes.)*

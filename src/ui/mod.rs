@@ -3404,7 +3404,7 @@ impl IslandApp {
             .input(|i| i.viewport().monitor_size)
             .unwrap_or_else(|| Vec2::new(platform::primary_monitor_logical_width(ppp), 900.0));
 
-        if self.config.desktop_clock_enabled {
+        if self.config.any_desktop_widget_enabled() {
             let sz = desktop_clock::estimate_desktop_clock_size(&self.config);
             let vp_id = egui::ViewportId::from_hash_of("liebert_desktop_clock");
             let builder = egui::ViewportBuilder::default()
@@ -3439,7 +3439,9 @@ impl IslandApp {
                     aux_config_dirty = true;
                 }
                 ui.ctx().request_repaint_after(Duration::from_millis(
-                    if cfg_ref.desktop_clock_show_seconds {
+                    if cfg_ref.widget_visualizer_enabled {
+                        33
+                    } else if cfg_ref.desktop_clock_show_seconds {
                         500
                     } else {
                         5000

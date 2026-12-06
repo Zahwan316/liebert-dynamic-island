@@ -1119,7 +1119,7 @@ impl NotificationServer {
     }
 
     fn get_server_information(&self) -> (&'static str, &'static str, &'static str, &'static str) {
-        ("liebert-dynamic-island", "Liebert", "0.5.1", "1.2")
+        ("liebert-dynamic-island", "Liebert", "0.5.2", "1.2")
     }
 }
 

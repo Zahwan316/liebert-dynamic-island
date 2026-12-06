@@ -75,6 +75,8 @@ impl NeutralRamp {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsTab {
     Appearance,
+    Dock,
+    Widgets,
     Lyrics,
     Features,
     Updates,
@@ -90,6 +92,8 @@ impl SettingsTab {
     pub fn label(self) -> &'static str {
         match self {
             Self::Appearance => "Display",
+            Self::Dock => "Dock",
+            Self::Widgets => "Widgets",
             Self::Lyrics => "Lyrics",
             Self::Features => "Features",
             Self::Updates => "Updates",
@@ -104,6 +108,8 @@ impl SettingsTab {
     pub fn subtitle(self) -> &'static str {
         match self {
             Self::Appearance => "Layout, theme presets, mascot, clock",
+            Self::Dock => "macOS-style app dock, themes, blur, magnification, pinned apps",
+            Self::Widgets => "Desktop Clock, Date, Visualizer, Calendar & Controls widgets",
             Self::Lyrics => "Media sync, karaoke styling, translation",
             Self::Features => "Notifications, fullscreen hiding, Discord, timer",
             Self::Updates => "GitHub release checks and automatic installs",
@@ -118,6 +124,8 @@ impl SettingsTab {
     pub fn icon(self) -> IconKind {
         match self {
             Self::Appearance => IconKind::Monitor,
+            Self::Dock => IconKind::Controls,
+            Self::Widgets => IconKind::Spark,
             Self::Lyrics => IconKind::MusicNote,
             Self::Features => IconKind::Sliders,
             Self::Updates => IconKind::ArrowDown,
@@ -129,9 +137,11 @@ impl SettingsTab {
         }
     }
 
-    pub fn all() -> [Self; 9] {
+    pub fn all() -> [Self; 11] {
         [
             Self::Appearance,
+            Self::Dock,
+            Self::Widgets,
             Self::Lyrics,
             Self::Features,
             Self::Updates,

@@ -107,15 +107,21 @@ pub enum DesktopClockLayout {
     SplitCard,
     Editorial,
     CompactPill,
+    DateFocus,
+    GlassBanner,
+    VerticalBadge,
 }
 
 impl DesktopClockLayout {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 8] = [
         Self::Minimal,
         Self::Stacked,
         Self::SplitCard,
         Self::Editorial,
         Self::CompactPill,
+        Self::DateFocus,
+        Self::GlassBanner,
+        Self::VerticalBadge,
     ];
 
     pub fn label(self) -> &'static str {
@@ -125,8 +131,240 @@ impl DesktopClockLayout {
             Self::SplitCard => "Split Card",
             Self::Editorial => "Editorial",
             Self::CompactPill => "Compact Pill",
+            Self::DateFocus => "Date Focus",
+            Self::GlassBanner => "Glass Banner",
+            Self::VerticalBadge => "Vertical Badge",
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum WidgetTheme {
+    #[default]
+    FrostedGlass,
+    Auto,
+    ObsidianMatte,
+    PorcelainLight,
+    MidnightIndigo,
+    EmeraldSlate,
+    AmberWarmth,
+    CyberGrid,
+    NordicIce,
+    RoseVelvet,
+}
+
+impl WidgetTheme {
+    pub const ALL: [Self; 10] = [
+        Self::FrostedGlass,
+        Self::Auto,
+        Self::ObsidianMatte,
+        Self::PorcelainLight,
+        Self::MidnightIndigo,
+        Self::EmeraldSlate,
+        Self::AmberWarmth,
+        Self::CyberGrid,
+        Self::NordicIce,
+        Self::RoseVelvet,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::FrostedGlass => "Frosted Glass",
+            Self::Auto => "Follow Island",
+            Self::ObsidianMatte => "Obsidian Matte",
+            Self::PorcelainLight => "Porcelain Light",
+            Self::MidnightIndigo => "Midnight Indigo",
+            Self::EmeraldSlate => "Emerald Slate",
+            Self::AmberWarmth => "Amber Warmth",
+            Self::CyberGrid => "Cyber Grid",
+            Self::NordicIce => "Nordic Ice",
+            Self::RoseVelvet => "Rose Velvet",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum WidgetDateStyle {
+    #[default]
+    FullDate,
+    ShortDayMonth,
+    NumericSlash,
+    IsoDate,
+    WeekdayOnly,
+    MonthDayBadge,
+}
+
+impl WidgetDateStyle {
+    pub const ALL: [Self; 6] = [
+        Self::FullDate,
+        Self::ShortDayMonth,
+        Self::NumericSlash,
+        Self::IsoDate,
+        Self::WeekdayOnly,
+        Self::MonthDayBadge,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::FullDate => "Full (Mon, Dec 06)",
+            Self::ShortDayMonth => "Short (06 Dec)",
+            Self::NumericSlash => "Numeric (06/12/2026)",
+            Self::IsoDate => "ISO (2026-12-06)",
+            Self::WeekdayOnly => "Weekday (Sunday)",
+            Self::MonthDayBadge => "Calendar Badge",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum WidgetVisualizerLayout {
+    #[default]
+    BarsClassic,
+    MirrorWave,
+    OrbitalPulse,
+    MinimalPill,
+}
+
+impl WidgetVisualizerLayout {
+    pub const ALL: [Self; 4] = [
+        Self::BarsClassic,
+        Self::MirrorWave,
+        Self::OrbitalPulse,
+        Self::MinimalPill,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::BarsClassic => "Classic Bars",
+            Self::MirrorWave => "Mirror Wave",
+            Self::OrbitalPulse => "Orbital Pulse",
+            Self::MinimalPill => "Minimal Pill",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum WidgetCalendarLayout {
+    #[default]
+    TodaySplit,
+    MonthGrid,
+    AgendaCompact,
+    WeekStrip,
+}
+
+impl WidgetCalendarLayout {
+    pub const ALL: [Self; 4] = [
+        Self::TodaySplit,
+        Self::MonthGrid,
+        Self::AgendaCompact,
+        Self::WeekStrip,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::TodaySplit => "Today Split",
+            Self::MonthGrid => "Month Grid",
+            Self::AgendaCompact => "Agenda List",
+            Self::WeekStrip => "Week Strip",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum WidgetControlsLayout {
+    #[default]
+    ControlDeck,
+    CompactToggles,
+    SliderFocus,
+    MinimalBar,
+}
+
+impl WidgetControlsLayout {
+    pub const ALL: [Self; 4] = [
+        Self::ControlDeck,
+        Self::CompactToggles,
+        Self::SliderFocus,
+        Self::MinimalBar,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ControlDeck => "Control Deck",
+            Self::CompactToggles => "Compact Toggles",
+            Self::SliderFocus => "Sliders & Media",
+            Self::MinimalBar => "Minimal Bar",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum DockTheme {
+    #[default]
+    MacOSGlass,
+    Auto,
+    MacOSSonoma,
+    MinimalMatte,
+    ObsidianSmoke,
+    NordicFrost,
+    RoseQuartz,
+    CyberNeon,
+    EmeraldMist,
+    WarmSand,
+}
+
+impl DockTheme {
+    pub const ALL: [Self; 10] = [
+        Self::MacOSGlass,
+        Self::Auto,
+        Self::MacOSSonoma,
+        Self::MinimalMatte,
+        Self::ObsidianSmoke,
+        Self::NordicFrost,
+        Self::RoseQuartz,
+        Self::CyberNeon,
+        Self::EmeraldMist,
+        Self::WarmSand,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::MacOSGlass => "macOS Glass",
+            Self::Auto => "Follow Island",
+            Self::MacOSSonoma => "macOS Sonoma",
+            Self::MinimalMatte => "Minimal Matte",
+            Self::ObsidianSmoke => "Obsidian Smoke",
+            Self::NordicFrost => "Nordic Frost",
+            Self::RoseQuartz => "Rose Quartz",
+            Self::CyberNeon => "Cyber Neon",
+            Self::EmeraldMist => "Emerald Mist",
+            Self::WarmSand => "Warm Sand",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum DockColorMode {
+    #[default]
+    Auto,
+    Dark,
+    Light,
+}
+
+impl DockColorMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Dark => "Dark",
+            Self::Light => "Light",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum DockAllAppsLayout {
+    #[default]
+    GroupedGrid,
+    GroupedList,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -440,8 +678,32 @@ pub struct Config {
     pub desktop_clock_show_seconds: bool,
     pub desktop_clock_show_background: bool,
     pub desktop_clock_locked: bool,
+    pub desktop_clock_date_style: WidgetDateStyle,
+    pub widget_theme: WidgetTheme,
+    pub widget_remove_border: bool,
+    pub widget_blur_enabled: bool,
+    pub widget_blur_strength: f32,
+    pub widget_visualizer_enabled: bool,
+    pub widget_visualizer_layout: WidgetVisualizerLayout,
+    pub widget_calendar_enabled: bool,
+    pub widget_calendar_layout: WidgetCalendarLayout,
+    pub widget_controls_enabled: bool,
+    pub widget_controls_layout: WidgetControlsLayout,
+    pub widget_stack_horizontal: bool,
+    pub widget_gap: f32,
     pub dock_enabled: bool,
     pub dock_icon_size: f32,
+    pub dock_theme: DockTheme,
+    pub dock_color_mode: DockColorMode,
+    pub dock_blur_enabled: bool,
+    pub dock_blur_strength: f32,
+    pub dock_animation_enabled: bool,
+    pub dock_magnification: f32,
+    pub dock_padding: f32,
+    pub dock_item_margin: f32,
+    pub dock_show_previews: bool,
+    pub dock_sync_windows_taskbar: bool,
+    pub dock_all_apps_layout: DockAllAppsLayout,
     pub dock_pinned_apps: Vec<DockPinnedApp>,
     pub clock_timezone: String,
     pub clock_24h: bool,
@@ -554,8 +816,32 @@ impl Default for Config {
             desktop_clock_show_seconds: false,
             desktop_clock_show_background: true,
             desktop_clock_locked: false,
+            desktop_clock_date_style: WidgetDateStyle::FullDate,
+            widget_theme: WidgetTheme::FrostedGlass,
+            widget_remove_border: false,
+            widget_blur_enabled: true,
+            widget_blur_strength: 0.75,
+            widget_visualizer_enabled: false,
+            widget_visualizer_layout: WidgetVisualizerLayout::BarsClassic,
+            widget_calendar_enabled: false,
+            widget_calendar_layout: WidgetCalendarLayout::TodaySplit,
+            widget_controls_enabled: false,
+            widget_controls_layout: WidgetControlsLayout::ControlDeck,
+            widget_stack_horizontal: false,
+            widget_gap: 10.0,
             dock_enabled: false,
-            dock_icon_size: 34.0,
+            dock_icon_size: 36.0,
+            dock_theme: DockTheme::MacOSGlass,
+            dock_color_mode: DockColorMode::Auto,
+            dock_blur_enabled: true,
+            dock_blur_strength: 0.78,
+            dock_animation_enabled: true,
+            dock_magnification: 1.28,
+            dock_padding: 12.0,
+            dock_item_margin: 7.0,
+            dock_show_previews: true,
+            dock_sync_windows_taskbar: true,
+            dock_all_apps_layout: DockAllAppsLayout::GroupedGrid,
             dock_pinned_apps: Vec::new(),
             clock_timezone: "Local".to_owned(),
             clock_24h: true,
@@ -1235,7 +1521,13 @@ impl Config {
         cfg.desktop_clock_scale = cfg.desktop_clock_scale.clamp(0.7, 1.8);
         cfg.desktop_clock_x = cfg.desktop_clock_x.clamp(0.0, 10000.0);
         cfg.desktop_clock_y = cfg.desktop_clock_y.clamp(0.0, 10000.0);
-        cfg.dock_icon_size = cfg.dock_icon_size.clamp(26.0, 48.0);
+        cfg.widget_blur_strength = cfg.widget_blur_strength.clamp(0.0, 1.0);
+        cfg.widget_gap = cfg.widget_gap.clamp(4.0, 24.0);
+        cfg.dock_icon_size = cfg.dock_icon_size.clamp(26.0, 52.0);
+        cfg.dock_blur_strength = cfg.dock_blur_strength.clamp(0.0, 1.0);
+        cfg.dock_magnification = cfg.dock_magnification.clamp(1.0, 1.5);
+        cfg.dock_padding = cfg.dock_padding.clamp(6.0, 24.0);
+        cfg.dock_item_margin = cfg.dock_item_margin.clamp(2.0, 18.0);
         cfg
     }
 
@@ -1248,6 +1540,13 @@ impl Config {
         }
         let encoded = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
         fs::write(path, encoded)
+    }
+
+    pub fn any_desktop_widget_enabled(&self) -> bool {
+        self.desktop_clock_enabled
+            || self.widget_visualizer_enabled
+            || self.widget_calendar_enabled
+            || self.widget_controls_enabled
     }
 
     pub fn matching_preset(&self) -> Option<&'static ThemePreset> {
