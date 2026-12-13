@@ -10,6 +10,24 @@ tags:
 
 ## 2026-12-13
 
+### Added (v0.6.2)
+- `src/config.rs`, `src/ui/desktop_clock.rs`, `src/ui/settings.rs`: Menambahkan opsi perataan teks lirik 3 mode (**Left**, **Center**, **Right** via `WidgetTextAlign` / `Lyric text align` `NEW`) pada Widget Lyric (Windows & Linux), terkait [[01 - Arsitektur & Spesifikasi]].
+- `src/dock.rs`, `src/ui/dock.rs`: Menambahkan pill filter kategori (`All`, `Web`, `Dev`, `Media`, `Sys`), quick shortcuts, jumlah aplikasi, aksi `PowerAction::Logout`, serta Power Menu foreground 11 opsi (`Shutdown`, `Restart`, `Sleep`, `Logout`, `Lock`, `Settings`, `Device Manager`, `Task Manager`, `File Explorer`, `Command Prompt`, `PowerShell`) di modal All Application.
+- `src/dock.rs`, `src/ui/dock.rs`: Menambahkan context menu pada background tray apps (`Open`, `Menu`, `Close`) di popup Tray (`^`) serta aksi gear Wifi/Sounds yang langsung membuka Settings OS native (Windows & Linux).
+- `src/ui/mod.rs`, `src/ui/icons.rs`, `src/ui/desktop_clock.rs`: Melengkapi 24 item LIDI Motion & Physics (`SystemOsdState` OSD morph + scroll-volume pada Idle pill, Dual-Activity Pomodoro+Music mini-pill, WebView Safe-Sync + top loading shimmer bar, Blur-Scale + staggered expanded transitions, Album Art play/pause `0.88x`–`1.0x` scale, Mascot notification alert bounce, Smooth Marquee song title, button press scale, 130ms hover color lerp, dan icon morphing) serta meredesain context menu klik kanan widget menjadi kartu floating spring+bounce tepat di posisi kursor.
+
+### Changed (v0.6.2)
+- `AGENTS.md`, `src/ui/settings.rs`: Menambahkan aturan §9 (`NEW` Badge & Lifecycle — badge `NEW` hanya aktif untuk opsi baru versi berjalan dan dimatikan di update berikutnya) dan membersihkan badge `NEW` versi sebelumnya (`0.6.0`/`0.6.1`).
+- `src/ui/dock.rs`: Meredesain tile ikon Dock dengan latar minimalis, memperjelas kontras hover pada context menu, serta merapikan layout Media Wing & modal All Application.
+
+### Fixed (v0.6.2)
+- `src/ui/desktop_clock.rs`: Memperbaiki misalignment center teks Widget Lyric (menggunakan `galley.rect` origin agar center/left/right presisi) dan jarak vertikal antar baris (`WordByWordPop` & semua layout lirik) agar tidak bertabrakan.
+- `src/dock.rs`, `src/ui/dock.rs`, `src/platform/linux.rs`, `src/platform/windows.rs`: Mempertahankan cache thumbnail window agar Overview tetap tampil saat aplikasi di-minimize, memperbaiki hit-test tombol close (`×`), memperbaiki auto-hide Dock dengan bounding box nyata (`bar`/`preview`/`menu`), mengunci posisi Y footer Power Menu All Apps menggunakan foreground `egui::Area`, menambahkan fallback rasterisasi `.svg` icon di Linux, memperbaiki deteksi `IsIconic` Windows, dan memperkuat deteksi aplikasi fullscreen (`SHQueryUserNotificationState` di Windows; Sway + X11 bounds di Linux).
+- `src/ui/desktop_clock.rs`, `Cargo.toml`: Memperbaiki ekstraksi warna Wallpaper di Windows (`TranscodedWallpaper` + fitur `bmp`) dan Linux (`hyprpaper`, `swww`, `xfconf-query`, `fehbg`, KDE, GNOME + URL-decode `file://`), serta mencegah color source `Wallpaper` tertimpa warna album musik.
+
+### Notes (RAM Budget v0.6.2)
+- Pengukuran live `--demo` di Linux (`WAYLAND_DISPLAY=wayland-1`) menunjukkan `VmRSS = 27,476 KB` (~26.8 MB). Target `< 10 MB` ([[AGENTS.md]] §7) belum tercapai karena alokasi shared memory EGL/Wayland, font Poppins, dan buffer `egui`/`SoftCanvas`; tetap dicatat sebagai utang teknis.
+
 ### Added (v0.6.1)
 - `src/config.rs`, `src/ui/desktop_clock.rs`: Menambahkan mode **Word by Word (Pop)** (`WidgetLyricLayout::WordByWordPop`) pada Widget Lyric serta memperbaiki perataan teks terbungkus (`LayoutJob` centered) dan memperlebar ukuran kartu lirik.
 - `src/ui/dock.rs`, `src/ui/mod.rs`: Menambahkan popup **Calendar & Activities** saat mengklik tanggal/jam di Dock, serta **Power & System Menu** tunggal pada modal All Application (`Shutdown`, `Restart`, `Sleep`, `Lock`, `Settings`, `Device Manager`, `Task Manager`, `Explorer/File Manager`, `Command Prompt/Terminal`, `PowerShell`) dengan tombol Power yang selalu tampil.

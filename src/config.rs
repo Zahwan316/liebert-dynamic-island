@@ -575,6 +575,26 @@ impl WidgetLyricLayout {
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum WidgetTextAlign {
+    Left,
+    #[default]
+    Center,
+    Right,
+}
+
+impl WidgetTextAlign {
+    pub const ALL: [Self; 3] = [Self::Left, Self::Center, Self::Right];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Left => "Left",
+            Self::Center => "Center",
+            Self::Right => "Right",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum WidgetColorSource {
     #[default]
     Settings,
@@ -966,6 +986,7 @@ pub struct Config {
     pub widget_controls_y: f32,
     pub widget_lyric_enabled: bool,
     pub widget_lyric_layout: WidgetLyricLayout,
+    pub widget_lyric_text_align: WidgetTextAlign,
     pub widget_lyric_scale: f32,
     pub widget_lyric_show_background: bool,
     pub widget_lyric_custom_bg_enabled: bool,
@@ -1153,6 +1174,7 @@ impl Default for Config {
             widget_controls_y: 64.0,
             widget_lyric_enabled: false,
             widget_lyric_layout: WidgetLyricLayout::KaraokeStage,
+            widget_lyric_text_align: WidgetTextAlign::Center,
             widget_lyric_scale: 1.0,
             widget_lyric_show_background: true,
             widget_lyric_custom_bg_enabled: false,
@@ -2112,6 +2134,15 @@ mod tests {
         assert_eq!(cfg.text_align, TextAlign::Left);
         assert_eq!(cfg.lyric_translate_lang, "id");
         assert_eq!(cfg.lyric_offset_ms, 0);
+        assert_eq!(cfg.widget_lyric_text_align, WidgetTextAlign::Center);
+    }
+
+    #[test]
+    fn widget_text_align_has_three_modes() {
+        assert_eq!(WidgetTextAlign::ALL.len(), 3);
+        assert_eq!(WidgetTextAlign::Left.label(), "Left");
+        assert_eq!(WidgetTextAlign::Center.label(), "Center");
+        assert_eq!(WidgetTextAlign::Right.label(), "Right");
     }
 
     #[test]

@@ -94,6 +94,7 @@ pub enum PowerAction {
     Shutdown,
     Restart,
     Sleep,
+    Logout,
     Lock,
     OsSettings,
     DeviceManager,
@@ -109,6 +110,7 @@ impl PowerAction {
             Self::Shutdown => "Shutdown",
             Self::Restart => "Restart",
             Self::Sleep => "Sleep",
+            Self::Logout => "Logout",
             Self::Lock => "Lock",
             Self::OsSettings => {
                 if cfg!(windows) {
@@ -138,7 +140,10 @@ impl PowerAction {
     }
 
     pub fn requires_confirm(self) -> bool {
-        matches!(self, Self::Shutdown | Self::Restart | Self::Sleep)
+        matches!(
+            self,
+            Self::Shutdown | Self::Restart | Self::Sleep | Self::Logout
+        )
     }
 }
 
@@ -832,6 +837,13 @@ pub fn execute_power_action(action: PowerAction) {
                     let _ = Command::new("loginctl").arg(arg).spawn();
                 }
             }
+            PowerAction::Logout => {
+                if let Ok(user) = std::env::var("USER") {
+                    let _ = Command::new("loginctl").args(["terminate-user", &user]).spawn();
+                } else {
+                    let _ = Command::new("gnome-session-quit").args(["--logout", "--no-prompt"]).spawn();
+                }
+            }
             PowerAction::Lock => {
                 if Command::new("loginctl").arg("lock-session").spawn().is_err() {
                     let _ = Command::new("xdg-screensaver").arg("lock").spawn();
@@ -897,6 +909,12 @@ pub fn execute_power_action(action: PowerAction) {
                     .creation_flags(CREATE_NO_WINDOW)
                     .spawn();
             }
+            PowerAction::Logout => {
+                let _ = Command::new("shutdown")
+                    .args(["/l"])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn();
+            }
             PowerAction::Lock => {
                 let _ = Command::new("rundll32.exe")
                     .args(["user32.dll,LockWorkStation"])
@@ -929,6 +947,161 @@ pub fn execute_power_action(action: PowerAction) {
     }
     #[cfg(not(any(windows, target_os = "linux")))]
     let _ = action;
+}
+
+/// Opens the OS Sound Settings directly (Windows `ms-settings:sound` or Linux audio settings).
+pub fn open_os_sound_settings() {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let _ = Command::new("cmd")
+            .args(["/C", "start", "", "ms-settings:sound"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        for (prog, args) in [
+            ("gnome-control-center", vec!["sound"]),
+            ("systemsettings", vec!["kcm_pulseaudio"]),
+            ("pavucontrol", vec![]),
+            ("xfce4-settings-manager", vec![]),
+        ] {
+            if Command::new(prog).args(&args).spawn().is_ok() {
+                return;
+            }
+        }
+    }
+}
+
+/// Opens the OS Wi-Fi Settings directly (Windows `ms-settings:network-wifi` or Linux network settings).
+pub fn open_os_wifi_settings() {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let _ = Command::new("cmd")
+            .args(["/C", "start", "", "ms-settings:network-wifi"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        for (prog, args) in [
+            ("gnome-control-center", vec!["wifi"]),
+            ("systemsettings", vec!["kcm_networkmanagement"]),
+            ("nm-connection-editor", vec![]),
+            ("xfce4-settings-manager", vec![]),
+        ] {
+            if Command::new(prog).args(&args).spawn().is_ok() {
+                return;
+            }
+        }
+    }
+}
+
+/// Activates or opens context action on a background tray app (`StatusNotifierItem` on Linux, window focus on Windows).
+pub fn activate_tray_app(wm_class: &str, exec: &str, secondary: bool) {
+    #[cfg(target_os = "linux")]
+    {
+        let target_id = wm_class.to_owned();
+        let handled = zbus::block_on(async {
+            let conn = zbus::Connection::session().await.ok()?;
+            let proxy = zbus::Proxy::new(
+                &conn,
+                "org.kde.StatusNotifierWatcher",
+                "/StatusNotifierWatcher",
+                "org.kde.StatusNotifierWatcher",
+            )
+            .await
+            .ok()?;
+            let items: Vec<String> = proxy
+                .get_property("RegisteredStatusNotifierItems")
+                .await
+                .ok()?;
+            for item in items {
+                let (dest, path) = if let Some((d, p)) = item.split_once('/') {
+                    (d.to_owned(), format!("/{p}"))
+                } else {
+                    (item.clone(), "/StatusNotifierItem".to_owned())
+                };
+                if let Ok(ip) = zbus::Proxy::new(
+                    &conn,
+                    dest.as_str(),
+                    path.as_str(),
+                    "org.kde.StatusNotifierItem",
+                )
+                .await
+                {
+                    let id: String = ip.get_property("Id").await.unwrap_or_default();
+                    let title: String = ip.get_property("Title").await.unwrap_or_default();
+                    if id.eq_ignore_ascii_case(&target_id) || title.eq_ignore_ascii_case(&target_id) {
+                        let method = if secondary {
+                            "SecondaryActivate"
+                        } else {
+                            "Activate"
+                        };
+                        let _ = ip.call::<_, _, ()>(method, &(0i32, 0i32)).await;
+                        return Some(true);
+                    }
+                }
+            }
+            None
+        })
+        .unwrap_or(false);
+        if handled {
+            return;
+        }
+    }
+    let _ = secondary;
+    if let Some(win) = list_running_apps().into_iter().find(|r| {
+        (!wm_class.is_empty() && r.wm_class.eq_ignore_ascii_case(wm_class))
+            || r.app_name.eq_ignore_ascii_case(wm_class)
+    }) {
+        focus_running_app(&win.id);
+    } else if !exec.is_empty() {
+        launch_app(exec);
+    }
+}
+
+/// Closes a background tray app (matching running windows or process by name).
+pub fn close_tray_app(wm_class: &str, name: &str) {
+    let needle_wc = wm_class.trim().to_ascii_lowercase();
+    let needle_nm = name.trim().to_ascii_lowercase();
+    let mut closed_any = false;
+    for r in list_running_apps() {
+        let m = (!needle_wc.is_empty() && r.wm_class.to_ascii_lowercase().contains(&needle_wc))
+            || (!needle_nm.is_empty() && r.app_name.to_ascii_lowercase().contains(&needle_nm));
+        if m {
+            close_running_app(&r.id);
+            closed_any = true;
+        }
+    }
+    if !closed_any {
+        #[cfg(target_os = "linux")]
+        {
+            if !needle_wc.is_empty() {
+                let _ = Command::new("pkill").args(["-f", &needle_wc]).spawn();
+            }
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            if !needle_wc.is_empty() {
+                let exe = if needle_wc.ends_with(".exe") {
+                    needle_wc
+                } else {
+                    format!("{needle_wc}.exe")
+                };
+                let _ = Command::new("taskkill")
+                    .args(["/IM", &exe])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn();
+            }
+        }
+    }
 }
 
 /// Lists background tray applications (StatusNotifierItem on Linux, background tray apps on Windows).
@@ -1610,9 +1783,14 @@ fn load_linux_icon_rgba(
             found_path = Some(p.to_path_buf());
             break;
         }
-        let lower = cand.to_ascii_lowercase();
+        let stripped = cand
+            .strip_suffix(".png")
+            .or_else(|| cand.strip_suffix(".svg"))
+            .or_else(|| cand.strip_suffix(".xpm"))
+            .unwrap_or(cand.as_str());
+        let lower = stripped.to_ascii_lowercase();
         let dashed = lower.replace(' ', "-");
-        let name_variants: Vec<&str> = [cand.as_str(), lower.as_str(), dashed.as_str()]
+        let name_variants: Vec<&str> = [stripped, lower.as_str(), dashed.as_str()]
             .into_iter()
             .filter(|s| !s.is_empty())
             .collect();
@@ -1662,13 +1840,55 @@ fn load_linux_icon_rgba(
         if found_path.is_some() {
             break;
         }
+        // Fallback: scalable SVG icon in icon themes (converted via rsvg-convert / magick / GdkPixbuf)
+        'svg_outer: for root in &search_roots {
+            for sub in ["scalable/apps", "apps/scalable", "symbolic/apps"] {
+                for name_try in &name_variants {
+                    let svg = root.join(sub).join(format!("{name_try}.svg"));
+                    if svg.is_file() {
+                        found_path = Some(svg);
+                        break 'svg_outer;
+                    }
+                }
+            }
+        }
+        if found_path.is_some() {
+            break;
+        }
     }
 
     let path = found_path?;
+    if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("svg")) {
+        return rasterize_svg_icon(&path);
+    }
     let img = image::open(&path).ok()?;
     let resized = img.resize_exact(32, 32, image::imageops::FilterType::Triangle);
     let rgba = resized.to_rgba8();
     Some((32, 32, rgba.into_raw()))
+}
+
+#[cfg(target_os = "linux")]
+fn rasterize_svg_icon(path: &Path) -> Option<(u32, u32, Vec<u8>)> {
+    if let Ok(out) = Command::new("rsvg-convert")
+        .args(["-w", "32", "-h", "32", "-f", "png"])
+        .arg(path)
+        .output()
+        && out.status.success()
+        && let Ok(img) = image::load_from_memory(&out.stdout)
+    {
+        return Some((32, 32, img.resize_exact(32, 32, image::imageops::FilterType::Triangle).to_rgba8().into_raw()));
+    }
+    if let Ok(out) = Command::new("magick")
+        .args(["-background", "none", "-resize", "32x32"])
+        .arg(path)
+        .arg("png:-")
+        .output()
+        && out.status.success()
+        && let Ok(img) = image::load_from_memory(&out.stdout)
+    {
+        return Some((32, 32, img.resize_exact(32, 32, image::imageops::FilterType::Triangle).to_rgba8().into_raw()));
+    }
+    None
 }
 
 #[cfg(target_os = "linux")]
@@ -1783,15 +2003,32 @@ fn capture_linux_preview_rgba(id: &str) -> Option<(u32, u32, Vec<u8>)> {
         let y1 = (dy + h).clamp(0, sh);
         let cw = (x1 - x0).max(0) as u16;
         let ch = (y1 - y0).max(0) as u16;
-        if cw < 16 || ch < 16 {
-            return None;
+        if cw >= 16
+            && ch >= 16
+            && let Ok(Ok(img)) = conn
+                .get_image(ImageFormat::Z_PIXMAP, screen.root, x0 as i16, y0 as i16, cw, ch, !0)
+                .map(|c| c.reply())
+            && let Some(res) = downsample_rgb_to_rgba(cw as u32, ch as u32, 4, true, &img.data)
+        {
+            return Some(res);
         }
-        let img = conn
-            .get_image(ImageFormat::Z_PIXMAP, screen.root, x0 as i16, y0 as i16, cw, ch, !0)
-            .ok()?
-            .reply()
-            .ok()?;
-        return downsample_rgb_to_rgba(cw as u32, ch as u32, 4, true, &img.data);
+        if let Ok(Ok(img)) = conn
+            .get_image(ImageFormat::Z_PIXMAP, win, 0, 0, w as u16, h as u16, !0)
+            .map(|c| c.reply())
+        {
+            return downsample_rgb_to_rgba(w as u32, h as u32, 4, true, &img.data);
+        }
+        return None;
+    }
+
+    if let Some(con_str) = id.strip_prefix("sway:")
+        && let Ok(con_id) = con_str.parse::<u64>()
+        && let Ok(out) = Command::new("swaymsg").args(["-t", "get_tree"]).output()
+        && out.status.success()
+        && let Ok(tree) = serde_json::from_slice::<serde_json::Value>(&out.stdout)
+        && let Some((rx, ry, rw, rh)) = find_sway_window_rect(&tree, con_id)
+    {
+        return capture_grim_region_rgba(rx, ry, rw, rh);
     }
 
     // Wayland Hyprland preview via grim on visible workspace windows
@@ -1863,6 +2100,29 @@ fn capture_linux_preview_rgba(id: &str) -> Option<(u32, u32, Vec<u8>)> {
         }
     }
 
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn find_sway_window_rect(node: &serde_json::Value, target_id: u64) -> Option<(i32, i32, i32, i32)> {
+    if node.get("id").and_then(|v| v.as_u64()) == Some(target_id)
+        && let Some(rect) = node.get("rect")
+    {
+        let x = rect.get("x").and_then(|v| v.as_i64())? as i32;
+        let y = rect.get("y").and_then(|v| v.as_i64())? as i32;
+        let w = rect.get("width").and_then(|v| v.as_i64())? as i32;
+        let h = rect.get("height").and_then(|v| v.as_i64())? as i32;
+        return Some((x, y, w, h));
+    }
+    for key in ["nodes", "floating_nodes"] {
+        if let Some(arr) = node.get(key).and_then(|v| v.as_array()) {
+            for child in arr {
+                if let Some(found) = find_sway_window_rect(child, target_id) {
+                    return Some(found);
+                }
+            }
+        }
+    }
     None
 }
 
@@ -2022,7 +2282,7 @@ fn list_windows_running_apps() -> Vec<DockRunningApp> {
             )
         };
         let is_iconic = unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(hwnd) }.as_bool();
-        if cloaked != 0 && !(cloaked == 2 && is_iconic) {
+        if cloaked != 0 && !is_iconic {
             return BOOL(1);
         }
         let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
@@ -2663,5 +2923,13 @@ NoDisplay=true
             focused: true,
         };
         assert!(matches_pinned(&pinned, &running));
+    }
+
+    #[test]
+    fn power_action_logout_requires_confirm_and_has_label() {
+        assert_eq!(PowerAction::Logout.label(), "Logout");
+        assert!(PowerAction::Logout.requires_confirm());
+        assert!(PowerAction::Shutdown.requires_confirm());
+        assert!(!PowerAction::Lock.requires_confirm());
     }
 }

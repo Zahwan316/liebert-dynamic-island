@@ -57,8 +57,10 @@ Root vault Obsidian proyek berada di `/docs` (`.obsidian/` tetap di `.gitignore`
 - **Wajib cek build GitHub Release sebelum memulai perintah baru:** Setiap kali menerima perintah/request baru dari pengguna, periksa terlebih dahulu status run terbaru `.github/workflows/release.yml` di GitHub Actions.
 - **Perbaiki dulu jika gagal:** Bila build/workflow GitHub Release terakhir mengalami error (`conclusion == "failure"`), investigasi log job yang gagal, perbaiki error tersebut terlebih dahulu, rilis ulang perbaikannya hingga CI hijau (`§6`), **baru** lanjutkan mengerjakan perintah/permintaan dari pengguna.
 
-## 9. Settings UI Convention — `NEW` Badge (User Preference)
+## 9. Settings UI Convention — `NEW` Badge & Lifecycle (User Preference)
 - **Setiap menambah settingan baru, wajib menambahkan badge `NEW` di sampingnya** pada `src/ui/settings.rs` menggunakan helper bersama (`setting_toggle_row_new`, `setting_row_new`, `setting_field_header_with_badge`, atau `paint_new_badge`), berbentuk pill borderless (`Stroke::NONE`) ber-kontras tinggi mengikuti `readable_accent`.
+- **Matikan badge `NEW` pada update versi berikutnya:** Badge `NEW` hanya boleh aktif untuk opsi yang baru ditambahkan pada **rilis versi saat ini**. Saat berpindah ke update/versi berikutnya, hapus badge `NEW` dari opsi versi sebelumnya (ubah kembali ke `setting_toggle_row` / `setting_row` / `setting_field_header`) agar pengguna tidak bingung.
+- **Hapus setting yang bertabrakan atau usang:** Bila fitur baru menggantikan atau bertabrakan dengan setting lama, hapus/bersihkan setting lama yang tidak berguna dari UI Settings.
 
 ## 10. Pre-Push & Pre-Release Test/Clippy Verification Gate (User Preference)
 - **Wajib cek & verifikasi test sebelum push/release ke GitHub:** Sebelum melakukan `git push` atau membuat tag release (`v*`), **wajib** menjalankan `cargo test` dan `cargo clippy --all-targets -- -D warnings` hingga seluruh test dan lint lolos tanpa error/warning.

@@ -1086,8 +1086,17 @@ pub fn detect_fullscreen_state() -> super::FullscreenState {
 
     let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32;
     let has_caption = (style & WS_CAPTION.0) == WS_CAPTION.0;
-    let (exclusive, windowed) =
+    let (mut exclusive, mut windowed) =
         classify_fullscreen_rects(win_rect, info.rcMonitor, info.rcWork, has_caption);
+    if !exclusive
+        && let Ok(quns) = unsafe { SHQueryUserNotificationState() }
+        && (quns == QUNS_RUNNING_D3D_FULL_SCREEN
+            || quns == QUNS_BUSY
+            || quns == QUNS_PRESENTATION_MODE)
+    {
+        exclusive = true;
+        windowed = true;
+    }
     let is_game = super::is_game_process(&app_name, &full_path, &title, exclusive, false);
     super::FullscreenState {
         exclusive,

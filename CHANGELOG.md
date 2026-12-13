@@ -5,6 +5,22 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.6.2] - 2026-12-13
+
+### Added
+- **Lyric Widget Alignment Options (`src/config.rs`, `src/ui/desktop_clock.rs`, `src/ui/settings.rs`):** Added 3 lyric text alignment options (`Left`, `Center`, `Right` via `WidgetTextAlign` / `Lyric text align` `NEW`), plus true `galley.rect` origin centering and non-overlapping dynamic spacing across all 5 Lyric widget layouts including `WordByWordPop`.
+- **Dock All Applications Categories, Shortcuts & Complete Power Menu (`src/dock.rs`, `src/ui/dock.rs`):** Added category filter pills (`All`, `Web`, `Dev`, `Media`, `Sys`), quick launcher shortcuts, app counters, `Logout` power action, and a unified 11-item foreground Power Menu (`Shutdown`, `Restart`, `Sleep`, `Logout`, `Lock`, `Settings`, `Device Manager`, `Task Manager`, `File Explorer`, `Command Prompt`, `PowerShell`).
+- **Dock Background Tray App Context Menu & OS Settings Actions (`src/dock.rs`, `src/ui/dock.rs`):** Right-clicking background tray apps inside Dock Tray (`^`) opens a context menu (`Open`, `Menu`, `Close`), and clicking the Wifi/Sounds settings gear opens native Windows (`ms-settings:*`) or Linux (`gnome-control-center` / `systemsettings` / `pavucontrol`) settings directly.
+- **LIDI Motion & Physics Polish (`src/ui/mod.rs`, `src/ui/icons.rs`, `src/ui/desktop_clock.rs`):** Added floating spring-bounce widget right-click context menu anchored at cursor with full per-widget settings, Dual-Activity Pomodoro + Music split mini-pill, Volume/Brightness System OSD Morph pill + Idle scroll-wheel volume control, WebView Safe-Sync + top loading shimmer bar, blur-scale & staggered expanded transitions, album art Play/Pause spring scale (`0.88x` / `1.0x`), mascot alert micro-bounce, smooth marquee song titles, button press micro-scale, 130ms hover surface color lerp, and Play/Mute icon morphing.
+
+### Changed
+- **Settings `NEW` Badge Lifecycle & Widget Menu Overhaul (`AGENTS.md`, `src/ui/settings.rs`, `src/ui/desktop_clock.rs`, `src/ui/dock.rs`):** Enforced per-release `NEW` badge lifecycle rules (`AGENTS.md §9`) stripping prior `0.6.0`/`0.6.1` badges and keeping `NEW` solely on `0.6.2` options; redesigned Dock app tiles with minimalist dark-surface badges, made Dock Media Wing & Overview cleaner with stronger context menu hover contrast.
+
+### Fixed
+- **Lyric Widget Centering & Word Overlap (`src/ui/desktop_clock.rs`):** Fixed off-center left-shifted lyric rendering by positioning galleys relative to `galley.rect.center()`/`left()`/`right()` rather than assuming `rect.left() == 0`, preventing line collisions and widening cards.
+- **Dock Overview Thumbnails, Minimized Previews, Auto-Hide & Fullscreen Detection (`src/dock.rs`, `src/ui/dock.rs`, `src/platform/linux.rs`, `src/platform/windows.rs`):** Retained per-window thumbnail caches across hover/minimize so previews stay visible even for minimized windows, fixed Overview `×` close hit-testing, restricted auto-hide pointer checks to real bar/popup/menu rects instead of the 256px canvas, locked All Apps footer Y coordinates when opening context/power popups, added `.svg` icon rasterization (`rsvg-convert`/`magick`) on Linux and `IsIconic` uncloaking on Windows, and strengthened fullscreen detection (`SHQueryUserNotificationState` on Windows; `swaymsg` + X11 screen-covering bounds on Linux).
+- **Wallpaper Widget Color Extraction (`src/ui/desktop_clock.rs`, `Cargo.toml`):** Added `TranscodedWallpaper` + `.bmp` decoding on Windows and URL-decoded `file://` URIs plus `hyprpaper`, `swww`, `xfconf-query`, `fehbg`, KDE, and GNOME wallpaper lookup on Linux, ensuring Wallpaper color mode is not overridden by playing media accent colors.
+
 ## [0.6.1] - 2026-12-13
 
 ### Added

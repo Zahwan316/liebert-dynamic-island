@@ -674,6 +674,24 @@ fn detect_x11_fullscreen_state() -> super::FullscreenState {
         exclusive = vals.contains(&fs_atom.atom);
         windowed = exclusive || (vals.contains(&mh_atom.atom) && vals.contains(&mv_atom.atom));
     }
+    if !exclusive
+        && let Some(geom) = conn.get_geometry(win).ok().and_then(|c| c.reply().ok())
+        && let Some(tr) = conn
+            .translate_coordinates(win, screen.root, 0, 0)
+            .ok()
+            .and_then(|c| c.reply().ok())
+    {
+        let sw = screen.width_in_pixels as i32;
+        let sh = screen.height_in_pixels as i32;
+        if tr.dst_x as i32 <= 4
+            && tr.dst_y as i32 <= 4
+            && (geom.width as i32) >= sw - 4
+            && (geom.height as i32) >= sh - 4
+        {
+            exclusive = true;
+            windowed = true;
+        }
+    }
 
     let cmdline = pid.map(proc_cmdline_for_pid).unwrap_or_default();
     let is_game = super::is_game_process(&app_name, &cmdline, &title, exclusive, false);
@@ -697,7 +715,10 @@ pub fn detect_fullscreen_state() -> super::FullscreenState {
             .get("title")
             .and_then(|v| v.as_str())
             .unwrap_or_default();
-        if title == crate::ui::WINDOW_TITLE {
+        if matches!(
+            title,
+            crate::ui::WINDOW_TITLE | "Liebert Dock" | "Liebert All Apps" | crate::ui::SETTINGS_WINDOW_TITLE
+        ) {
             return super::FullscreenState::default();
         }
         let fs_mode = win.get("fullscreen").and_then(|v| v.as_i64()).unwrap_or(0);
@@ -736,7 +757,64 @@ pub fn detect_fullscreen_state() -> super::FullscreenState {
             x11_window_id,
         };
     }
+    if std::env::var_os("SWAYSOCK").is_some()
+        && let Ok(out) = std::process::Command::new("swaymsg")
+            .args(["-t", "get_tree"])
+            .output()
+        && out.status.success()
+        && let Ok(tree) = serde_json::from_slice::<serde_json::Value>(&out.stdout)
+        && let Some(fs_state) = find_sway_focused_fullscreen(&tree)
+    {
+        return fs_state;
+    }
     detect_x11_fullscreen_state()
+}
+
+fn find_sway_focused_fullscreen(node: &serde_json::Value) -> Option<super::FullscreenState> {
+    if node.get("focused").and_then(|v| v.as_bool()) == Some(true) {
+        let fs_mode = node
+            .get("fullscreen_mode")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        let exclusive = fs_mode != 0;
+        let app_name = node
+            .get("app_id")
+            .and_then(|v| v.as_str())
+            .or_else(|| {
+                node.get("window_properties")
+                    .and_then(|w| w.get("class"))
+                    .and_then(|v| v.as_str())
+            })
+            .unwrap_or("")
+            .trim()
+            .to_owned();
+        let title = node.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        let pid = node
+            .get("pid")
+            .and_then(|v| v.as_u64())
+            .and_then(|v| u32::try_from(v).ok());
+        let cmdline = pid.map(proc_cmdline_for_pid).unwrap_or_default();
+        let is_game = super::is_game_process(&app_name, &cmdline, title, exclusive, false);
+        return Some(super::FullscreenState {
+            exclusive,
+            windowed: exclusive,
+            app_name,
+            pid,
+            is_game,
+            xwayland: node.get("window").is_some(),
+            x11_window_id: node.get("window").and_then(|v| v.as_u64()).map(|n| n as u32),
+        });
+    }
+    for key in ["nodes", "floating_nodes"] {
+        if let Some(arr) = node.get(key).and_then(|v| v.as_array()) {
+            for child in arr {
+                if let Some(found) = find_sway_focused_fullscreen(child) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+    None
 }
 
 pub fn is_foreground_fullscreen() -> bool {
@@ -1119,7 +1197,7 @@ impl NotificationServer {
     }
 
     fn get_server_information(&self) -> (&'static str, &'static str, &'static str, &'static str) {
-        ("liebert-dynamic-island", "Liebert", "0.6.1", "1.2")
+        ("liebert-dynamic-island", "Liebert", "0.6.2", "1.2")
     }
 }
 

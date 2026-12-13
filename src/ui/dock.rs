@@ -147,8 +147,10 @@ pub struct DockRuntimeState {
     pub media_cover_scale: f32,
     pub media_cover_vel: f32,
     pub all_apps_ctx_menu: Option<AllAppsContextMenu>,
+    pub all_apps_category: Option<String>,
     pub power_menu_open: bool,
     pub tray_bg_apps: Option<(Instant, Vec<DockAppEntry>)>,
+    pub tray_ctx_app: Option<DockAppEntry>,
     pub auto_hide_reveal: f32,
     pub auto_hide_leave_since: Option<Instant>,
     pub context_menu: Option<DockContextMenu>,
@@ -156,7 +158,7 @@ pub struct DockRuntimeState {
     pub ctx_menu_anim: f32,
     pub taskbar_synced: bool,
     icon_cache: HashMap<String, Option<egui::TextureHandle>>,
-    preview_cache: Option<(String, Instant, egui::TextureHandle)>,
+    window_thumbs: HashMap<String, (Instant, egui::TextureHandle)>,
     media_cover_cache: Option<(String, egui::TextureHandle)>,
     cached_groups_key: Option<(String, DockAllAppsGrouping, usize)>,
     cached_groups: Vec<(String, Vec<usize>)>,
@@ -201,8 +203,9 @@ impl DockRuntimeState {
     pub fn free_popup_cache(&mut self) {
         self.installed_apps = None;
         self.app_search.clear();
+        self.all_apps_category = None;
+        self.power_menu_open = false;
         self.confirm_power = None;
-        self.preview_cache = None;
         self.last_preview_rect = None;
         self.cached_groups_key = None;
         self.cached_groups.clear();
@@ -210,7 +213,7 @@ impl DockRuntimeState {
 
     pub fn clear_icon_cache(&mut self) {
         self.icon_cache.clear();
-        self.preview_cache = None;
+        self.window_thumbs.clear();
         self.media_cover_cache = None;
     }
 
@@ -255,18 +258,27 @@ impl DockRuntimeState {
         window_id: &str,
     ) -> Option<egui::TextureId> {
         let now = Instant::now();
-        if let Some((cached_id, ts, tex)) = &self.preview_cache
-            && cached_id == window_id
-            && now.duration_since(*ts) < Duration::from_millis(650)
+        if let Some((ts, tex)) = self.window_thumbs.get(window_id)
+            && now.duration_since(*ts) < Duration::from_millis(900)
         {
             return Some(tex.id());
         }
-        let (w, h, rgba) = capture_window_preview_rgba(window_id)?;
-        let img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
-        let tex = ctx.load_texture("dock_win_preview", img, egui::TextureOptions::LINEAR);
-        let id = tex.id();
-        self.preview_cache = Some((window_id.to_owned(), now, tex));
-        Some(id)
+        if let Some((w, h, rgba)) = capture_window_preview_rgba(window_id) {
+            if self.window_thumbs.len() >= 24 {
+                self.window_thumbs.clear();
+            }
+            let img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+            let tex = ctx.load_texture(
+                format!("dock_win_prev_{window_id}"),
+                img,
+                egui::TextureOptions::LINEAR,
+            );
+            let id = tex.id();
+            self.window_thumbs.insert(window_id.to_owned(), (now, tex));
+            return Some(id);
+        }
+        // Keep last captured thumbnail when a window is minimized so overview remains visible!
+        self.window_thumbs.get(window_id).map(|(_, tex)| tex.id())
     }
 }
 
@@ -820,13 +832,40 @@ pub fn render_dock_bar(
 
     let pal = DockPalette::resolve(config);
     let canvas = ui.max_rect();
-    let pointer_inside = ui.rect_contains_pointer(canvas.expand(6.0));
+    let hidden_catch_rect = match config.dock_position {
+        DockPosition::Bottom => Rect::from_center_size(
+            Pos2::new(canvas.center().x, canvas.bottom() - 6.0),
+            Vec2::new(196.0, 14.0),
+        ),
+        DockPosition::Left => Rect::from_center_size(
+            Pos2::new(canvas.left() + 6.0, canvas.center().y),
+            Vec2::new(14.0, 196.0),
+        ),
+        DockPosition::Right => Rect::from_center_size(
+            Pos2::new(canvas.right() - 6.0, canvas.center().y),
+            Vec2::new(14.0, 196.0),
+        ),
+    };
+    let pointer_inside = if config.dock_auto_hide && state.auto_hide_reveal < 0.08 {
+        ui.rect_contains_pointer(hidden_catch_rect.expand(4.0))
+    } else {
+        state
+            .last_bar_rect
+            .is_some_and(|r| ui.rect_contains_pointer(r.expand(6.0)))
+            || state
+                .last_preview_rect
+                .is_some_and(|r| ui.rect_contains_pointer(r.expand(8.0)))
+            || state
+                .last_menu_rect
+                .is_some_and(|r| ui.rect_contains_pointer(r.expand(6.0)))
+    };
     let now = Instant::now();
     let want_shown = !config.dock_auto_hide
         || pointer_inside
         || state.all_apps_open
         || state.context_menu.is_some()
-        || state.dock_menu_open;
+        || state.dock_menu_open
+        || state.tray_popup.is_some();
 
     let keep_shown = if want_shown {
         state.auto_hide_leave_since = None;
@@ -1856,7 +1895,6 @@ pub fn render_dock_bar(
                 state.hovered_slot = None;
                 state.last_preview_slot = None;
                 state.hover_leave_since = None;
-                state.preview_cache = None;
                 state.last_preview_rect = None;
             }
         }
@@ -2159,7 +2197,6 @@ pub fn render_dock_bar(
         );
         let inner = pop_rect.shrink(12.0);
         let mut close_tray = false;
-        let mut open_settings_from_popup = false;
         ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
             ui.set_clip_rect(inner);
             let snap = read_shared_snapshot();
@@ -2282,12 +2319,42 @@ pub fn render_dock_bar(
                                 None,
                                 resp.hovered(),
                             );
-                            if resp.clicked() && !app.exec.is_empty() {
-                                action.launch_exec = Some(app.exec.clone());
+                            if resp.clicked() {
+                                crate::dock::activate_tray_app(&app.wm_class, &app.exec, false);
                                 close_tray = true;
+                            }
+                            if resp.secondary_clicked() {
+                                state.tray_ctx_app = Some(app.clone());
                             }
                         }
                     });
+                    if let Some(tapp) = state.tray_ctx_app.clone() {
+                        ui.add_space(4.0);
+                        ui.painter().line_segment(
+                            [Pos2::new(inner.left(), ui.cursor().top()), Pos2::new(inner.right(), ui.cursor().top())],
+                            Stroke::new(1.0, fade(pal.inner_border)),
+                        );
+                        ui.add_space(3.0);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(&tapp.name).size(9.8).strong().color(fade(pal.text)));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.small_button("Close").clicked() {
+                                    crate::dock::close_tray_app(&tapp.wm_class, &tapp.name);
+                                    state.tray_bg_apps = None;
+                                    state.tray_ctx_app = None;
+                                }
+                                if ui.small_button("Menu").clicked() {
+                                    crate::dock::activate_tray_app(&tapp.wm_class, &tapp.exec, true);
+                                    state.tray_ctx_app = None;
+                                }
+                                if ui.small_button("Open").clicked() {
+                                    crate::dock::activate_tray_app(&tapp.wm_class, &tapp.exec, false);
+                                    state.tray_ctx_app = None;
+                                    close_tray = true;
+                                }
+                            });
+                        });
+                    }
                 }
                 DockTrayPopupKind::Calendar => {
                     use chrono::Datelike as _;
@@ -2399,7 +2466,8 @@ pub fn render_dock_bar(
                             }
                             paint_icon(ui.painter(), sr.shrink(4.0), IconKind::Settings, fade(pal.muted));
                             if sresp.clicked() {
-                                open_settings_from_popup = true;
+                                crate::dock::open_os_wifi_settings();
+                                close_tray = true;
                             }
                         });
                     });
@@ -2466,7 +2534,8 @@ pub fn render_dock_bar(
                             }
                             paint_icon(ui.painter(), sr.shrink(4.0), IconKind::Settings, fade(pal.muted));
                             if sresp.clicked() {
-                                open_settings_from_popup = true;
+                                crate::dock::open_os_sound_settings();
+                                close_tray = true;
                             }
                         });
                     });
@@ -2529,10 +2598,6 @@ pub fn render_dock_bar(
                 }
             }
         });
-        if open_settings_from_popup {
-            action.open_settings = true;
-            close_tray = true;
-        }
         if ui.input(|i| i.pointer.any_click())
             && !ui.rect_contains_pointer(pop_rect)
             && !bar_hovered
@@ -2541,6 +2606,7 @@ pub fn render_dock_bar(
         }
         if close_tray {
             state.tray_popup = None;
+            state.tray_ctx_app = None;
         }
     }
 
@@ -2687,16 +2753,20 @@ pub fn render_dock_bar(
                     pal.muted
                 },
             );
-            if close_resp.clicked() {
+            let close_hit = close_resp.clicked()
+                || (ui.input(|i| i.pointer.primary_clicked())
+                    && ui.rect_contains_pointer(close_btn_rect.expand(4.0)));
+            if close_hit {
                 close_running_app(&win.id);
+                state.window_thumbs.remove(&win.id);
                 state.last_running_refresh = None;
+                state.hovered_slot = None;
+                state.last_preview_slot = None;
             } else if wresp.clicked() {
                 action.focus_window = Some(win.id.clone());
             }
 
-            if wi == 0
-                && let Some(thumb_id) = state.get_or_capture_preview(ui.ctx(), &win.id)
-            {
+            if let Some(thumb_id) = state.get_or_capture_preview(ui.ctx(), &win.id) {
                 ui.painter().image(
                     thumb_id,
                     thumb_rect.shrink(2.0),
@@ -2705,15 +2775,42 @@ pub fn render_dock_bar(
                 );
             } else {
                 let card_bg = if pal.is_light {
-                    Color32::from_rgba_unmultiplied(20, 24, 34, 16)
+                    Color32::from_rgba_unmultiplied(20, 24, 34, 14)
                 } else {
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 14)
+                    Color32::from_rgb(16, 16, 20)
                 };
+                let mock_rect = thumb_rect.shrink(2.0);
                 ui.painter()
-                    .rect_filled(thumb_rect.shrink(2.0), CornerRadius::same(7), card_bg);
-                let icon_prev_rect = Rect::from_min_size(
-                    Pos2::new(thumb_rect.left() + 8.0, thumb_rect.top() + 8.0),
-                    Vec2::splat(24.0),
+                    .rect_filled(mock_rect, CornerRadius::same(8), card_bg);
+                ui.painter().rect_stroke(
+                    mock_rect,
+                    CornerRadius::same(8),
+                    Stroke::new(1.0, pal.inner_border),
+                    egui::StrokeKind::Inside,
+                );
+                let bar_h = 14.0;
+                ui.painter().rect_filled(
+                    Rect::from_min_size(mock_rect.min, Vec2::new(mock_rect.width(), bar_h)),
+                    CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 },
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 10),
+                );
+                for (di, dc) in [
+                    Color32::from_rgb(236, 102, 108),
+                    Color32::from_rgb(236, 184, 86),
+                    Color32::from_rgb(96, 204, 132),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    ui.painter().circle_filled(
+                        Pos2::new(mock_rect.left() + 9.0 + (di as f32) * 8.0, mock_rect.top() + 7.0),
+                        2.3,
+                        dc,
+                    );
+                }
+                let icon_prev_rect = Rect::from_center_size(
+                    Pos2::new(mock_rect.center().x, mock_rect.center().y - 3.0),
+                    Vec2::splat(26.0),
                 );
                 let tex_id = state.get_or_load_icon(
                     ui.ctx(),
@@ -2730,34 +2827,10 @@ pub fn render_dock_bar(
                     win.focused.then_some(pal.accent),
                     false,
                 );
-                // Rich Window Overview Info (App name, class, PID, status)
-                let app_short: String = win.app_name.chars().take(18).collect();
+                let status_txt = if win.focused { "Active · Click to Focus" } else { "Click to Restore" };
                 ui.painter().text(
-                    Pos2::new(icon_prev_rect.right() + 8.0, icon_prev_rect.top() + 6.0),
-                    Align2::LEFT_CENTER,
-                    app_short,
-                    FontId::proportional(11.0),
-                    pal.text,
-                );
-                ui.painter().text(
-                    Pos2::new(icon_prev_rect.right() + 8.0, icon_prev_rect.top() + 19.0),
-                    Align2::LEFT_CENTER,
-                    format!("PID {}", win.pid),
-                    FontId::monospace(9.0),
-                    pal.muted,
-                );
-                let full_title_short: String = win.title.chars().take(24).collect();
-                ui.painter().text(
-                    Pos2::new(thumb_rect.left() + 8.0, thumb_rect.center().y + 10.0),
-                    Align2::LEFT_CENTER,
-                    full_title_short,
-                    FontId::proportional(9.5),
-                    pal.muted,
-                );
-                let status_txt = if win.focused { "● Active · Click to Focus" } else { "○ Running · Click to Focus" };
-                ui.painter().text(
-                    Pos2::new(thumb_rect.left() + 8.0, thumb_rect.bottom() - 10.0),
-                    Align2::LEFT_CENTER,
+                    Pos2::new(mock_rect.center().x, mock_rect.bottom() - 10.0),
+                    Align2::CENTER_CENTER,
                     status_txt,
                     FontId::proportional(8.8),
                     if win.focused { pal.accent } else { pal.muted },
@@ -2869,12 +2942,12 @@ fn render_dock_media_wing(
     let eff_pos_ms = media.effective_position_ms();
 
     let bg = if pal.is_light {
-        Color32::from_rgba_unmultiplied(20, 24, 34, 10)
+        Color32::from_rgba_unmultiplied(20, 24, 34, 6)
     } else {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 10)
+        Color32::from_rgba_unmultiplied(255, 255, 255, 5)
     };
     ui.painter().rect_filled(rect, CornerRadius::same(10), bg);
-    let inner = rect.shrink2(Vec2::new(6.0, 4.0));
+    let inner = rect.shrink2(Vec2::new(6.0, 3.0));
 
     // Album cover on left with play/pause spring scale (0.88x paused -> 1.0x playing)
     let target_cover_scale = if media.playing || !media.active { 1.0 } else { 0.88 };
@@ -3087,8 +3160,14 @@ fn dock_menu_item_with_icon(
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 24.0), Sense::click());
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
     if resp.hovered() {
+        let strong_hover = Color32::from_rgba_unmultiplied(
+            hover_bg.r().max(64),
+            hover_bg.g().max(64),
+            hover_bg.b().max(72),
+            hover_bg.a().max(115),
+        );
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(6), hover_bg);
+            .rect_filled(rect, CornerRadius::same(7), strong_hover);
     }
     paint_icon(
         ui.painter(),
@@ -3215,15 +3294,71 @@ pub fn render_all_apps_popup(
         }
         let enter_launch = ui.input(|i| i.key_pressed(egui::Key::Enter))
             && !state.app_search.trim().is_empty();
-        ui.add_space(6.0);
+        ui.add_space(5.0);
+
+        // Quick Category Filter Pills + System Quick Shortcuts
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (cat_val, cat_lbl) in [
+                (None, "All"),
+                (Some("Internet"), "Web"),
+                (Some("Development"), "Dev"),
+                (Some("Media"), "Media"),
+                (Some("System"), "Sys"),
+            ] {
+                let active = state.all_apps_category.as_deref() == cat_val;
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new(cat_lbl)
+                                .size(9.5)
+                                .color(if active { Color32::from_rgb(16, 18, 24) } else { pal.muted }),
+                        )
+                        .fill(if active { pal.accent } else { tint(16) })
+                        .corner_radius(CornerRadius::same(7))
+                        .min_size(Vec2::new(34.0, 20.0)),
+                    )
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    state.all_apps_category = cat_val.map(str::to_owned);
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for (act, ic, tip) in [
+                    (PowerAction::OsSettings, IconKind::Settings, "System Settings"),
+                    (PowerAction::CommandPrompt, IconKind::Monitor, "Terminal"),
+                    (PowerAction::FileExplorer, IconKind::Disk, "Files"),
+                ] {
+                    let (r, resp) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::click());
+                    let resp = resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tip);
+                    if resp.hovered() {
+                        ui.painter().rect_filled(r, CornerRadius::same(6), tint(24));
+                    }
+                    paint_icon(ui.painter(), r.shrink(4.0), ic, pal.muted);
+                    if resp.clicked() {
+                        action.power_action = Some(act);
+                        action.toggle_all_apps = true;
+                    }
+                }
+            });
+        });
+        ui.add_space(5.0);
 
         let query = state.app_search.trim().to_ascii_lowercase();
-        let footer_h = if state.confirm_power.is_some() {
-            82.0
+        let cat_filter = state.all_apps_category.clone();
+        let footer_reserved_h = if state.confirm_power.is_some() {
+            78.0
         } else {
-            50.0
+            48.0
         };
-        let list_h = (ui.available_height() - footer_h).max(100.0);
+        let list_top = ui.cursor().top();
+        let list_rect = Rect::from_min_max(
+            Pos2::new(inner.left(), list_top),
+            Pos2::new(inner.right(), (inner.bottom() - footer_reserved_h).max(list_top + 80.0)),
+        );
+        let list_h = list_rect.height();
 
         let mut pin_toggle: Option<DockPinnedApp> = None;
         let mut new_ctx_menu: Option<AllAppsContextMenu> = None;
@@ -3240,12 +3375,15 @@ pub fn render_all_apps_popup(
         } = state;
         let apps_slice: &[DockAppEntry] = installed_apps.as_deref().unwrap_or(&[]);
         let key_now = (
-            query.clone(),
+            format!("{query}|{}", cat_filter.as_deref().unwrap_or("")),
             config.dock_all_apps_grouping,
             apps_slice.len(),
         );
         if cached_groups_key.as_ref() != Some(&key_now) {
             cached_groups.clear();
+            let cat_ok = |a: &DockAppEntry| {
+                cat_filter.as_deref().is_none_or(|c| a.category == c)
+            };
             match config.dock_all_apps_grouping {
                 DockAllAppsGrouping::ByCategory => {
                     const CAT_ORDER: [&str; 7] = [
@@ -3262,7 +3400,9 @@ pub fn render_all_apps_popup(
                             .iter()
                             .enumerate()
                             .filter_map(|(i, a)| {
-                                (a.category == cat && crate::dock::app_search_matches(a, &query))
+                                (a.category == cat
+                                    && cat_ok(a)
+                                    && crate::dock::app_search_matches(a, &query))
                                 .then_some(i)
                             })
                             .collect();
@@ -3274,7 +3414,7 @@ pub fn render_all_apps_popup(
                 DockAllAppsGrouping::Alphabetical => {
                     let mut by_letter: Vec<(char, Vec<usize>)> = Vec::new();
                     for (i, app) in apps_slice.iter().enumerate() {
-                        if !crate::dock::app_search_matches(app, &query) {
+                        if !cat_ok(app) || !crate::dock::app_search_matches(app, &query) {
                             continue;
                         }
                         let ch = app
@@ -3302,11 +3442,13 @@ pub fn render_all_apps_popup(
 
         let mut load_state = (4usize, false);
 
-        egui::ScrollArea::vertical()
-            .id_salt("dock_all_apps_scroll")
-            .max_height(list_h)
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(list_rect), |ui| {
+            ui.set_clip_rect(list_rect);
+            egui::ScrollArea::vertical()
+                .id_salt("dock_all_apps_scroll")
+                .max_height(list_h)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
                 let mut total_shown = 0usize;
                 for (group_title, group) in cached_groups.iter() {
                     total_shown += group.len();
@@ -3533,6 +3675,7 @@ pub fn render_all_apps_popup(
                     });
                 }
             });
+        });
         if enter_launch
             && let Some((_, items)) = cached_groups.first()
             && let Some(&first_idx) = items.first()
@@ -3550,52 +3693,58 @@ pub fn render_all_apps_popup(
             let mx = ctx_menu.pos.x.clamp(inner.left() + 4.0, (inner.right() - menu_w - 4.0).max(inner.left() + 4.0));
             let my = ctx_menu.pos.y.clamp(inner.top() + 4.0, (inner.bottom() - menu_h - 4.0).max(inner.top() + 4.0));
             let menu_rect = Rect::from_min_size(Pos2::new(mx, my), Vec2::new(menu_w, menu_h));
-            ui.painter().rect_filled(menu_rect, CornerRadius::same(12), pal.popup_fill);
-            ui.painter().rect_stroke(
-                menu_rect,
-                CornerRadius::same(12),
-                Stroke::new(1.0, pal.inner_border),
-                egui::StrokeKind::Inside,
-            );
             let mut close_ctx = false;
-            let minner = menu_rect.shrink(6.0);
-            ui.scope_builder(egui::UiBuilder::new().max_rect(minner), |ui| {
-                ui.set_clip_rect(minner);
-                ui.spacing_mut().item_spacing.y = 2.0;
-                if dock_menu_item_with_icon(ui, IconKind::Play, "Open / Run", pal.text, pal.glass_sheen) {
-                    action.launch_exec = Some(ctx_menu.app.exec.clone());
-                    action.toggle_all_apps = true;
-                    close_ctx = true;
-                }
-                if dock_menu_item_with_icon(ui, IconKind::Star, "Run as Administrator", pal.accent, pal.glass_sheen) {
-                    action.launch_as_admin = Some(ctx_menu.app.exec.clone());
-                    action.toggle_all_apps = true;
-                    close_ctx = true;
-                }
-                let is_pinned = config.dock_pinned_apps.iter().any(|p| {
-                    p.name.eq_ignore_ascii_case(&ctx_menu.app.name)
-                        || (!p.wm_class.is_empty() && p.wm_class.eq_ignore_ascii_case(&ctx_menu.app.wm_class))
-                });
-                if dock_menu_item_with_icon(
-                    ui,
-                    IconKind::Star,
-                    if is_pinned { "Unpin from Dock" } else { "Pin to Dock" },
-                    pal.text,
-                    pal.glass_sheen,
-                ) {
-                    pin_toggle = Some(DockPinnedApp {
-                        name: ctx_menu.app.name.clone(),
-                        exec: ctx_menu.app.exec.clone(),
-                        icon_name: ctx_menu.app.icon_name.clone(),
-                        wm_class: ctx_menu.app.wm_class.clone(),
+            egui::Area::new(ui.scope_id().with("dock_all_apps_ctx_area"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(menu_rect.min)
+                .show(ui.ctx(), |ui| {
+                    let frame_rect = Rect::from_min_size(menu_rect.min, Vec2::new(menu_w, menu_h));
+                    ui.painter().rect_filled(frame_rect, CornerRadius::same(12), pal.popup_fill);
+                    ui.painter().rect_stroke(
+                        frame_rect,
+                        CornerRadius::same(12),
+                        Stroke::new(1.0, pal.inner_border),
+                        egui::StrokeKind::Inside,
+                    );
+                    let minner = frame_rect.shrink(6.0);
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(minner), |ui| {
+                        ui.set_clip_rect(minner);
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        if dock_menu_item_with_icon(ui, IconKind::Play, "Open / Run", pal.text, pal.glass_sheen) {
+                            action.launch_exec = Some(ctx_menu.app.exec.clone());
+                            action.toggle_all_apps = true;
+                            close_ctx = true;
+                        }
+                        if dock_menu_item_with_icon(ui, IconKind::Star, "Run as Administrator", pal.accent, pal.glass_sheen) {
+                            action.launch_as_admin = Some(ctx_menu.app.exec.clone());
+                            action.toggle_all_apps = true;
+                            close_ctx = true;
+                        }
+                        let is_pinned = config.dock_pinned_apps.iter().any(|p| {
+                            p.name.eq_ignore_ascii_case(&ctx_menu.app.name)
+                                || (!p.wm_class.is_empty() && p.wm_class.eq_ignore_ascii_case(&ctx_menu.app.wm_class))
+                        });
+                        if dock_menu_item_with_icon(
+                            ui,
+                            IconKind::Star,
+                            if is_pinned { "Unpin from Dock" } else { "Pin to Dock" },
+                            pal.text,
+                            pal.glass_sheen,
+                        ) {
+                            pin_toggle = Some(DockPinnedApp {
+                                name: ctx_menu.app.name.clone(),
+                                exec: ctx_menu.app.exec.clone(),
+                                icon_name: ctx_menu.app.icon_name.clone(),
+                                wm_class: ctx_menu.app.wm_class.clone(),
+                            });
+                            close_ctx = true;
+                        }
+                        if dock_menu_item_with_icon(ui, IconKind::Disk, "Open File Location", pal.muted, pal.glass_sheen) {
+                            open_app_location(&ctx_menu.app.exec);
+                            close_ctx = true;
+                        }
                     });
-                    close_ctx = true;
-                }
-                if dock_menu_item_with_icon(ui, IconKind::Disk, "Open File Location", pal.muted, pal.glass_sheen) {
-                    open_app_location(&ctx_menu.app.exec);
-                    close_ctx = true;
-                }
-            });
+                });
             if close_ctx
                 || (ui.input(|i| i.pointer.any_click()) && !ui.rect_contains_pointer(menu_rect))
             {
@@ -3618,178 +3767,189 @@ pub fn render_all_apps_popup(
             action.config_changed = true;
         }
 
-        ui.add_space(6.0);
+        // Fixed-position bottom Account + Power Footer (Y never shifts regardless of list/context menu)
+        let footer_top = inner.bottom() - footer_reserved_h + 6.0;
+        let footer_area = Rect::from_min_max(
+            Pos2::new(inner.left(), footer_top),
+            inner.right_bottom(),
+        );
         ui.painter().line_segment(
-            [
-                Pos2::new(inner.left(), ui.cursor().top()),
-                Pos2::new(inner.right(), ui.cursor().top()),
-            ],
+            [Pos2::new(inner.left(), footer_top - 4.0), Pos2::new(inner.right(), footer_top - 4.0)],
             Stroke::new(1.0, tint(22)),
         );
-        ui.add_space(6.0);
-
-        if let Some(pending) = state.confirm_power {
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(format!("{} now?", pending.label()))
-                        .size(11.5)
-                        .strong()
-                        .color(pal.text),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new("Cancel").size(10.5).color(pal.muted))
-                                .fill(tint(18))
-                                .corner_radius(CornerRadius::same(6)),
-                        )
-                        .on_hover_cursor(CursorIcon::PointingHand)
-                        .clicked()
-                    {
-                        state.confirm_power = None;
-                    }
-                    let confirm_col = match pending {
-                        PowerAction::Shutdown => Color32::from_rgb(228, 88, 92),
-                        PowerAction::Restart => Color32::from_rgb(232, 168, 72),
-                        _ => pal.accent,
-                    };
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new("Confirm")
-                                    .size(10.5)
-                                    .strong()
-                                    .color(Color32::from_rgb(16, 18, 24)),
+        ui.scope_builder(egui::UiBuilder::new().max_rect(footer_area), |ui| {
+            ui.set_clip_rect(footer_area);
+            if let Some(pending) = state.confirm_power {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("{} now?", pending.label()))
+                            .size(11.5)
+                            .strong()
+                            .color(pal.text),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(RichText::new("Cancel").size(10.5).color(pal.muted))
+                                    .fill(tint(18))
+                                    .corner_radius(CornerRadius::same(6)),
                             )
-                            .fill(confirm_col)
-                            .corner_radius(CornerRadius::same(6)),
-                        )
-                        .on_hover_cursor(CursorIcon::PointingHand)
-                        .clicked()
-                    {
-                        action.power_action = Some(pending);
-                        state.confirm_power = None;
-                        action.toggle_all_apps = true;
-                    }
-                });
-            });
-            ui.add_space(4.0);
-        }
-
-        // Windows 11-style Account + Power Footer
-        ui.horizontal(|ui| {
-            let username = current_os_username();
-            let initial = username
-                .chars()
-                .next()
-                .map(|c| c.to_ascii_uppercase().to_string())
-                .unwrap_or_else(|| "U".to_owned());
-            let (acc_rect, _) = ui.allocate_exact_size(Vec2::new(164.0, 32.0), Sense::hover());
-            let av_center = Pos2::new(acc_rect.left() + 14.0, acc_rect.center().y);
-            ui.painter().circle_filled(av_center, 12.0, pal.accent);
-            ui.painter().text(
-                av_center,
-                Align2::CENTER_CENTER,
-                initial,
-                FontId::proportional(11.0),
-                if pal.is_light {
-                    Color32::WHITE
-                } else {
-                    Color32::from_rgb(16, 18, 24)
-                },
-            );
-            ui.painter().text(
-                Pos2::new(acc_rect.left() + 32.0, acc_rect.center().y - 5.5),
-                Align2::LEFT_CENTER,
-                username,
-                FontId::proportional(11.5),
-                pal.text,
-            );
-            ui.painter().text(
-                Pos2::new(acc_rect.left() + 32.0, acc_rect.center().y + 6.5),
-                Align2::LEFT_CENTER,
-                "Local Account",
-                FontId::proportional(9.0),
-                pal.muted,
-            );
-
-            let mut power_btn_rect = Rect::NOTHING;
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (rect, resp) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
-                power_btn_rect = rect;
-                let resp = resp
-                    .on_hover_cursor(CursorIcon::PointingHand)
-                    .on_hover_text("Power & System Menu");
-                let press_s = if resp.is_pointer_button_down_on() { 0.90 } else { 1.0 };
-                let drect = Rect::from_center_size(rect.center(), rect.size() * press_s);
-                let bg = if state.power_menu_open {
-                    Color32::from_rgba_unmultiplied(pal.accent.r(), pal.accent.g(), pal.accent.b(), 48)
-                } else if resp.hovered() {
-                    tint(26)
-                } else {
-                    tint(14)
-                };
-                ui.painter().rect_filled(drect, CornerRadius::same(8), bg);
-                paint_icon(
-                    ui.painter(),
-                    Rect::from_center_size(drect.center(), Vec2::splat(13.0)),
-                    IconKind::Power,
-                    if state.power_menu_open { pal.accent } else { pal.text },
-                );
-                if resp.clicked() {
-                    state.power_menu_open = !state.power_menu_open;
-                }
-            });
-
-            if state.power_menu_open {
-                let menu_w = 198.0;
-                let menu_h = 264.0;
-                let mx = (power_btn_rect.right() - menu_w).clamp(inner.left(), (inner.right() - menu_w).max(inner.left()));
-                let my = (power_btn_rect.top() - menu_h - 6.0).max(inner.top() + 4.0);
-                let pmenu_rect = Rect::from_min_size(Pos2::new(mx, my), Vec2::new(menu_w, menu_h));
-                ui.painter().rect_filled(pmenu_rect, CornerRadius::same(12), pal.popup_fill);
-                ui.painter().rect_stroke(
-                    pmenu_rect,
-                    CornerRadius::same(12),
-                    Stroke::new(1.0, pal.inner_border),
-                    egui::StrokeKind::Inside,
-                );
-                let pinner = pmenu_rect.shrink(6.0);
-                let mut close_pmenu = false;
-                ui.scope_builder(egui::UiBuilder::new().max_rect(pinner), |ui| {
-                    ui.set_clip_rect(pinner);
-                    ui.spacing_mut().item_spacing.y = 1.5;
-                    for (act, icon, col) in [
-                        (PowerAction::Shutdown, IconKind::Power, Color32::from_rgb(236, 102, 108)),
-                        (PowerAction::Restart, IconKind::Refresh, Color32::from_rgb(236, 184, 86)),
-                        (PowerAction::Sleep, IconKind::Moon, Color32::from_rgb(122, 188, 255)),
-                        (PowerAction::Lock, IconKind::Info, pal.text),
-                        (PowerAction::OsSettings, IconKind::Settings, pal.text),
-                        (PowerAction::DeviceManager, IconKind::Sliders, pal.text),
-                        (PowerAction::TaskManager, IconKind::Cpu, pal.text),
-                        (PowerAction::FileExplorer, IconKind::Disk, pal.text),
-                        (PowerAction::CommandPrompt, IconKind::Monitor, pal.text),
-                        (PowerAction::PowerShell, IconKind::Monitor, pal.accent),
-                    ] {
-                        if dock_menu_item_with_icon(ui, icon, act.label(), col, pal.glass_sheen) {
-                            if act.requires_confirm() {
-                                state.confirm_power = Some(act);
-                            } else {
-                                action.power_action = Some(act);
-                                action.toggle_all_apps = true;
-                            }
-                            close_pmenu = true;
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            state.confirm_power = None;
                         }
+                        let confirm_col = match pending {
+                            PowerAction::Shutdown => Color32::from_rgb(228, 88, 92),
+                            PowerAction::Restart => Color32::from_rgb(232, 168, 72),
+                            _ => pal.accent,
+                        };
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("Confirm")
+                                        .size(10.5)
+                                        .strong()
+                                        .color(Color32::from_rgb(16, 18, 24)),
+                                )
+                                .fill(confirm_col)
+                                .corner_radius(CornerRadius::same(6)),
+                            )
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            action.power_action = Some(pending);
+                            state.confirm_power = None;
+                            action.toggle_all_apps = true;
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+            }
+
+            // Windows 11-style Account + Unified Power Menu Button
+            ui.horizontal(|ui| {
+                let username = current_os_username();
+                let initial = username
+                    .chars()
+                    .next()
+                    .map(|c| c.to_ascii_uppercase().to_string())
+                    .unwrap_or_else(|| "U".to_owned());
+                let (acc_rect, _) = ui.allocate_exact_size(Vec2::new(190.0, 32.0), Sense::hover());
+                let av_center = Pos2::new(acc_rect.left() + 14.0, acc_rect.center().y);
+                ui.painter().circle_filled(av_center, 12.0, pal.accent);
+                ui.painter().text(
+                    av_center,
+                    Align2::CENTER_CENTER,
+                    initial,
+                    FontId::proportional(11.0),
+                    if pal.is_light {
+                        Color32::WHITE
+                    } else {
+                        Color32::from_rgb(16, 18, 24)
+                    },
+                );
+                ui.painter().text(
+                    Pos2::new(acc_rect.left() + 32.0, acc_rect.center().y - 5.5),
+                    Align2::LEFT_CENTER,
+                    username,
+                    FontId::proportional(11.5),
+                    pal.text,
+                );
+                ui.painter().text(
+                    Pos2::new(acc_rect.left() + 32.0, acc_rect.center().y + 6.5),
+                    Align2::LEFT_CENTER,
+                    format!("Local Account · {} apps", apps_slice.len()),
+                    FontId::proportional(9.0),
+                    pal.muted,
+                );
+
+                let mut power_btn_rect = Rect::NOTHING;
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::click());
+                    power_btn_rect = rect;
+                    let resp = resp
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text("Power & System Menu");
+                    let press_s = if resp.is_pointer_button_down_on() { 0.90 } else { 1.0 };
+                    let drect = Rect::from_center_size(rect.center(), rect.size() * press_s);
+                    let bg = if state.power_menu_open {
+                        Color32::from_rgba_unmultiplied(pal.accent.r(), pal.accent.g(), pal.accent.b(), 48)
+                    } else if resp.hovered() {
+                        tint(26)
+                    } else {
+                        tint(14)
+                    };
+                    ui.painter().rect_filled(drect, CornerRadius::same(8), bg);
+                    paint_icon(
+                        ui.painter(),
+                        Rect::from_center_size(drect.center(), Vec2::splat(14.0)),
+                        IconKind::Power,
+                        if state.power_menu_open { pal.accent } else { pal.text },
+                    );
+                    if resp.clicked() {
+                        state.power_menu_open = !state.power_menu_open;
                     }
                 });
-                if close_pmenu
-                    || (ui.input(|i| i.pointer.any_click())
-                        && !ui.rect_contains_pointer(pmenu_rect)
-                        && !ui.rect_contains_pointer(power_btn_rect))
-                {
-                    state.power_menu_open = false;
+
+                if state.power_menu_open {
+                    let menu_w = 204.0;
+                    let menu_h = 286.0;
+                    let mx = (power_btn_rect.right() - menu_w)
+                        .clamp(inner.left(), (inner.right() - menu_w).max(inner.left()));
+                    let my = (power_btn_rect.top() - menu_h - 6.0).max(inner.top() + 4.0);
+                    let pmenu_rect = Rect::from_min_size(Pos2::new(mx, my), Vec2::new(menu_w, menu_h));
+                    let mut close_pmenu = false;
+                    egui::Area::new(ui.scope_id().with("dock_all_apps_power_area"))
+                        .order(egui::Order::Foreground)
+                        .fixed_pos(pmenu_rect.min)
+                        .show(ui.ctx(), |ui| {
+                            let fr = Rect::from_min_size(pmenu_rect.min, Vec2::new(menu_w, menu_h));
+                            ui.painter().rect_filled(fr, CornerRadius::same(12), pal.popup_fill);
+                            ui.painter().rect_stroke(
+                                fr,
+                                CornerRadius::same(12),
+                                Stroke::new(1.0, pal.inner_border),
+                                egui::StrokeKind::Inside,
+                            );
+                            let pinner = fr.shrink(6.0);
+                            ui.scope_builder(egui::UiBuilder::new().max_rect(pinner), |ui| {
+                                ui.set_clip_rect(pinner);
+                                ui.spacing_mut().item_spacing.y = 1.0;
+                                for (act, icon, col) in [
+                                    (PowerAction::Shutdown, IconKind::Power, Color32::from_rgb(236, 102, 108)),
+                                    (PowerAction::Restart, IconKind::Refresh, Color32::from_rgb(236, 184, 86)),
+                                    (PowerAction::Sleep, IconKind::Moon, Color32::from_rgb(122, 188, 255)),
+                                    (PowerAction::Logout, IconKind::ArrowUp, pal.text),
+                                    (PowerAction::Lock, IconKind::Info, pal.text),
+                                    (PowerAction::OsSettings, IconKind::Settings, pal.text),
+                                    (PowerAction::DeviceManager, IconKind::Sliders, pal.text),
+                                    (PowerAction::TaskManager, IconKind::Cpu, pal.text),
+                                    (PowerAction::FileExplorer, IconKind::Disk, pal.text),
+                                    (PowerAction::CommandPrompt, IconKind::Monitor, pal.text),
+                                    (PowerAction::PowerShell, IconKind::Monitor, pal.accent),
+                                ] {
+                                    if dock_menu_item_with_icon(ui, icon, act.label(), col, pal.glass_sheen) {
+                                        if act.requires_confirm() {
+                                            state.confirm_power = Some(act);
+                                        } else {
+                                            action.power_action = Some(act);
+                                            action.toggle_all_apps = true;
+                                        }
+                                        close_pmenu = true;
+                                    }
+                                }
+                            });
+                        });
+                    if close_pmenu
+                        || (ui.input(|i| i.pointer.any_click())
+                            && !ui.rect_contains_pointer(pmenu_rect)
+                            && !ui.rect_contains_pointer(power_btn_rect))
+                    {
+                        state.power_menu_open = false;
+                    }
                 }
-            }
+            });
         });
     });
 
@@ -3909,21 +4069,28 @@ fn paint_dock_app_tile(
     focus_accent: Option<Color32>,
     hovered: bool,
 ) {
-    let cr = CornerRadius::same((rect.width() * 0.26).round().clamp(5.0, 13.0) as u8);
+    let cr = CornerRadius::same((rect.width() * 0.28).round().clamp(6.0, 13.0) as u8);
     if let Some(id) = tex_id {
+        let tile_bg = if hovered {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 26)
+        } else {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 12)
+        };
+        painter.rect_filled(rect, cr, tile_bg);
+        let icon_inner = rect.shrink((rect.width() * 0.14).clamp(2.5, 5.0));
         painter.image(
             id,
-            rect,
+            icon_inner,
             Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
             Color32::WHITE,
         );
         if let Some(acc) = focus_accent {
-            painter.rect_stroke(rect, cr, Stroke::new(1.6, acc), egui::StrokeKind::Inside);
+            painter.rect_stroke(rect, cr, Stroke::new(1.4, acc), egui::StrokeKind::Inside);
         } else if hovered {
             painter.rect_stroke(
                 rect,
                 cr,
-                Stroke::new(1.2, Color32::from_rgba_unmultiplied(255, 255, 255, 140)),
+                Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 90)),
                 egui::StrokeKind::Inside,
             );
         }

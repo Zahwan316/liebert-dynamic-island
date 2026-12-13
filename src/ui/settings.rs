@@ -736,6 +736,7 @@ fn setting_toggle_row(
     changed
 }
 
+#[allow(dead_code)]
 fn setting_toggle_row_new(
     ui: &mut egui::Ui,
     value: &mut bool,
@@ -758,7 +759,7 @@ fn widget_custom_bg_controls(
     accent: [u8; 3],
 ) -> bool {
     let mut changed = false;
-    setting_row_new(ui, label, None, accent, |ui| {
+    setting_row(ui, label, None, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             if *enabled {
@@ -1998,13 +1999,12 @@ fn render_display_tab(
             None,
         );
 
-        setting_field_header_with_badge(
+        setting_field_header(
             ui,
             "Custom backdrop card color",
             "Override expanded card, dock, and widget backdrop color & opacity",
-            Some(accent),
-        );
-        changed |= setting_toggle_row_new(
+            );
+        changed |= setting_toggle_row(
             ui,
             &mut config.custom_card_bg_enabled,
             "Use custom backdrop card color",
@@ -2012,7 +2012,7 @@ fn render_display_tab(
             accent,
         );
         if config.custom_card_bg_enabled {
-            setting_row_new(ui, "Card backdrop color", None, accent, |ui| {
+            setting_row(ui, "Card backdrop color", None, |ui| {
                 let mut rgb = [
                     config.custom_card_bg_color[0],
                     config.custom_card_bg_color[1],
@@ -2147,7 +2147,7 @@ fn render_display_tab(
                 });
         });
         if config.idle_display == IdleDisplayMode::System {
-            changed |= setting_toggle_row_new(
+            changed |= setting_toggle_row(
                 ui,
                 &mut config.system_pill_show_fps_in_games,
                 "Show live FPS & frametime in games",
@@ -2155,20 +2155,19 @@ fn render_display_tab(
                 accent,
             );
         }
-        setting_field_header_with_badge(
+        setting_field_header(
             ui,
             "Pill Mic & Camera Indicators",
             "Show floating circular Mic & Camera badges next to the pill when active",
-            Some(accent),
-        );
-        changed |= setting_toggle_row_new(
+            );
+        changed |= setting_toggle_row(
             ui,
             &mut config.pill_show_privacy_indicators,
             "Show floating Mic & Camera indicators",
             Some("Floating circular indicators when microphone or camera is in use"),
             accent,
         );
-        changed |= setting_toggle_row_new(
+        changed |= setting_toggle_row(
             ui,
             &mut config.reduced_motion,
             "Reduced motion mode",
@@ -2176,11 +2175,10 @@ fn render_display_tab(
             accent,
         );
         if config.idle_display == IdleDisplayMode::Custom {
-            setting_field_header_with_badge(
+            setting_field_header(
                 ui,
                 "Custom pill modules",
                 "Pick & reorder simplified widgets shown in idle pill mode",
-                Some(accent),
             );
             let mut move_left: Option<usize> = None;
             let mut move_right: Option<usize> = None;
@@ -2307,11 +2305,10 @@ fn render_display_tab(
                 || config.idle_custom_modules.is_empty()
             {
                 ui.add_space(SP_1);
-                setting_row_new(
+                setting_row(
                     ui,
                     "Custom pill icon",
                     Some("Icon shown for Custom Text module"),
-                    accent,
                     |ui| {
                         egui::ComboBox::from_id_salt("idle_custom_icon")
                             .width(control_w)
@@ -2332,11 +2329,10 @@ fn render_display_tab(
                             });
                     },
                 );
-                setting_row_new(
+                setting_row(
                     ui,
                     "Custom pill label",
                     Some("Text shown for Custom Text module"),
-                    accent,
                     |ui| {
                         changed |= ui
                             .add(
@@ -2732,7 +2728,7 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
             pal.muted,
         )),
         |ui| {
-            changed |= setting_toggle_row_new(
+            changed |= setting_toggle_row(
                 ui,
                 &mut config.dock_enabled,
                 "Enable macOS-style app dock",
@@ -2742,11 +2738,10 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                 accent,
             );
             ui.add_enabled_ui(config.dock_enabled, |ui| {
-                setting_row_new(
+                setting_row(
                     ui,
                     "Dock theme",
                     Some("Visual material & color palette for the dock"),
-                    accent,
                     |ui| {
                         egui::ComboBox::from_id_salt("dock_theme_combo")
                             .width(control_w)
@@ -2767,17 +2762,15 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                             });
                     },
                 );
-                setting_field_header_with_badge(
+                setting_field_header(
                     ui,
                     "Dock layout style (20 options)",
                     "Structural dock layout, framing, and active indicator style",
-                    Some(accent),
-                );
-                setting_row_new(
+                    );
+                setting_row(
                     ui,
                     "Layout structure",
                     Some("Choose from 20 dock layouts inspired by the supplied design references"),
-                    accent,
                     |ui| {
                         egui::ComboBox::from_id_salt("dock_layout_style_combo")
                             .width(control_w)
@@ -2798,11 +2791,10 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                             });
                     },
                 );
-                setting_row_new(
+                setting_row(
                     ui,
                     "Dock appearance mode",
                     Some("Override Dark or Light mode independently from the Island"),
-                    accent,
                     |ui| {
                         changed |= segmented_bar(
                             ui,
@@ -2816,17 +2808,15 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                         );
                     },
                 );
-                setting_field_header_with_badge(
+                setting_field_header(
                     ui,
                     "Dock position & edge margin",
                     "Anchor the dock to Bottom, Left, or Right with custom edge offset",
-                    Some(accent),
-                );
-                setting_row_new(
+                    );
+                setting_row(
                     ui,
                     "Dock position",
                     None,
-                    accent,
                     |ui| {
                         changed |= segmented_bar(
                             ui,
@@ -2855,7 +2845,7 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                     Some("Distance from screen edge (Y for Bottom, X for Left/Right)"),
                     accent,
                 );
-                changed |= setting_toggle_row_new(
+                changed |= setting_toggle_row(
                     ui,
                     &mut config.dock_blur_enabled,
                     "Dock frosted blur",
@@ -2874,7 +2864,7 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                         accent,
                     );
                 }
-                changed |= setting_toggle_row_new(
+                changed |= setting_toggle_row(
                     ui,
                     &mut config.dock_animation_enabled,
                     "Hover magnification animation",
@@ -2893,14 +2883,14 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                         accent,
                     );
                 }
-                changed |= setting_toggle_row_new(
+                changed |= setting_toggle_row(
                     ui,
                     &mut config.dock_show_previews,
                     "Hover window previews",
                     Some("Show open window previews & quick close when hovering an app"),
                     accent,
                 );
-                changed |= setting_toggle_row_new(
+                changed |= setting_toggle_row(
                     ui,
                     &mut config.dock_auto_hide,
                     "Auto-hide dock",
@@ -2919,20 +2909,19 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                         accent,
                     );
                 }
-                changed |= setting_toggle_row_new(
+                changed |= setting_toggle_row(
                     ui,
                     &mut config.dock_show_tray,
                     "Show open tray on dock",
                     Some("Display live Wi-Fi, Bluetooth & audio tray icons on the dock"),
                     accent,
                 );
-                setting_field_header_with_badge(
+                setting_field_header(
                     ui,
                     "Dock Media Widget",
                     "Show album cover, playback controls & progress bar inside the dock",
-                    Some(accent),
-                );
-                changed |= setting_toggle_row_new(
+                    );
+                changed |= setting_toggle_row(
                     ui,
                     &mut config.dock_show_media,
                     "Show media bar on dock",
@@ -2987,11 +2976,10 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                 Some("Spacing between dock application icons"),
                 accent,
             );
-            setting_row_new(
+            setting_row(
                 ui,
                 "All Apps button icon",
                 Some("Choose default grid, OS emblem, or custom launcher icon"),
-                accent,
                 |ui| {
                     egui::ComboBox::from_id_salt("dock_launcher_icon")
                         .width(control_w)
@@ -3013,11 +3001,10 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                 },
             );
 
-            setting_row_new(
+            setting_row(
                 ui,
                 "All Apps modal position",
                 Some("Above dock, center screen, or 10 custom screen positions"),
-                accent,
                 |ui| {
                     egui::ComboBox::from_id_salt("dock_popup_position")
                         .width(control_w)
@@ -3039,11 +3026,10 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                 },
             );
 
-            setting_row_new(
+            setting_row(
                 ui,
                 "All Apps grouping",
                 Some("Group apps by function or alphabetically A - Z"),
-                accent,
                 |ui| {
                     changed |= segmented_bar(
                         ui,
@@ -3056,11 +3042,10 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                     );
                 },
             );
-            setting_row_new(
+            setting_row(
                 ui,
                 "All Apps modal layout",
                 Some("Grid or List view when opening All Applications"),
-                accent,
                 |ui| {
                     changed |= segmented_bar(
                         ui,
@@ -3080,18 +3065,17 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
         settings_section(ui, "Pinned applications", None, |ui| {
             #[cfg(windows)]
             {
-                changed |= setting_toggle_row_new(
+                changed |= setting_toggle_row(
                     ui,
                     &mut config.dock_sync_windows_taskbar,
                     "Sync Windows Taskbar pinned apps",
                     Some("Automatically import apps pinned to the Windows Taskbar"),
                     accent,
                 );
-                setting_row_new(
+                setting_row(
                     ui,
                     "Import from Windows Taskbar",
                     Some("Merge current Windows Taskbar pinned shortcuts now"),
-                    accent,
                     |ui| {
                         if settings_button(ui, "Import now", false, accent).clicked() {
                             for pin in discover_windows_taskbar_pinned_apps() {
@@ -3120,12 +3104,11 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                     "No pinned apps yet. Right-click any dock icon or open All Apps to pin.",
                 );
             } else {
-                setting_field_header_with_badge(
+                setting_field_header(
                     ui,
                     "Pinned dock apps",
                     "Click × to unpin, or right-click icons directly on the dock",
-                    Some(accent),
-                );
+                    );
                 let mut remove_pin: Option<usize> = None;
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
@@ -3178,11 +3161,10 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
             pal.muted,
         )),
         |ui| {
-            setting_row_new(
+            setting_row(
                 ui,
                 "Widget theme",
                 Some("Applies across Clock, Date, Visualizer, Calendar, and Controls widgets"),
-                accent,
                 |ui| {
                     egui::ComboBox::from_id_salt("widget_theme_combo")
                         .width(control_w)
@@ -3203,11 +3185,10 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                         });
                 },
             );
-            setting_row_new(
+            setting_row(
                 ui,
                 "Widget color source",
                 Some("Derive widget accent & background from Settings, Desktop Wallpaper, or Media Player"),
-                accent,
                 |ui| {
                     egui::ComboBox::from_id_salt("widget_color_source_combo")
                         .width(control_w)
@@ -3229,7 +3210,7 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 },
             );
 
-            changed |= setting_toggle_row_new(
+            changed |= setting_toggle_row(
                 ui,
                 &mut config.widget_blur_enabled,
                 "Widget frosted blur",
@@ -3248,14 +3229,14 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                     accent,
                 );
             }
-            changed |= setting_toggle_row_new(
+            changed |= setting_toggle_row(
                 ui,
                 &mut config.widget_remove_border,
                 "Remove widget border",
                 Some("Clean borderless cards without outline strokes"),
                 accent,
             );
-            changed |= setting_toggle_row_new(
+            changed |= setting_toggle_row(
                 ui,
                 &mut config.desktop_clock_show_background,
                 "Show widget backdrop card",
@@ -3279,7 +3260,7 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 None,
                 accent,
             );
-            changed |= setting_toggle_row_new(
+            changed |= setting_toggle_row(
                 ui,
                 &mut config.widget_stack_horizontal,
                 "Arrange widgets horizontally",
@@ -3296,21 +3277,20 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 None,
                 accent,
             );
-            changed |= setting_toggle_row_new(
+            changed |= setting_toggle_row(
                 ui,
                 &mut config.desktop_clock_locked,
                 "Lock widget position",
                 Some("Prevents accidental drag & drop on desktop"),
                 accent,
             );
-            setting_row_new(
+            setting_row(
                 ui,
                 "Widget coordinates",
                 Some(&format!(
                     "X: {:.0} px · Y: {:.0} px (drag widgets directly on desktop)",
                     config.desktop_clock_x, config.desktop_clock_y
                 )),
-                accent,
                 |ui| {
                     if settings_button(ui, "Reset position", false, accent).clicked() {
                         config.desktop_clock_x = 48.0;
@@ -3334,7 +3314,7 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
     ui.add_space(SP_3);
 
     settings_section(ui, "Clock & Date Widget", None, |ui| {
-        changed |= setting_toggle_row_new(
+        changed |= setting_toggle_row(
             ui,
             &mut config.desktop_clock_enabled,
             "Show Clock & Date widget",
@@ -3342,11 +3322,10 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
             accent,
         );
         ui.add_enabled_ui(config.desktop_clock_enabled, |ui| {
-            setting_row_new(
+            setting_row(
                 ui,
                 "Clock & Date layout",
                 Some("8 layouts including Date Focus, Glass Banner, and Vertical Badge"),
-                accent,
                 |ui| {
                     egui::ComboBox::from_id_salt("desktop_clock_layout")
                         .width(control_w)
@@ -3368,11 +3347,10 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 },
             );
 
-            setting_row_new(
+            setting_row(
                 ui,
                 "Date style",
                 Some("Format and presentation of the date readout"),
-                accent,
                 |ui| {
                     egui::ComboBox::from_id_salt("widget_date_style")
                         .width(control_w)
@@ -3394,27 +3372,26 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 },
             );
 
-            changed |= setting_toggle_row_new(
+            changed |= setting_toggle_row(
                 ui,
                 &mut config.desktop_clock_show_date,
                 "Show date & timezone",
                 None,
                 accent,
             );
-            changed |= setting_toggle_row_new(
+            changed |= setting_toggle_row(
                 ui,
                 &mut config.desktop_clock_show_seconds,
                 "Show seconds",
                 None,
                 accent,
             );
-            setting_field_header_with_badge(
+            setting_field_header(
                 ui,
                 "Custom subtitle below date",
                 "Add custom text, font, and color underneath the clock date",
-                Some(accent),
-            );
-            setting_row_new(ui, "Custom text", None, accent, |ui| {
+                );
+            setting_row(ui, "Custom text", None, |ui| {
                 if ui
                     .add(
                         egui::TextEdit::singleline(&mut config.desktop_clock_custom_text)
@@ -3426,11 +3403,10 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                     changed = true;
                 }
             });
-            setting_row_new(
+            setting_row(
                 ui,
                 "Subtitle font",
                 Some("System font name, Proportional, or Monospace"),
-                accent,
                 |ui| {
                     if ui
                         .add(
@@ -3444,7 +3420,7 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                     }
                 },
             );
-            setting_row_new(ui, "Subtitle color", None, accent, |ui| {
+            setting_row(ui, "Subtitle color", None, |ui| {
                 let mut rgb = config.desktop_clock_custom_color;
                 if ui.color_edit_button_srgb(&mut rgb).changed() {
                     config.desktop_clock_custom_color = rgb;
@@ -3457,7 +3433,7 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
     ui.add_space(SP_3);
 
     settings_section(ui, "Visualizer Widget", None, |ui| {
-        changed |= setting_toggle_row_new(
+        changed |= setting_toggle_row(
             ui,
             &mut config.widget_visualizer_enabled,
             "Show Audio Visualizer widget",
@@ -3465,11 +3441,10 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
             accent,
         );
         ui.add_enabled_ui(config.widget_visualizer_enabled, |ui| {
-            setting_row_new(
+            setting_row(
                 ui,
                 "Visualizer layout",
                 Some("Classic Bars, Mirror Wave, Orbital Pulse, Minimal Pill, Aurora Wave, or Ring Cover"),
-                accent,
                 |ui| {
                     egui::ComboBox::from_id_salt("widget_visualizer_layout")
                         .width(control_w)
@@ -3491,11 +3466,10 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 },
             );
 
-            setting_field_header_with_badge(
+            setting_field_header(
                 ui,
                 "Visualizer size",
                 "Independent scale for the Visualizer widget",
-                Some(accent),
             );
             changed |= setting_slider_row_new(
                 ui,
@@ -3507,13 +3481,12 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 None,
                 accent,
             );
-            setting_field_header_with_badge(
+            setting_field_header(
                 ui,
                 "Visualizer background",
                 "Toggle card backdrop for the Visualizer widget",
-                Some(accent),
             );
-            changed |= setting_toggle_row_new(
+            changed |= setting_toggle_row(
                 ui,
                 &mut config.widget_visualizer_show_background,
                 "Show Visualizer background",
@@ -3533,7 +3506,7 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
     ui.add_space(SP_3);
 
     settings_section(ui, "Calendar Widget", None, |ui| {
-        changed |= setting_toggle_row_new(
+        changed |= setting_toggle_row(
             ui,
             &mut config.widget_calendar_enabled,
             "Show Calendar widget",
@@ -3541,11 +3514,10 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
             accent,
         );
         ui.add_enabled_ui(config.widget_calendar_enabled, |ui| {
-            setting_row_new(
+            setting_row(
                 ui,
                 "Calendar layout",
                 None,
-                accent,
                 |ui| {
                     egui::ComboBox::from_id_salt("widget_calendar_layout")
                         .width(control_w)
@@ -3567,18 +3539,17 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 },
             );
 
-            changed |= setting_toggle_row_new(
+            changed |= setting_toggle_row(
                 ui,
                 &mut config.widget_calendar_show_all_dates,
                 "Show all dates in full calendar",
                 Some("Include adjacent month dates in the 6x7 calendar grid"),
                 accent,
             );
-            setting_field_header_with_badge(
+            setting_field_header(
                 ui,
                 "Calendar size",
                 "Independent scale for the Calendar widget",
-                Some(accent),
             );
             changed |= setting_slider_row_new(
                 ui,
@@ -3590,13 +3561,12 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 None,
                 accent,
             );
-            setting_field_header_with_badge(
+            setting_field_header(
                 ui,
                 "Calendar background",
                 "Toggle card backdrop for the Calendar widget",
-                Some(accent),
             );
-            changed |= setting_toggle_row_new(
+            changed |= setting_toggle_row(
                 ui,
                 &mut config.widget_calendar_show_background,
                 "Show Calendar background",
@@ -3616,7 +3586,7 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
     ui.add_space(SP_3);
 
     settings_section(ui, "Lyric Widget", None, |ui| {
-        changed |= setting_toggle_row_new(
+        changed |= setting_toggle_row(
             ui,
             &mut config.widget_lyric_enabled,
             "Show Lyric widget",
@@ -3624,11 +3594,10 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
             accent,
         );
         ui.add_enabled_ui(config.widget_lyric_enabled, |ui| {
-            setting_row_new(
+            setting_row(
                 ui,
                 "Lyric layout",
-                Some("Karaoke Stage, Dual Line, Compact Line, or Minimal Bar"),
-                accent,
+                Some("Karaoke Stage, Dual Line, Compact Line, Minimal Bar, or Word by Word (Pop)"),
                 |ui| {
                     egui::ComboBox::from_id_salt("widget_lyric_layout")
                         .width(control_w)
@@ -3649,12 +3618,36 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                         });
                 },
             );
+            setting_row_new(
+                ui,
+                "Lyric text align",
+                Some("Choose Left, Center, or Right text alignment for desktop lyric widgets"),
+                accent,
+                |ui| {
+                    egui::ComboBox::from_id_salt("widget_lyric_text_align")
+                        .width(control_w)
+                        .selected_text(config.widget_lyric_text_align.label())
+                        .show_ui(ui, |ui| {
+                            for al in crate::config::WidgetTextAlign::ALL {
+                                if ui
+                                    .selectable_value(
+                                        &mut config.widget_lyric_text_align,
+                                        al,
+                                        al.label(),
+                                    )
+                                    .changed()
+                                {
+                                    changed = true;
+                                }
+                            }
+                        });
+                },
+            );
 
-            setting_field_header_with_badge(
+            setting_field_header(
                 ui,
                 "Lyric widget size",
                 "Independent scale for the Lyric widget",
-                Some(accent),
             );
             changed |= setting_slider_row_new(
                 ui,
@@ -3666,13 +3659,12 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 None,
                 accent,
             );
-            setting_field_header_with_badge(
+            setting_field_header(
                 ui,
                 "Lyric background",
                 "Toggle card backdrop for the Lyric widget",
-                Some(accent),
             );
-            changed |= setting_toggle_row_new(
+            changed |= setting_toggle_row(
                 ui,
                 &mut config.widget_lyric_show_background,
                 "Show Lyric background",
@@ -3692,7 +3684,7 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
     ui.add_space(SP_3);
 
     settings_section(ui, "Controls Widget", None, |ui| {
-        changed |= setting_toggle_row_new(
+        changed |= setting_toggle_row(
             ui,
             &mut config.widget_controls_enabled,
             "Show Controls widget",
@@ -3700,11 +3692,10 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
             accent,
         );
         ui.add_enabled_ui(config.widget_controls_enabled, |ui| {
-            setting_row_new(
+            setting_row(
                 ui,
                 "Controls layout",
                 Some("Control Deck, Compact Toggles, Sliders & Media, or Minimal Bar"),
-                accent,
                 |ui| {
                     egui::ComboBox::from_id_salt("widget_controls_layout")
                         .width(control_w)
@@ -3726,11 +3717,10 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 },
             );
 
-            setting_field_header_with_badge(
+            setting_field_header(
                 ui,
                 "Controls widget size",
                 "Independent scale for the Controls widget",
-                Some(accent),
             );
             changed |= setting_slider_row_new(
                 ui,
@@ -3742,13 +3732,12 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 None,
                 accent,
             );
-            setting_field_header_with_badge(
+            setting_field_header(
                 ui,
                 "Controls background",
                 "Toggle card backdrop for the Controls widget",
-                Some(accent),
             );
-            changed |= setting_toggle_row_new(
+            changed |= setting_toggle_row(
                 ui,
                 &mut config.widget_controls_show_background,
                 "Show Controls background",
@@ -3802,11 +3791,10 @@ fn render_lyrics_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
     if config.show_lyrics {
         ui.add_space(SP_3);
         settings_section(ui, "Lyrics layout & backdrop", None, |ui| {
-            setting_field_header_with_badge(
+            setting_field_header(
                 ui,
                 "Lyrics stage layout (8 options)",
                 config.lyric_layout.label(),
-                Some(accent),
             );
             let avail_w = ui.available_width().max(240.0);
             let cols = if avail_w >= 460.0 { 4 } else { 2 };
@@ -3963,11 +3951,10 @@ fn render_lyrics_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
                             }
                         });
                 });
-                setting_row_new(
+                setting_row(
                     ui,
                     "Lyric line transition",
                     Some("15 transition styles when switching between lyric lines"),
-                    accent,
                     |ui| {
                         egui::ComboBox::from_id_salt("lyric_line_transition")
                             .width(180.0)
@@ -4103,7 +4090,7 @@ fn render_features_tab(
             accent,
         );
         if config.hide_in_fullscreen {
-            changed |= setting_toggle_row_new(
+            changed |= setting_toggle_row(
                 ui,
                 &mut config.fullscreen_peek,
                 "Collapse to a thin strip instead of hiding",
@@ -4117,7 +4104,7 @@ fn render_features_tab(
                 None,
                 accent,
             );
-            changed |= setting_toggle_row_new(
+            changed |= setting_toggle_row(
                 ui,
                 &mut config.fullscreen_keep_visible_in_games,
                 "Keep island visible in fullscreen games",
@@ -4125,12 +4112,11 @@ fn render_features_tab(
                 accent,
             );
 
-            setting_field_header_with_badge(
+            setting_field_header(
                 ui,
                 "Excluded fullscreen apps",
                 &format!("{} excluded", config.fullscreen_excluded_apps.len()),
-                Some(accent),
-            );
+                );
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = SP_2;
                 let resp = ui.add(
@@ -4263,7 +4249,7 @@ fn render_features_tab(
         changed |= setting_toggle_row(ui, &mut config.show_todo, "Tasks tab", None, accent);
         changed |= setting_toggle_row(ui, &mut config.show_calendar, "Calendar tab", None, accent);
         changed |= setting_toggle_row(ui, &mut config.show_pomodoro, "Timer tab", None, accent);
-        changed |= setting_toggle_row_new(
+        changed |= setting_toggle_row(
             ui,
             &mut config.show_game_guide,
             "Game Guide tab",
@@ -4300,7 +4286,7 @@ fn render_features_tab(
                 Some("Manage Discord voice channels, mic/deafen, and live speakers"),
                 accent,
             );
-            changed |= setting_toggle_row_new(
+            changed |= setting_toggle_row(
                 ui,
                 &mut config.discord_auto_link,
                 "Auto-link Discord desktop client",
@@ -4331,11 +4317,10 @@ fn render_features_tab(
                         .changed();
                 },
             );
-            setting_row_new(
+            setting_row(
                 ui,
                 "Redirect URI",
                 Some("Add this exact URL under Discord Developer Portal -> OAuth2 -> Redirects"),
-                accent,
                 |ui| {
                     changed |= ui
                         .add(
@@ -4778,11 +4763,10 @@ fn render_calendar_tab(ui: &mut egui::Ui, st: &mut SettingsBodyState<'_>) {
                     }
                 },
             );
-            setting_row_new(
+            setting_row(
                 ui,
                 "Redirect URI (optional)",
                 Some("Leave empty for Desktop auto port, or set Web Client Redirect URI"),
-                accent,
                 |ui| {
                     if ui
                         .add(

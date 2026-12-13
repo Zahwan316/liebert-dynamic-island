@@ -229,33 +229,62 @@ pub fn icon_button(
     let (rect, resp) = ui.allocate_exact_size(hit_size, Sense::click());
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
     if ui.is_rect_visible(rect) {
+        let hover_t = ui
+            .ctx()
+            .animate_bool_with_time(resp.id.with("btn_hover"), resp.hovered(), 0.13);
+        let press_t = ui.ctx().animate_bool_with_time(
+            resp.id.with("btn_press"),
+            resp.is_pointer_button_down_on(),
+            0.09,
+        );
+        let morph_active = match kind {
+            IconKind::Pause | IconKind::Muted => Some(true),
+            IconKind::Play | IconKind::Volume => Some(false),
+            _ => None,
+        };
+        let morph_pulse = if let Some(state_val) = morph_active {
+            let m = ui.ctx().animate_bool_with_time(
+                resp.id.with("icon_morph"),
+                state_val,
+                0.18,
+            );
+            (m * (1.0 - m) * 4.0).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let press_scale = (1.0 - 0.075 * press_t) * (1.0 - 0.10 * morph_pulse);
+        let draw_rect = Rect::from_center_size(rect.center(), rect.size() * press_scale);
+
         let dark_fg = color.r() < 120 && color.g() < 120 && color.b() < 120;
-        let tint_base = if dark_fg {
-            Color32::from_rgb(17, 19, 24)
+        let target_hover = if dark_fg {
+            Color32::from_rgba_unmultiplied(17, 19, 24, fill.a().saturating_add(24))
         } else {
-            Color32::WHITE
-        };
-        let bg = if resp.is_pointer_button_down_on() {
+            // Item 23: smoothly lerp surface from #040404/#141414 toward #242424 hover tint
+            let mix = 0.45f32;
             Color32::from_rgba_unmultiplied(
-                tint_base.r(),
-                tint_base.g(),
-                tint_base.b(),
-                fill.a().saturating_add(28),
+                ((fill.r() as f32) * (1.0 - mix) + 36.0 * mix).round() as u8,
+                ((fill.g() as f32) * (1.0 - mix) + 36.0 * mix).round() as u8,
+                ((fill.b() as f32) * (1.0 - mix) + 36.0 * mix).round() as u8,
+                fill.a().max(26).saturating_add(16),
             )
-        } else if resp.hovered() {
-            Color32::from_rgba_unmultiplied(
-                tint_base.r(),
-                tint_base.g(),
-                tint_base.b(),
-                fill.a().saturating_add(16),
-            )
-        } else {
-            fill
         };
+        let lerp_u8 = |a: u8, b: u8, t: f32| -> u8 {
+            ((a as f32) + ((b as f32) - (a as f32)) * t).round().clamp(0.0, 255.0) as u8
+        };
+        let bg = Color32::from_rgba_unmultiplied(
+            lerp_u8(fill.r(), target_hover.r(), hover_t),
+            lerp_u8(fill.g(), target_hover.g(), hover_t),
+            lerp_u8(fill.b(), target_hover.b(), hover_t),
+            lerp_u8(fill.a(), target_hover.a(), hover_t)
+                .saturating_add((18.0 * press_t).round() as u8),
+        );
         if bg.a() > 0 {
-            ui.painter().rect_filled(rect, corner_radius, bg);
+            ui.painter().rect_filled(draw_rect, corner_radius, bg);
         }
-        let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(icon_size));
+        let icon_rect = Rect::from_center_size(
+            draw_rect.center(),
+            Vec2::splat(icon_size * (1.0 - 0.06 * press_t)),
+        );
         paint_icon(ui.painter(), icon_rect, kind, color);
     }
     resp
