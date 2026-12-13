@@ -425,29 +425,30 @@ pub(crate) fn current_media_accent_rgb() -> Option<[u8; 3]> {
     read_shared_widget_media().album_color
 }
 
+fn decode_image_fallback(path: &str) -> Option<image::DynamicImage> {
+    #[cfg(target_os = "linux")]
+    {
+        let out = std::process::Command::new("magick")
+            .args([path, "-thumbnail", "24x24", "png:-"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())?;
+        image::load_from_memory(&out.stdout).ok()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = path;
+        None
+    }
+}
+
 fn extract_dominant_rgb_from_image(path: &str) -> Option<[u8; 3]> {
     // Use magic-byte format sniffing because Windows `TranscodedWallpaper` has no file extension.
-    let decoded = image::ImageReader::open(path)
+    let img = image::ImageReader::open(path)
         .ok()
         .and_then(|r| r.with_guessed_format().ok())
-        .and_then(|r| r.decode().ok());
-    let img = if let Some(i) = decoded {
-        i
-    } else {
-        #[cfg(target_os = "linux")]
-        {
-            let out = std::process::Command::new("magick")
-                .args([path, "-thumbnail", "24x24", "png:-"])
-                .output()
-                .ok()
-                .filter(|o| o.status.success())?;
-            image::load_from_memory(&out.stdout).ok()?
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            return None;
-        }
-    };
+        .and_then(|r| r.decode().ok())
+        .or_else(|| decode_image_fallback(path))?;
     let small = img.thumbnail(24, 24).to_rgb8();
     let mut best_sat = 0.0_f32;
     let mut best_rgb = None;
