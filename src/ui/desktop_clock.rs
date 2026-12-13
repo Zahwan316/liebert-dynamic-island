@@ -427,25 +427,20 @@ pub(crate) fn current_media_accent_rgb() -> Option<[u8; 3]> {
 
 fn extract_dominant_rgb_from_image(path: &str) -> Option<[u8; 3]> {
     // Use magic-byte format sniffing because Windows `TranscodedWallpaper` has no file extension.
-    let img = image::ImageReader::open(path)
+    let mut img = image::ImageReader::open(path)
         .ok()
         .and_then(|r| r.with_guessed_format().ok())
-        .and_then(|r| r.decode().ok())
-        .or_else(|| {
-            #[cfg(target_os = "linux")]
-            {
-                let out = std::process::Command::new("magick")
-                    .args([path, "-thumbnail", "24x24", "png:-"])
-                    .output()
-                    .ok()
-                    .filter(|o| o.status.success())?;
-                image::load_from_memory(&out.stdout).ok()
-            }
-            #[cfg(not(target_os = "linux"))]
-            {
-                None
-            }
-        })?;
+        .and_then(|r| r.decode().ok());
+    #[cfg(target_os = "linux")]
+    if img.is_none()
+        && let Ok(out) = std::process::Command::new("magick")
+            .args([path, "-thumbnail", "24x24", "png:-"])
+            .output()
+        && out.status.success()
+    {
+        img = image::load_from_memory(&out.stdout).ok();
+    }
+    let img = img?;
     let small = img.thumbnail(24, 24).to_rgb8();
     let mut best_sat = 0.0_f32;
     let mut best_rgb = None;

@@ -1674,12 +1674,13 @@ impl DesktopClockLayeredWindow {
             }
         }
         let ctx_menu_open = crate::ui::desktop_clock::is_widget_context_menu_open(kind);
-        let cadence = if wnd.drag_press_started.is_some() || ctx_menu_open {
-            Duration::from_millis(33)
-        } else if matches!(
-            kind,
-            DesktopWidgetKind::Visualizer | DesktopWidgetKind::Lyric
-        ) {
+        let cadence = if wnd.drag_press_started.is_some()
+            || ctx_menu_open
+            || matches!(
+                kind,
+                DesktopWidgetKind::Visualizer | DesktopWidgetKind::Lyric
+            )
+        {
             Duration::from_millis(33)
         } else if config.desktop_clock_show_seconds {
             Duration::from_millis(450)
