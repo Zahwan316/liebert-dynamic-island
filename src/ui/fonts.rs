@@ -14,6 +14,25 @@ impl AsRef<[u8]> for MmapFont {
     }
 }
 
+struct StaticFont(&'static [u8]);
+
+impl AsRef<[u8]> for StaticFont {
+    fn as_ref(&self) -> &[u8] {
+        self.0
+    }
+}
+
+const POPPINS_REGULAR: &[u8] = include_bytes!("../../assets/fonts/Poppins-Regular.ttf");
+const POPPINS_BOLD: &[u8] = include_bytes!("../../assets/fonts/Poppins-Bold.ttf");
+
+fn bundled_poppins_regular() -> Arc<dyn AsRef<[u8]> + Send + Sync> {
+    Arc::new(StaticFont(POPPINS_REGULAR))
+}
+
+fn bundled_poppins_bold() -> Arc<dyn AsRef<[u8]> + Send + Sync> {
+    Arc::new(StaticFont(POPPINS_BOLD))
+}
+
 pub fn load_font_blob(path: &str) -> Option<Arc<dyn AsRef<[u8]> + Send + Sync>> {
     if let Ok(file) = std::fs::File::open(path) {
         // SAFETY: system font files are immutable during runtime; fallback to fs::read if mmap fails.
@@ -101,6 +120,7 @@ pub fn apply_taskbar_fonts_light(ctx: &egui::Context, font_name: &str) {
         .insert(egui::FontFamily::Proportional, Vec::new());
     let trimmed = font_name.trim();
     if !trimmed.is_empty()
+        && !trimmed.eq_ignore_ascii_case("Poppins")
         && let Some(found) = platform_light::list_installed_fonts()
             .into_iter()
             .find(|f| f.name.eq_ignore_ascii_case(trimmed))
@@ -114,16 +134,14 @@ pub fn apply_taskbar_fonts_light(ctx: &egui::Context, font_name: &str) {
             blob,
             0u32,
         );
-    } else if let Some(spec) = platform_light::base_fallback_fonts().into_iter().next()
-        && let Some(blob) = load_font_blob(&spec.path)
-    {
+    } else {
         insert_font_file_into_family(
             &mut defs,
             &egui::FontFamily::Proportional,
             true,
-            spec.name,
-            blob,
-            spec.face_indices.first().copied().unwrap_or(0),
+            "poppins_regular".to_owned(),
+            bundled_poppins_regular(),
+            0u32,
         );
     }
     let prop_list = defs
@@ -149,14 +167,16 @@ fn apply_configured_fonts_with_options(
 
     let trimmed = font_name.trim();
     let mut user_selected_regular_fallback: Option<String> = None;
+    let mut selected_custom = false;
 
-    if !trimmed.is_empty() {
+    if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("Poppins") {
         let installed = platform_light::list_installed_fonts();
         if let Some(found) = installed
             .iter()
             .find(|f| f.name.eq_ignore_ascii_case(trimmed))
             && let Some(blob) = load_font_blob(&found.path)
         {
+            selected_custom = true;
             let selected_is_bold = trimmed.to_ascii_lowercase().contains("bold");
             insert_font_file_into_family(
                 &mut defs,
@@ -185,6 +205,25 @@ fn apply_configured_fonts_with_options(
                 user_selected_regular_fallback = Some("user_selected_font".to_owned());
             }
         }
+    }
+
+    if !selected_custom {
+        insert_font_file_into_family(
+            &mut defs,
+            &egui::FontFamily::Proportional,
+            true,
+            "poppins_regular".to_owned(),
+            bundled_poppins_regular(),
+            0u32,
+        );
+        insert_font_file_into_family(
+            &mut defs,
+            &lyrics_bold_family(),
+            true,
+            "poppins_bold".to_owned(),
+            bundled_poppins_bold(),
+            0u32,
+        );
     }
 
     // Always register the lightweight primary system Bold face for expanded headers, bold clock,

@@ -8,6 +8,18 @@ tags:
 
 # 04 - Changelog & Dev Log
 
+## 2026-12-13
+
+### Added (v0.6.0)
+- `src/ui/dock.rs`, `src/dock.rs`: Redesign Dock, Media Wing, All Application, Tray, Wifi, dan Sounds popup berdasarkan referensi `assets/Dock-*.png` dengan palet `#040404` / `#141414` / `#242424` / `#F2F2F2` / `#8A8A8A` serta animasi spring & morph.
+- `src/ui/dock.rs`, `src/dock.rs`: Menambahkan context menu aplikasi di Dock & All Application (`Open / Run`, `Run as Administrator`, `Focus Window`, `Pin / Unpin`, `Open File Location`, `Close Window`, `Force Close`), tombol **Show Desktop**, serta trigger global tombol Windows/Super (`poll_super_key_tap`) yang langsung memfokuskan search box.
+- `src/config.rs`, `src/ui/dock.rs`, `src/ui/settings.rs`: Menambahkan 10 custom layout Dock tambahan (total 20 layout) dan opsi `reduced_motion` (`NEW`) di Settings untuk Windows & Linux.
+- `src/ui/mod.rs`: Menambahkan **Hover Anticipation** dan dukungan **Reduced Motion Mode** (120 ms cross-fade) pada Dynamic Island.
+- `assets/fonts/`, `src/ui/fonts.rs`, `installer/windows/installer.nsi`, `scripts/build-appimage.sh`, `scripts/build-linux-release.sh`, `packaging/aur/PKGBUILD`: Menjadikan **Poppins** sebagai font default bawaan dan menyertakannya ke dalam installer Windows & Linux.
+
+### Changed (v0.6.0)
+- `src/ui/dock.rs`, `src/platform/windows_overlay.rs`, `src/platform/wayland_layer.rs`, `src/ui/mod.rs`: Menyatukan eksekusi `DockUiAction` melalui helper `apply_dock_ui_action` di seluruh backend.
+
 ## 2026-12-06
 
 ### Added (v0.5.9)

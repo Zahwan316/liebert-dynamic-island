@@ -2496,14 +2496,19 @@ impl IslandApp {
         } else {
             0.0
         };
-        let (next_morph, next_morph_vel) = step_spring(
-            self.notch_morph,
-            self.notch_morph_vel,
-            target_morph,
-            18.0,
-            1.0,
-            dt,
-        );
+        let (next_morph, next_morph_vel) = if self.config.reduced_motion {
+            let alpha = (dt / 0.12).min(1.0);
+            (self.notch_morph + (target_morph - self.notch_morph) * alpha, 0.0)
+        } else {
+            step_spring(
+                self.notch_morph,
+                self.notch_morph_vel,
+                target_morph,
+                18.0,
+                1.0,
+                dt,
+            )
+        };
         self.notch_morph = next_morph.clamp(0.0, 1.0);
         self.notch_morph_vel =
             if (target_morph - self.notch_morph).abs() < 0.002 && next_morph_vel.abs() < 0.02 {
@@ -2725,7 +2730,15 @@ impl IslandApp {
             }
         }
 
-        let target = self.target_size();
+        let mut target = self.target_size();
+        // Hover Anticipation (Item 4): subtle +4.5% width & +2px height micro-expansion before click/expand
+        if raw_hovered
+            && self.state.visual != IslandVisualState::Expanded
+            && !self.config.reduced_motion
+        {
+            target.x = (target.x * 1.045).round();
+            target.y = (target.y + 2.0 * self.config.scale).round();
+        }
         if became_visible {
             let s = self.config.scale;
             self.current_size = Vec2::new(
@@ -2748,22 +2761,33 @@ impl IslandApp {
             (17.0, 1.0)
         };
 
-        let (nx, vx) = step_spring(
-            self.current_size.x,
-            self.size_velocity.x,
-            target.x,
-            omega_x,
-            zeta_x,
-            dt,
-        );
-        let (ny, vy) = step_spring(
-            self.current_size.y,
-            self.size_velocity.y,
-            target.y,
-            omega_y,
-            zeta_y,
-            dt,
-        );
+        let (nx, vx, ny, vy) = if self.config.reduced_motion {
+            let alpha = (dt / 0.12).min(1.0);
+            (
+                self.current_size.x + (target.x - self.current_size.x) * alpha,
+                0.0,
+                self.current_size.y + (target.y - self.current_size.y) * alpha,
+                0.0,
+            )
+        } else {
+            let (nx, vx) = step_spring(
+                self.current_size.x,
+                self.size_velocity.x,
+                target.x,
+                omega_x,
+                zeta_x,
+                dt,
+            );
+            let (ny, vy) = step_spring(
+                self.current_size.y,
+                self.size_velocity.y,
+                target.y,
+                omega_y,
+                zeta_y,
+                dt,
+            );
+            (nx, vx, ny, vy)
+        };
         let min_w = (60.0 * self.config.scale).min(target.x);
         let min_h = (22.0 * self.config.scale).min(target.y);
         self.current_size = Vec2::new(nx.max(min_w), ny.max(min_h));
@@ -3584,6 +3608,9 @@ impl IslandApp {
         }
 
         if self.config.dock_enabled && !self.is_any_fullscreen_active() {
+            if crate::dock::poll_super_key_tap() {
+                dock::trigger_super_all_apps(&mut self.dock_state);
+            }
             self.dock_state.refresh_running_if_due(now);
             let sz = dock::estimate_dock_bar_size(&self.config, &self.dock_state);
             let dock_x = ((mon_size.x - sz.x) * 0.5).max(0.0);
@@ -3604,19 +3631,7 @@ impl IslandApp {
             let ds_ref = &mut self.dock_state;
             ctx.show_viewport_immediate(vp_id, builder, |ui, _| {
                 let act = dock::render_dock_bar(ui, cfg_ref, ds_ref);
-                if act.toggle_all_apps {
-                    ds_ref.all_apps_open = !ds_ref.all_apps_open;
-                    if !ds_ref.all_apps_open {
-                        ds_ref.free_popup_cache();
-                    }
-                }
-                if let Some(id) = act.focus_window {
-                    crate::dock::focus_running_app(&id);
-                }
-                if let Some(exec) = act.launch_exec {
-                    crate::dock::launch_app(&exec);
-                }
-                if act.config_changed {
+                if dock::apply_dock_ui_action(act, ds_ref) {
                     aux_config_dirty = true;
                 }
                 ui.ctx().request_repaint_after(Duration::from_millis(900));
@@ -3646,18 +3661,13 @@ impl IslandApp {
                 let ds_ref = &mut self.dock_state;
                 ctx.show_viewport_immediate(pop_id, pop_builder, |ui, _| {
                     let act = dock::render_all_apps_popup(ui, cfg_ref, ds_ref);
-                    if act.toggle_all_apps || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                         ds_ref.all_apps_open = false;
                         ds_ref.free_popup_cache();
+                        ds_ref.all_apps_ctx_menu = None;
                     }
-                    if let Some(exec) = act.launch_exec {
-                        crate::dock::launch_app(&exec);
-                    }
-                    if act.config_changed {
+                    if dock::apply_dock_ui_action(act, ds_ref) {
                         aux_config_dirty = true;
-                    }
-                    if let Some(pwr) = act.power_action {
-                        crate::dock::execute_power_action(pwr);
                     }
                 });
             }

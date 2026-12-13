@@ -19,6 +19,8 @@ mkdir -p "$STAGE_DIR"
 cp "target/release/$BIN_NAME" "$STAGE_DIR/$BIN_NAME"
 cp LICENSE.md README.md "$STAGE_DIR/"
 cp "assets/$BIN_NAME.desktop" "assets/$BIN_NAME.png" "$STAGE_DIR/"
+mkdir -p "$STAGE_DIR/fonts"
+cp "assets/fonts/Poppins-"*.ttf "$STAGE_DIR/fonts/"
 chmod 755 "$STAGE_DIR/$BIN_NAME"
 
 tar -C "$ROOT_DIR/dist/staging" -czf "$ROOT_DIR/dist/$STAGE_NAME.tar.gz" "$STAGE_NAME"

@@ -11,12 +11,13 @@ use crate::config::{
     Config, DockAllAppsGrouping, DockAllAppsLayout, DockColorMode, DockLauncherIcon,
     DockLayoutStyle, DockPinnedApp, DockPopupPosition, DockPosition, DockTheme, ThemeMode,
 };
-use crate::controls::{ControlsCommand, dispatch_widget_control};
+use crate::controls::{ControlsCommand, dispatch_widget_control, read_shared_snapshot};
 use crate::dock::{
     DockAppEntry, DockRunningApp, PowerAction, capture_window_preview_rgba, close_running_app,
     current_os_username, discover_installed_apps, discover_windows_taskbar_pinned_apps,
-    force_close_running_app, list_dock_tray_items, list_running_apps, load_app_icon_rgba,
-    matches_pinned,
+    focus_running_app, force_close_running_app, launch_app, launch_app_as_admin,
+    list_dock_tray_items, list_running_apps, load_app_icon_rgba, matches_pinned,
+    open_app_location, show_desktop,
 };
 use crate::platform::MediaCommand;
 use crate::ui::desktop_clock::read_shared_widget_media;
@@ -66,6 +67,19 @@ fn dispatch_shared_media_command(cmd: MediaCommand) {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DockTrayPopupKind {
+    Tray,
+    Wifi,
+    Sounds,
+}
+
+#[derive(Clone)]
+pub struct AllAppsContextMenu {
+    pub app: DockAppEntry,
+    pub pos: Pos2,
+}
+
 #[derive(Clone)]
 pub struct DockContextMenu {
     pub name: String,
@@ -85,6 +99,7 @@ pub struct DockRuntimeState {
     pub all_apps_open: bool,
     pub installed_apps: Option<Vec<DockAppEntry>>,
     pub app_search: String,
+    pub app_search_focus_pending: bool,
     pub confirm_power: Option<PowerAction>,
     pub hovered_tooltip: Option<String>,
     pub hovered_slot: Option<usize>,
@@ -102,6 +117,15 @@ pub struct DockRuntimeState {
     pub dock_menu_open: bool,
     pub dock_menu_anchor_x: f32,
     pub dock_menu_anim: f32,
+    pub tray_popup: Option<DockTrayPopupKind>,
+    pub tray_popup_anchor_x: f32,
+    pub tray_popup_anim: f32,
+    pub tray_popup_vel: f32,
+    pub bar_w_spring: f32,
+    pub bar_w_vel: f32,
+    pub media_cover_scale: f32,
+    pub media_cover_vel: f32,
+    pub all_apps_ctx_menu: Option<AllAppsContextMenu>,
     pub auto_hide_reveal: f32,
     pub auto_hide_leave_since: Option<Instant>,
     pub context_menu: Option<DockContextMenu>,
@@ -161,6 +185,11 @@ impl DockRuntimeState {
             || self.auto_hide_leave_since.is_some()
             || self.hover_vels.iter().any(|v| v.abs() > 0.01)
             || self.hover_scales.iter().any(|s| (*s - 1.0).abs() > 0.01)
+            || self.bar_w_vel.abs() > 0.5
+            || self.tray_popup_vel.abs() > 0.01
+            || (self.tray_popup.is_some() && (self.tray_popup_anim - 1.0).abs() > 0.01)
+            || (self.tray_popup.is_none() && self.tray_popup_anim > 0.01)
+            || self.media_cover_vel.abs() > 0.01
             || (self.hovered_slot.is_some()
                 && ((self.preview_spring - 1.0).abs() > 0.01 || self.preview_vel.abs() > 0.01))
     }
@@ -248,9 +277,69 @@ pub struct DockUiAction {
     pub config_changed: bool,
     pub focus_window: Option<String>,
     pub launch_exec: Option<String>,
+    pub launch_as_admin: Option<String>,
+    pub show_desktop: bool,
     pub power_action: Option<PowerAction>,
     pub open_settings: bool,
     pub open_task_manager: bool,
+}
+
+/// Opens (or toggles closed) the Dock and All Apps Search overlay when the Super/Windows key is tapped.
+pub fn trigger_super_all_apps(state: &mut DockRuntimeState) {
+    state.context_menu = None;
+    state.dock_menu_open = false;
+    state.tray_popup = None;
+    state.all_apps_ctx_menu = None;
+    state.auto_hide_reveal = 1.0;
+    state.auto_hide_leave_since = None;
+    if state.all_apps_open {
+        state.all_apps_open = false;
+        state.free_popup_cache();
+    } else {
+        state.all_apps_open = true;
+        state.app_search_focus_pending = true;
+        state.ensure_installed_loaded();
+    }
+}
+
+/// Applies a `DockUiAction` consistently across Windows, Wayland, and X11 dock backends.
+/// Returns `true` if `config` was modified and should be persisted.
+pub fn apply_dock_ui_action(action: DockUiAction, state: &mut DockRuntimeState) -> bool {
+    if action.toggle_all_apps {
+        state.all_apps_open = !state.all_apps_open;
+        if state.all_apps_open {
+            state.app_search_focus_pending = true;
+            state.ensure_installed_loaded();
+            state.tray_popup = None;
+            state.context_menu = None;
+            state.dock_menu_open = false;
+        } else {
+            state.free_popup_cache();
+            state.all_apps_ctx_menu = None;
+        }
+    }
+    if let Some(id) = action.focus_window {
+        focus_running_app(&id);
+    }
+    if let Some(exec) = action.launch_exec {
+        launch_app(&exec);
+    }
+    if let Some(exec) = action.launch_as_admin {
+        launch_app_as_admin(&exec);
+    }
+    if action.show_desktop {
+        show_desktop();
+    }
+    if let Some(pwr) = action.power_action {
+        crate::dock::execute_power_action(pwr);
+    }
+    if action.open_task_manager {
+        crate::dock::open_task_manager();
+    }
+    if action.open_settings {
+        request_dock_open_settings();
+    }
+    action.config_changed
 }
 
 struct DockPalette {
@@ -298,11 +387,11 @@ impl DockPalette {
                 }
             }
             DockTheme::NotchPill => {
-                // Dynamic Island signature obsidian notch-pill aesthetic
+                // Dynamic Island signature obsidian notch-pill aesthetic (#040404 / #F2F2F2)
                 if is_light {
                     ([245, 246, 250], default_accent, [18, 20, 26])
                 } else {
-                    ([16, 16, 20], default_accent, [245, 245, 248])
+                    ([4, 4, 4], default_accent, [242, 242, 242])
                 }
             }
             DockTheme::MacOSGlass => {
@@ -392,7 +481,9 @@ impl DockPalette {
         } else {
             Color32::from_rgba_unmultiplied(255, 255, 255, 22)
         };
-        let inner_border = if is_modernize {
+        let inner_border = if config.dock_theme == DockTheme::NotchPill && !is_light {
+            Color32::from_rgb(36, 36, 36)
+        } else if is_modernize {
             if is_light {
                 Color32::from_rgba_unmultiplied(24, 28, 36, 28)
             } else {
@@ -404,7 +495,11 @@ impl DockPalette {
             Color32::from_rgba_unmultiplied(255, 255, 255, 32)
         };
         let text = Color32::from_rgb(text_rgb[0], text_rgb[1], text_rgb[2]);
-        let muted = Color32::from_rgba_unmultiplied(text_rgb[0], text_rgb[1], text_rgb[2], 172);
+        let muted = if config.dock_theme == DockTheme::NotchPill && !is_light {
+            Color32::from_rgb(138, 138, 138)
+        } else {
+            Color32::from_rgba_unmultiplied(text_rgb[0], text_rgb[1], text_rgb[2], 172)
+        };
         let divider = if is_light {
             Color32::from_rgba_unmultiplied(24, 28, 36, 36)
         } else {
@@ -514,10 +609,16 @@ pub fn estimate_dock_bar_size(config: &Config, state: &DockRuntimeState) -> Vec2
         (if !slots.is_empty() { 12.0 } else { 0.0 })
             + if has_running_extra { 12.0 } else { 0.0 }
     };
-    let tray_extra = if config.dock_show_tray { 76.0 } else { 0.0 };
     let is_vertical = matches!(config.dock_position, DockPosition::Left | DockPosition::Right);
+    let tray_extra = if is_vertical {
+        if config.dock_show_tray { 76.0 } else { 24.0 }
+    } else if config.dock_show_tray {
+        202.0
+    } else {
+        26.0
+    };
     let media_extra = if config.dock_show_media {
-        if is_vertical { 72.0 } else { 176.0 }
+        if is_vertical { 72.0 } else { 208.0 }
     } else {
         0.0
     };
@@ -559,12 +660,17 @@ pub fn estimate_dock_bar_size(config: &Config, state: &DockRuntimeState) -> Vec2
         return Vec2::new(bar_w.round(), span.clamp(160.0, 960.0).round());
     }
 
+    let popup_headroom = if state.tray_popup.is_some() || state.tray_popup_anim > 0.02 {
+        256.0
+    } else {
+        168.0
+    };
     let bar_h = if config.dock_auto_hide && state.auto_hide_reveal < 0.05 && !state.all_apps_open {
         14.0
     } else {
-        icon_sz + 20.0 + deck_extra + mag_extra * 0.5 + 168.0
+        icon_sz + 20.0 + deck_extra + mag_extra * 0.5 + popup_headroom
     };
-    Vec2::new(span.clamp(140.0, 1280.0).round(), bar_h.round())
+    Vec2::new(span.clamp(140.0, 1440.0).round(), bar_h.round())
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -779,7 +885,10 @@ pub fn render_dock_bar(
     };
     let bar_t = raw_icon_sz + 20.0 + deck_extra;
     let has_running_extra = slots.len() > pinned_count && pinned_count > 0;
-    let show_dividers = layout_style != DockLayoutStyle::MinimalCapsule;
+    let show_dividers = !matches!(
+        layout_style,
+        DockLayoutStyle::MinimalCapsule | DockLayoutStyle::QuietCapsule
+    );
     let total_items = 1 + slots.len();
     let div_extra = if show_dividers {
         (if !slots.is_empty() { 12.0 } else { 0.0 })
@@ -787,15 +896,24 @@ pub fn render_dock_bar(
     } else {
         0.0
     };
-    let tray_extra = if config.dock_show_tray { 76.0 } else { 0.0 };
+    let tray_extra = if is_vertical {
+        if config.dock_show_tray { 76.0 } else { 24.0 }
+    } else if config.dock_show_tray {
+        202.0
+    } else {
+        26.0
+    };
     let media_extra = if config.dock_show_media {
-        if is_vertical { 72.0 } else { 176.0 }
+        if is_vertical { 72.0 } else { 208.0 }
     } else {
         0.0
     };
     let split_extra = match layout_style {
-        DockLayoutStyle::SplitIsland => 22.0,
-        DockLayoutStyle::CyberRail => 36.0,
+        DockLayoutStyle::SplitIsland | DockLayoutStyle::IslandGroups => 22.0,
+        DockLayoutStyle::CyberRail | DockLayoutStyle::SignalRail => 36.0,
+        DockLayoutStyle::MediaFocus => 46.0,
+        DockLayoutStyle::TrayCluster => 18.0,
+        DockLayoutStyle::Workbench => 10.0,
         _ => 0.0,
     };
     let pin_btn_extra = if pal.is_modernize { 32.0 } else { 0.0 };
@@ -814,10 +932,35 @@ pub fn render_dock_bar(
     let gap = (raw_gap * fit_ratio).max(2.0);
     let pad_x = raw_pad_x;
 
-    let bar_span = ((total_items as f32) * icon_sz
+    let target_bar_span = ((total_items as f32) * icon_sz
         + ((total_items.saturating_sub(1)) as f32) * gap
         + fixed_extra)
         .min(max_canvas_span);
+
+    let dt_bar = ui.input(|i| i.unstable_dt).clamp(0.004, 0.05);
+    let bar_span = if config.dock_animation_enabled && !config.reduced_motion {
+        if state.bar_w_spring <= 1.0 {
+            state.bar_w_spring = target_bar_span;
+            state.bar_w_vel = 0.0;
+        } else {
+            let disp = target_bar_span - state.bar_w_spring;
+            if disp.abs() > 0.35 || state.bar_w_vel.abs() > 0.5 {
+                let accel = disp * 340.0 - state.bar_w_vel * 26.0;
+                state.bar_w_vel += accel * dt_bar;
+                state.bar_w_spring = (state.bar_w_spring + state.bar_w_vel * dt_bar)
+                    .clamp(80.0, max_canvas_span);
+                ui.ctx().request_repaint();
+            } else {
+                state.bar_w_spring = target_bar_span;
+                state.bar_w_vel = 0.0;
+            }
+        }
+        state.bar_w_spring
+    } else {
+        state.bar_w_spring = target_bar_span;
+        state.bar_w_vel = 0.0;
+        target_bar_span
+    };
 
     let bar_h = bar_t;
     let bar_w = bar_span;
@@ -842,20 +985,34 @@ pub fn render_dock_bar(
 
     // Background painting per DockLayoutStyle (10 distinct structural layouts)
     let cr_u8 = match layout_style {
-        DockLayoutStyle::MinimalCapsule | DockLayoutStyle::MacOsFloating => {
+        DockLayoutStyle::MinimalCapsule
+        | DockLayoutStyle::MacOsFloating
+        | DockLayoutStyle::QuietCapsule => {
             if config.dock_theme == DockTheme::NotchPill {
                 ((bar_h * 0.5).round() as u8).clamp(14, 28)
             } else {
                 config.dock_corner_radius.clamp(8.0, 28.0).round() as u8
             }
         }
-        DockLayoutStyle::Windows11Taskbar | DockLayoutStyle::CompactShelf => 12,
-        DockLayoutStyle::UbuntuEdge | DockLayoutStyle::CyberRail => 6,
-        DockLayoutStyle::CommandDeck => 16,
-        DockLayoutStyle::NotchBay | DockLayoutStyle::SplitIsland | DockLayoutStyle::BentoTiles => 14,
+        DockLayoutStyle::Windows11Taskbar
+        | DockLayoutStyle::CompactShelf
+        | DockLayoutStyle::CompactStack => 12,
+        DockLayoutStyle::UbuntuEdge
+        | DockLayoutStyle::CyberRail
+        | DockLayoutStyle::SignalRail => 6,
+        DockLayoutStyle::CommandDeck | DockLayoutStyle::Workbench => 16,
+        DockLayoutStyle::NotchBay
+        | DockLayoutStyle::NotchRibbon
+        | DockLayoutStyle::SplitIsland
+        | DockLayoutStyle::IslandGroups
+        | DockLayoutStyle::BentoTiles
+        | DockLayoutStyle::IconGarden
+        | DockLayoutStyle::MediaFocus
+        | DockLayoutStyle::TrayCluster
+        | DockLayoutStyle::ActiveLedge => 14,
     };
     let bar_r = match layout_style {
-        DockLayoutStyle::NotchBay => CornerRadius {
+        DockLayoutStyle::NotchBay | DockLayoutStyle::NotchRibbon => CornerRadius {
             nw: cr_u8,
             ne: cr_u8,
             sw: 0,
@@ -866,9 +1023,14 @@ pub fn render_dock_bar(
 
     let p = ui.painter();
     match layout_style {
-        DockLayoutStyle::SplitIsland | DockLayoutStyle::BentoTiles => {
-            // SplitIsland & BentoTiles draw per-section / per-tile surfaces instead of one monolith bar
-            if layout_style == DockLayoutStyle::SplitIsland {
+        DockLayoutStyle::SplitIsland
+        | DockLayoutStyle::IslandGroups
+        | DockLayoutStyle::BentoTiles
+        | DockLayoutStyle::IconGarden
+        | DockLayoutStyle::TrayCluster => {
+            if layout_style == DockLayoutStyle::SplitIsland
+                || layout_style == DockLayoutStyle::IslandGroups
+            {
                 let left_w = pad_x + icon_sz + 10.0;
                 let right_w: f32 = if config.dock_show_media || config.dock_show_tray {
                     (media_extra + tray_extra + 14.0).min(bar_w * 0.48)
@@ -888,28 +1050,54 @@ pub fn render_dock_bar(
                     p.rect_filled(right_rect, CornerRadius::same(cr_u8), pal.bar_fill);
                     p.rect_stroke(right_rect, CornerRadius::same(cr_u8), Stroke::new(1.0, pal.inner_border), egui::StrokeKind::Inside);
                 }
+                if layout_style == DockLayoutStyle::IslandGroups {
+                    let gap = 8.0;
+                    for (start, width) in [
+                        (bar_rect.left() + left_w + 4.0, (bar_rect.width() - left_w - right_w - 16.0).max(40.0)),
+                        (bar_rect.right() - right_w + gap, (right_w - gap).max(32.0)),
+                    ] {
+                        let group = Rect::from_min_size(
+                            Pos2::new(start, bar_rect.top() + 2.0),
+                            Vec2::new(width, (bar_rect.height() - 4.0).max(12.0)),
+                        );
+                        p.rect_filled(group, CornerRadius::same(9), pal.popup_fill);
+                    }
+                }
             } else {
-                // BentoTiles: subtle translucent backing tray + individual squircle tiles painted per item
                 p.rect_filled(
                     bar_rect,
                     CornerRadius::same(cr_u8),
                     Color32::from_rgba_unmultiplied(pal.bar_fill.r(), pal.bar_fill.g(), pal.bar_fill.b(), 110),
                 );
+                if layout_style == DockLayoutStyle::TrayCluster && config.dock_show_tray {
+                    let tray_w = 82.0_f32.min(bar_rect.width() * 0.35);
+                    let tray_rect = Rect::from_min_max(
+                        Pos2::new(bar_rect.right() - tray_w - 5.0, bar_rect.top() + 3.0),
+                        Pos2::new(bar_rect.right() - 5.0, bar_rect.bottom() - 3.0),
+                    );
+                    p.rect_filled(tray_rect, CornerRadius::same(9), pal.popup_fill);
+                }
             }
         }
-        DockLayoutStyle::CompactShelf => {
+        DockLayoutStyle::CompactShelf | DockLayoutStyle::CompactStack => {
             let shelf_rect = Rect::from_min_max(
                 Pos2::new(bar_rect.left() + 6.0, bar_rect.bottom() - 16.0),
                 Pos2::new(bar_rect.right() - 6.0, bar_rect.bottom()),
             );
             p.rect_filled(shelf_rect, CornerRadius::same(8), pal.bar_fill);
             p.rect_stroke(shelf_rect, CornerRadius::same(8), Stroke::new(1.0, pal.inner_border), egui::StrokeKind::Inside);
+            if layout_style == DockLayoutStyle::CompactStack {
+                p.line_segment(
+                    [Pos2::new(shelf_rect.left() + 10.0, shelf_rect.top() + 3.0), Pos2::new(shelf_rect.right() - 10.0, shelf_rect.top() + 3.0)],
+                    Stroke::new(1.0, pal.accent),
+                );
+            }
         }
-        DockLayoutStyle::CyberRail => {
+        DockLayoutStyle::CyberRail | DockLayoutStyle::SignalRail => {
             p.rect_filled(bar_rect, bar_r, pal.bar_fill);
             p.line_segment(
                 [Pos2::new(bar_rect.left() + 8.0, bar_rect.top() + 1.0), Pos2::new(bar_rect.right() - 8.0, bar_rect.top() + 1.0)],
-                Stroke::new(1.5, pal.accent),
+                Stroke::new(if layout_style == DockLayoutStyle::SignalRail { 2.0 } else { 1.5 }, pal.accent),
             );
             p.line_segment(
                 [Pos2::new(bar_rect.left() + 8.0, bar_rect.bottom() - 1.0), Pos2::new(bar_rect.right() - 8.0, bar_rect.bottom() - 1.0)],
@@ -931,6 +1119,18 @@ pub fn render_dock_bar(
                     bar_r,
                     Stroke::new(1.0, pal.inner_border),
                     egui::StrokeKind::Inside,
+                );
+            }
+            if layout_style == DockLayoutStyle::NotchRibbon {
+                p.line_segment(
+                    [Pos2::new(bar_rect.left() + 14.0, bar_rect.bottom() - 1.5), Pos2::new(bar_rect.right() - 14.0, bar_rect.bottom() - 1.5)],
+                    Stroke::new(2.0, pal.accent),
+                );
+            }
+            if layout_style == DockLayoutStyle::Workbench {
+                p.line_segment(
+                    [Pos2::new(bar_rect.left() + 10.0, bar_rect.top() + 4.0), Pos2::new(bar_rect.left() + 10.0, bar_rect.bottom() - 4.0)],
+                    Stroke::new(2.0, pal.accent),
                 );
             }
         }
@@ -967,7 +1167,7 @@ pub fn render_dock_bar(
         };
         let cross_c = if is_vertical {
             bar_rect.center().x
-        } else if layout_style == DockLayoutStyle::CommandDeck {
+        } else if matches!(layout_style, DockLayoutStyle::CommandDeck | DockLayoutStyle::Workbench) {
             bar_rect.center().y + 1.0
         } else {
             bar_rect.center().y - 1.5
@@ -980,7 +1180,7 @@ pub fn render_dock_bar(
             }
         };
 
-        if layout_style == DockLayoutStyle::CommandDeck && !is_vertical {
+        if matches!(layout_style, DockLayoutStyle::CommandDeck | DockLayoutStyle::Workbench) && !is_vertical {
             ui.painter().text(
                 Pos2::new(bar_rect.left() + pad_x, bar_rect.top() + 7.0),
                 Align2::LEFT_CENTER,
@@ -1095,6 +1295,7 @@ pub fn render_dock_bar(
         if apps_resp.clicked() {
             state.context_menu = None;
             state.dock_menu_open = false;
+            state.app_search_focus_pending = true;
             action.toggle_all_apps = true;
         }
         axis += icon_sz + gap;
@@ -1337,64 +1538,201 @@ pub fn render_dock_bar(
         }
 
         // Integrated Dock Media Widget Wing (album cover, track info, controls, interactive progress bar)
-        if config.dock_show_media && !is_vertical && axis + 150.0 <= bar_rect.right() - pad_x + 4.0 {
+        if config.dock_show_media && !is_vertical && axis + 140.0 <= bar_rect.right() - pad_x + 4.0 {
             if show_dividers {
                 paint_dock_divider(ui.painter(), axis + 3.0, cross_c, icon_sz * 0.60, pal.divider);
                 axis += 12.0;
             }
-            let media_w = 160.0_f32.min((bar_rect.right() - pad_x - axis - tray_extra).max(120.0));
+            let media_w = 196.0_f32.min((bar_rect.right() - pad_x - axis - tray_extra).max(120.0));
             let media_rect = Rect::from_center_size(
                 Pos2::new(axis + media_w * 0.5, cross_c),
-                Vec2::new(media_w, icon_sz.max(30.0)),
+                Vec2::new(media_w, icon_sz.max(32.0)),
             );
-            render_dock_media_wing(ui, media_rect, state, &pal);
+            render_dock_media_wing(ui, media_rect, state, &pal, config.reduced_motion);
             axis += media_w + 6.0;
         }
 
-        // Open System Tray section on the right side of the Dock
-        if config.dock_show_tray && !is_vertical && axis + 44.0 <= bar_rect.right() {
+        // Right System Controls (^ Tray, WiFi, Sound, Clock & Date) + Show Desktop
+        if config.dock_show_tray && !is_vertical && axis + 80.0 <= bar_rect.right() {
             if show_dividers {
                 paint_dock_divider(ui.painter(), axis + 3.0, cross_c, icon_sz * 0.60, pal.divider);
                 axis += 12.0;
             }
-            let tray_items = list_dock_tray_items();
-            for (ti, item) in tray_items.iter().enumerate() {
-                if axis + 20.0 > bar_rect.right() - 2.0 {
-                    break;
-                }
-                let trect = Rect::from_center_size(Pos2::new(axis + 9.0, cross_c), Vec2::splat(20.0));
-                let tresp = ui
-                    .interact(
-                        trect,
-                        ui.scope_id().with(("dock_tray", ti)),
-                        Sense::click(),
-                    )
-                    .on_hover_cursor(CursorIcon::PointingHand);
-                if tresp.hovered() {
-                    ui.painter()
-                        .rect_filled(trect, CornerRadius::same(6), pal.glass_sheen);
-                    new_tooltip = Some((item.label.clone(), trect.center_top()));
-                }
-                let icon = match item.id.as_str() {
-                    "wifi" => IconKind::Wifi,
-                    "bt" => IconKind::Bluetooth,
-                    _ => IconKind::Volume,
-                };
-                let col = if item.status == "on" {
-                    pal.accent
+            let snap = read_shared_snapshot();
+
+            // 1) Tray Overflow Chevron (^)
+            let chev_rect = Rect::from_center_size(Pos2::new(axis + 10.0, cross_c), Vec2::splat(22.0));
+            let chev_resp = ui
+                .interact(chev_rect, ui.scope_id().with("dock_tray_chev"), Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand);
+            let chev_active = state.tray_popup == Some(DockTrayPopupKind::Tray);
+            if chev_active || chev_resp.hovered() {
+                ui.painter().rect_filled(chev_rect, CornerRadius::same(6), pal.glass_sheen);
+            }
+            if chev_resp.hovered() {
+                new_tooltip = Some(("System Tray".to_owned(), chev_rect.center_top()));
+            }
+            let cc = chev_rect.center();
+            let chev_col = if chev_active { pal.accent } else { pal.text };
+            ui.painter().line_segment(
+                [Pos2::new(cc.x - 4.0, cc.y + 1.8), Pos2::new(cc.x, cc.y - 2.2)],
+                Stroke::new(1.5, chev_col),
+            );
+            ui.painter().line_segment(
+                [Pos2::new(cc.x, cc.y - 2.2), Pos2::new(cc.x + 4.0, cc.y + 1.8)],
+                Stroke::new(1.5, chev_col),
+            );
+            if chev_resp.clicked() {
+                state.context_menu = None;
+                state.dock_menu_open = false;
+                if chev_active {
+                    state.tray_popup = None;
                 } else {
-                    pal.muted
-                };
-                paint_icon(ui.painter(), trect.shrink(4.0), icon, col);
-                if tresp.clicked() {
-                    let cmd = match item.id.as_str() {
-                        "wifi" => ControlsCommand::ToggleWifi,
-                        "bt" => ControlsCommand::ToggleBluetooth,
-                        _ => ControlsCommand::ToggleMute,
-                    };
-                    dispatch_widget_control(cmd);
+                    state.tray_popup = Some(DockTrayPopupKind::Tray);
+                    state.tray_popup_anchor_x = chev_rect.center().x;
+                    state.tray_popup_anim = 0.05;
                 }
-                axis += 22.0;
+            }
+            axis += 24.0;
+
+            // 2) WiFi button
+            let wifi_rect = Rect::from_center_size(Pos2::new(axis + 10.0, cross_c), Vec2::splat(22.0));
+            let wifi_resp = ui
+                .interact(wifi_rect, ui.scope_id().with("dock_tray_wifi"), Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand);
+            let wifi_active = state.tray_popup == Some(DockTrayPopupKind::Wifi);
+            if wifi_active || wifi_resp.hovered() {
+                ui.painter().rect_filled(wifi_rect, CornerRadius::same(6), pal.glass_sheen);
+            }
+            if wifi_resp.hovered() {
+                let lbl = snap
+                    .wifi_active_ssid
+                    .clone()
+                    .unwrap_or_else(|| if snap.wifi_enabled { "Wi-Fi".to_owned() } else { "Wi-Fi Off".to_owned() });
+                new_tooltip = Some((lbl, wifi_rect.center_top()));
+            }
+            let wifi_col = if wifi_active || snap.wifi_enabled {
+                pal.text
+            } else {
+                pal.muted
+            };
+            paint_icon(ui.painter(), wifi_rect.shrink(4.0), IconKind::Wifi, wifi_col);
+            if wifi_resp.clicked() {
+                state.context_menu = None;
+                state.dock_menu_open = false;
+                if wifi_active {
+                    state.tray_popup = None;
+                } else {
+                    state.tray_popup = Some(DockTrayPopupKind::Wifi);
+                    state.tray_popup_anchor_x = wifi_rect.center().x;
+                    state.tray_popup_anim = 0.05;
+                    dispatch_widget_control(ControlsCommand::RefreshWifi);
+                }
+            }
+            axis += 24.0;
+
+            // 3) Sound button
+            let snd_rect = Rect::from_center_size(Pos2::new(axis + 10.0, cross_c), Vec2::splat(22.0));
+            let snd_resp = ui
+                .interact(snd_rect, ui.scope_id().with("dock_tray_sound"), Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand);
+            let snd_active = state.tray_popup == Some(DockTrayPopupKind::Sounds);
+            if snd_active || snd_resp.hovered() {
+                ui.painter().rect_filled(snd_rect, CornerRadius::same(6), pal.glass_sheen);
+            }
+            if snd_resp.hovered() {
+                let lbl = if snap.muted {
+                    "Muted".to_owned()
+                } else {
+                    format!("Volume: {}%", snap.volume_pct)
+                };
+                new_tooltip = Some((lbl, snd_rect.center_top()));
+            }
+            let snd_col = if snd_active {
+                pal.accent
+            } else if snap.muted {
+                pal.muted
+            } else {
+                pal.text
+            };
+            paint_icon(ui.painter(), snd_rect.shrink(4.0), IconKind::Volume, snd_col);
+            if snd_resp.clicked() {
+                state.context_menu = None;
+                state.dock_menu_open = false;
+                if snd_active {
+                    state.tray_popup = None;
+                } else {
+                    state.tray_popup = Some(DockTrayPopupKind::Sounds);
+                    state.tray_popup_anchor_x = snd_rect.center().x;
+                    state.tray_popup_anim = 0.05;
+                    dispatch_widget_control(ControlsCommand::RefreshAudioOutputs);
+                }
+            }
+            axis += 26.0;
+
+            // 4) Clock & Date (12:00 / 11 September 2026)
+            if axis + 88.0 <= bar_rect.right() - 18.0 {
+                let now_local = chrono::Local::now();
+                let time_str = now_local.format("%H:%M").to_string();
+                let date_str = now_local.format("%-d %B %Y").to_string();
+                let clock_rect = Rect::from_center_size(
+                    Pos2::new(axis + 42.0, cross_c),
+                    Vec2::new(84.0, 28.0),
+                );
+                ui.painter().text(
+                    Pos2::new(clock_rect.center().x, clock_rect.center().y - 5.5),
+                    Align2::CENTER_CENTER,
+                    time_str,
+                    FontId::proportional(11.0),
+                    pal.text,
+                );
+                ui.painter().text(
+                    Pos2::new(clock_rect.center().x, clock_rect.center().y + 6.5),
+                    Align2::CENTER_CENTER,
+                    date_str,
+                    FontId::proportional(8.0),
+                    pal.muted,
+                );
+                axis += 88.0;
+            }
+        }
+
+        // 5) Show Desktop button (always accessible at the far end of the horizontal dock)
+        if !is_vertical {
+            let sd_x = (bar_rect.right() - pad_x - 8.0).max(axis + 8.0);
+            if sd_x + 8.0 <= bar_rect.right() {
+                let sd_rect = Rect::from_center_size(
+                    Pos2::new(sd_x, cross_c),
+                    Vec2::new(14.0, (icon_sz * 0.72).clamp(20.0, 30.0)),
+                );
+                let sd_resp = ui
+                    .interact(sd_rect, ui.scope_id().with("dock_show_desktop_btn"), Sense::click())
+                    .on_hover_cursor(CursorIcon::PointingHand);
+                let sd_fill = if sd_resp.hovered() {
+                    pal.glass_sheen
+                } else {
+                    Color32::from_rgba_unmultiplied(pal.text.r(), pal.text.g(), pal.text.b(), 14)
+                };
+                ui.painter().rect_filled(sd_rect, CornerRadius::same(5), sd_fill);
+                ui.painter().rect_stroke(
+                    sd_rect,
+                    CornerRadius::same(5),
+                    Stroke::new(1.0, pal.inner_border),
+                    egui::StrokeKind::Inside,
+                );
+                let sdc = sd_rect.center();
+                ui.painter().rect_stroke(
+                    Rect::from_center_size(sdc, Vec2::new(7.0, 5.5)),
+                    CornerRadius::same(1),
+                    Stroke::new(1.0, if sd_resp.hovered() { pal.accent } else { pal.muted }),
+                    egui::StrokeKind::Inside,
+                );
+                if sd_resp.hovered() {
+                    new_tooltip = Some(("Show Desktop".to_owned(), sd_rect.center_top()));
+                }
+                if sd_resp.clicked() {
+                    action.show_desktop = true;
+                }
             }
         }
         let _ = axis;
@@ -1573,13 +1911,13 @@ pub fn render_dock_bar(
                 ((c.a() as f32) * ease).round().clamp(0.0, 255.0) as u8,
             )
         };
-        let menu_w = 186.0;
-        let mut item_count = 1usize;
+        let menu_w = 198.0;
+        let mut item_count = 1usize; // Pin/Unpin
         if !menu.exec.is_empty() {
-            item_count += 1;
+            item_count += 3; // Open, Run as Admin, Open File Location
         }
         if menu.running_id.is_some() {
-            item_count += 3;
+            item_count += 3; // Focus, Close, Force Close
         }
         let menu_h = 14.0 + (item_count as f32) * 26.0;
         let mx = (menu.anchor_x - menu_w * 0.5).clamp(
@@ -1607,9 +1945,15 @@ pub fn render_dock_bar(
                 ui.set_clip_rect(inner);
                 ui.spacing_mut().item_spacing.y = 2.0;
                 if !menu.exec.is_empty()
-                    && dock_menu_item_with_icon(ui, IconKind::Play, "Open / New Window", fade(pal.text), fade(pal.glass_sheen))
+                    && dock_menu_item_with_icon(ui, IconKind::Play, "Open / Run", fade(pal.text), fade(pal.glass_sheen))
                 {
                     action.launch_exec = Some(menu.exec.clone());
+                    close_menu = true;
+                }
+                if !menu.exec.is_empty()
+                    && dock_menu_item_with_icon(ui, IconKind::Star, "Run as Administrator", fade(pal.accent), fade(pal.glass_sheen))
+                {
+                    action.launch_as_admin = Some(menu.exec.clone());
                     close_menu = true;
                 }
                 if let Some(rid) = &menu.running_id
@@ -1623,7 +1967,7 @@ pub fn render_dock_bar(
                 } else {
                     "Pin to Dock"
                 };
-                if dock_menu_item_with_icon(ui, IconKind::Star, pin_label, fade(pal.accent), fade(pal.glass_sheen)) {
+                if dock_menu_item_with_icon(ui, IconKind::Star, pin_label, fade(pal.text), fade(pal.glass_sheen)) {
                     if let Some(p_idx) = menu.pinned_idx {
                         if p_idx < config.dock_pinned_apps.len() {
                             config.dock_pinned_apps.remove(p_idx);
@@ -1638,6 +1982,12 @@ pub fn render_dock_bar(
                         });
                         action.config_changed = true;
                     }
+                    close_menu = true;
+                }
+                if !menu.exec.is_empty()
+                    && dock_menu_item_with_icon(ui, IconKind::Disk, "Open File Location", fade(pal.muted), fade(pal.glass_sheen))
+                {
+                    open_app_location(&menu.exec);
                     close_menu = true;
                 }
                 if let Some(rid) = &menu.running_id {
@@ -1672,10 +2022,291 @@ pub fn render_dock_bar(
         state.closing_context_menu = state.context_menu.take();
     }
 
+    // 1c) Tray / Wifi / Sounds Popups (matching Dock-Tray/Wifi/Sound-Overview.png)
+    if state.tray_popup.is_some() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        state.tray_popup = None;
+    }
+    let target_tray_anim = if state.tray_popup.is_some() { 1.0 } else { 0.0 };
+    if config.dock_animation_enabled && !config.reduced_motion {
+        let disp = target_tray_anim - state.tray_popup_anim;
+        if disp.abs() > 0.005 || state.tray_popup_vel.abs() > 0.01 {
+            let accel = disp * 340.0 - state.tray_popup_vel * 24.0;
+            state.tray_popup_vel += accel * dt_menu;
+            state.tray_popup_anim = (state.tray_popup_anim + state.tray_popup_vel * dt_menu).clamp(0.0, 1.06);
+            ui.ctx().request_repaint();
+        } else {
+            state.tray_popup_anim = target_tray_anim;
+            state.tray_popup_vel = 0.0;
+        }
+    } else if (state.tray_popup_anim - target_tray_anim).abs() > 0.01 {
+        state.tray_popup_anim += (target_tray_anim - state.tray_popup_anim) * (dt_menu * 12.0).min(1.0);
+        ui.ctx().request_repaint();
+    } else {
+        state.tray_popup_anim = target_tray_anim;
+    }
+
+    if let Some(kind) = state.tray_popup {
+        let t = state.tray_popup_anim.clamp(0.0, 1.0);
+        let (pop_w, pop_h) = match kind {
+            DockTrayPopupKind::Tray => (196.0, 74.0),
+            DockTrayPopupKind::Wifi => (256.0, 214.0),
+            DockTrayPopupKind::Sounds => (256.0, 214.0),
+        };
+        let px = (state.tray_popup_anchor_x - pop_w * 0.5).clamp(
+            canvas.left() + 4.0,
+            (canvas.right() - pop_w - 4.0).max(canvas.left() + 4.0),
+        );
+        let py_base = (bar_rect.top() - pop_h - 8.0).max(canvas.top() + 2.0);
+        let py = py_base + (1.0 - t) * 10.0;
+        let pop_rect = Rect::from_min_size(Pos2::new(px, py), Vec2::new(pop_w, pop_h));
+        state.last_menu_rect = Some(pop_rect);
+        let fade = |c: Color32| -> Color32 {
+            Color32::from_rgba_unmultiplied(
+                c.r(),
+                c.g(),
+                c.b(),
+                ((c.a() as f32) * t).round().clamp(0.0, 255.0) as u8,
+            )
+        };
+        ui.painter()
+            .rect_filled(pop_rect, CornerRadius::same(14), fade(pal.popup_fill));
+        ui.painter().rect_stroke(
+            pop_rect,
+            CornerRadius::same(14),
+            Stroke::new(1.0, fade(pal.inner_border)),
+            egui::StrokeKind::Inside,
+        );
+        let inner = pop_rect.shrink(12.0);
+        let mut close_tray = false;
+        let mut open_settings_from_popup = false;
+        ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+            ui.set_clip_rect(inner);
+            let snap = read_shared_snapshot();
+            match kind {
+                DockTrayPopupKind::Tray => {
+                    ui.horizontal(|ui| {
+                        let items = list_dock_tray_items();
+                        for (ti, item) in items.iter().enumerate() {
+                            let (r, resp) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
+                            let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+                            let bg = if resp.hovered() {
+                                pal.glass_sheen
+                            } else {
+                                Color32::from_rgb(20, 20, 20)
+                            };
+                            ui.painter().rect_filled(r, CornerRadius::same(8), fade(bg));
+                            let ic = match item.id.as_str() {
+                                "wifi" => IconKind::Wifi,
+                                "bt" => IconKind::Bluetooth,
+                                _ => IconKind::Volume,
+                            };
+                            paint_icon(
+                                ui.painter(),
+                                r.shrink(7.0),
+                                ic,
+                                fade(if item.status == "on" { pal.accent } else { pal.muted }),
+                            );
+                            if resp.clicked() {
+                                let cmd = match item.id.as_str() {
+                                    "wifi" => ControlsCommand::ToggleWifi,
+                                    "bt" => ControlsCommand::ToggleBluetooth,
+                                    _ => ControlsCommand::ToggleMute,
+                                };
+                                dispatch_widget_control(cmd);
+                            }
+                            let _ = ti;
+                        }
+                        for (ic, tip, is_tm) in [
+                            (IconKind::Moon, "Night Light", false),
+                            (IconKind::Cpu, "Task Manager", true),
+                        ] {
+                            let (r, resp) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
+                            let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+                            let bg = if resp.hovered() {
+                                pal.glass_sheen
+                            } else {
+                                Color32::from_rgb(20, 20, 20)
+                            };
+                            ui.painter().rect_filled(r, CornerRadius::same(8), fade(bg));
+                            paint_icon(
+                                ui.painter(),
+                                r.shrink(7.0),
+                                ic,
+                                fade(if !is_tm && snap.night_light_enabled { pal.accent } else { pal.text }),
+                            );
+                            if resp.clicked() {
+                                if is_tm {
+                                    action.open_task_manager = true;
+                                    close_tray = true;
+                                } else {
+                                    dispatch_widget_control(ControlsCommand::ToggleNightLight);
+                                }
+                            }
+                            let _ = tip;
+                        }
+                    });
+                }
+                DockTrayPopupKind::Wifi => {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Wifi").size(13.0).strong().color(fade(pal.text)));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let (sr, sresp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+                            let sresp = sresp.on_hover_cursor(CursorIcon::PointingHand);
+                            if sresp.hovered() {
+                                ui.painter().rect_filled(sr, CornerRadius::same(6), fade(pal.glass_sheen));
+                            }
+                            paint_icon(ui.painter(), sr.shrink(4.0), IconKind::Settings, fade(pal.muted));
+                            if sresp.clicked() {
+                                open_settings_from_popup = true;
+                            }
+                        });
+                    });
+                    ui.add_space(4.0);
+                    ui.painter().line_segment(
+                        [Pos2::new(inner.left(), ui.cursor().top()), Pos2::new(inner.right(), ui.cursor().top())],
+                        Stroke::new(1.0, fade(pal.inner_border)),
+                    );
+                    ui.add_space(6.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("dock_wifi_popup_scroll")
+                        .max_height(pop_h - 60.0)
+                        .show(ui, |ui| {
+                            if snap.wifi_networks.is_empty() {
+                                ui.label(RichText::new("Scanning Wi-Fi networks...").size(11.0).color(fade(pal.muted)));
+                            }
+                            for net in snap.wifi_networks.iter().take(6) {
+                                ui.horizontal(|ui| {
+                                    let (ir, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
+                                    paint_icon(
+                                        ui.painter(),
+                                        ir.shrink(3.0),
+                                        IconKind::Wifi,
+                                        fade(if net.connected { pal.accent } else { pal.text }),
+                                    );
+                                    ui.label(RichText::new(&net.ssid).size(11.0).color(fade(pal.text)));
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        let lbl = if net.connected { "Disconnect" } else { "Connect" };
+                                        let btn_bg = if net.connected {
+                                            Color32::from_rgb(36, 36, 36)
+                                        } else {
+                                            Color32::from_rgb(20, 20, 20)
+                                        };
+                                        if ui
+                                            .add(
+                                                egui::Button::new(RichText::new(lbl).size(9.5).color(fade(pal.text)))
+                                                    .fill(fade(btn_bg))
+                                                    .corner_radius(CornerRadius::same(8))
+                                                    .min_size(Vec2::new(66.0, 20.0)),
+                                            )
+                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                            .clicked()
+                                        {
+                                            if net.connected {
+                                                dispatch_widget_control(ControlsCommand::DisconnectWifi(net.ssid.clone()));
+                                            } else {
+                                                dispatch_widget_control(ControlsCommand::ConnectWifi(net.clone()));
+                                            }
+                                        }
+                                    });
+                                });
+                                ui.add_space(4.0);
+                            }
+                        });
+                }
+                DockTrayPopupKind::Sounds => {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Sounds").size(13.0).strong().color(fade(pal.text)));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let (sr, sresp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+                            let sresp = sresp.on_hover_cursor(CursorIcon::PointingHand);
+                            if sresp.hovered() {
+                                ui.painter().rect_filled(sr, CornerRadius::same(6), fade(pal.glass_sheen));
+                            }
+                            paint_icon(ui.painter(), sr.shrink(4.0), IconKind::Settings, fade(pal.muted));
+                            if sresp.clicked() {
+                                open_settings_from_popup = true;
+                            }
+                        });
+                    });
+                    ui.add_space(4.0);
+                    ui.painter().line_segment(
+                        [Pos2::new(inner.left(), ui.cursor().top()), Pos2::new(inner.right(), ui.cursor().top())],
+                        Stroke::new(1.0, fade(pal.inner_border)),
+                    );
+                    ui.add_space(6.0);
+                    let dev_name = snap
+                        .audio_outputs
+                        .iter()
+                        .find(|d| d.is_default)
+                        .map_or("Master Audio", |d| d.name.as_str());
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(dev_name).size(10.5).color(fade(pal.text)));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(RichText::new(format!("{}%", snap.volume_pct)).size(10.0).color(fade(pal.muted)));
+                        });
+                    });
+                    ui.add_space(3.0);
+                    let mut vol_f = snap.volume_pct as f32;
+                    let slider = egui::Slider::new(&mut vol_f, 0.0..=100.0)
+                        .show_value(false)
+                        .trailing_fill(true);
+                    if ui.add_sized([inner.width(), 16.0], slider).changed() {
+                        dispatch_widget_control(ControlsCommand::SetVolume(vol_f.round() as u8));
+                    }
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("Audio Outputs").size(10.0).color(fade(pal.muted)));
+                    ui.add_space(4.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("dock_sound_outputs_scroll")
+                        .max_height(pop_h - 134.0)
+                        .show(ui, |ui| {
+                            for dev in snap.audio_outputs.iter().take(4) {
+                                let active_bg = if dev.is_default {
+                                    Color32::from_rgba_unmultiplied(pal.accent.r(), pal.accent.g(), pal.accent.b(), 36)
+                                } else {
+                                    Color32::from_rgb(20, 20, 20)
+                                };
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new(&dev.name)
+                                                .size(10.0)
+                                                .color(fade(if dev.is_default { pal.accent } else { pal.text })),
+                                        )
+                                        .fill(fade(active_bg))
+                                        .corner_radius(CornerRadius::same(7))
+                                        .min_size(Vec2::new(inner.width(), 22.0)),
+                                    )
+                                    .on_hover_cursor(CursorIcon::PointingHand)
+                                    .clicked()
+                                {
+                                    dispatch_widget_control(ControlsCommand::SelectAudioOutput(dev.id.clone()));
+                                }
+                            }
+                        });
+                }
+            }
+        });
+        if open_settings_from_popup {
+            action.open_settings = true;
+            close_tray = true;
+        }
+        if ui.input(|i| i.pointer.any_click())
+            && !ui.rect_contains_pointer(pop_rect)
+            && !bar_hovered
+        {
+            close_tray = true;
+        }
+        if close_tray {
+            state.tray_popup = None;
+        }
+    }
+
     // 2) Hover Window Overview Preview (bouncy Dynamic Island spring + reliable click-to-focus)
     let mut showed_preview = false;
     if state.context_menu.is_none()
         && !state.dock_menu_open
+        && state.tray_popup.is_none()
         && config.dock_show_previews
         && let Some(h_idx) = state.hovered_slot
         && let Some(slot) = slots.get(h_idx)
@@ -1903,6 +2534,7 @@ pub fn render_dock_bar(
     {
         state.context_menu = None;
         state.dock_menu_open = false;
+        state.tray_popup = None;
         state.hovered_slot = None;
         if state.all_apps_open {
             action.toggle_all_apps = true;
@@ -1910,7 +2542,11 @@ pub fn render_dock_bar(
     }
 
     // 3) Simple tooltip for unlaunched pinned apps / tray / launcher
-    state.hovered_tooltip = if !showed_preview && state.context_menu.is_none() && !state.dock_menu_open {
+    state.hovered_tooltip = if !showed_preview
+        && state.context_menu.is_none()
+        && !state.dock_menu_open
+        && state.tray_popup.is_none()
+    {
         new_tooltip.as_ref().map(|(s, _)| s.clone())
     } else {
         None
@@ -1918,6 +2554,7 @@ pub fn render_dock_bar(
     if !showed_preview
         && state.context_menu.is_none()
         && !state.dock_menu_open
+        && state.tray_popup.is_none()
         && let Some((tip, anchor)) = new_tooltip
     {
         let p = ui.painter();
@@ -1975,6 +2612,7 @@ fn render_dock_media_wing(
     rect: Rect,
     state: &mut DockRuntimeState,
     pal: &DockPalette,
+    reduced_motion: bool,
 ) {
     let media = read_shared_widget_media();
     if !media.title.is_empty() {
@@ -1984,24 +2622,56 @@ fn render_dock_media_wing(
         crate::ui::fonts::ensure_fallback_fonts_for_text(ui.ctx(), &media.artist);
     }
     if media.playing {
-        ui.ctx().request_repaint_after(Duration::from_millis(250));
+        ui.ctx().request_repaint_after(Duration::from_millis(if reduced_motion { 250 } else { 33 }));
     }
     let eff_pos_ms = media.effective_position_ms();
 
     let bg = if pal.is_light {
         Color32::from_rgba_unmultiplied(20, 24, 34, 16)
     } else {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 14)
+        Color32::from_rgb(20, 20, 20)
     };
     ui.painter().rect_filled(rect, CornerRadius::same(10), bg);
+    ui.painter().rect_stroke(
+        rect,
+        CornerRadius::same(10),
+        Stroke::new(1.0, pal.inner_border),
+        egui::StrokeKind::Inside,
+    );
     let inner = rect.shrink2(Vec2::new(6.0, 4.0));
 
-    // Album cover on left
-    let cover_sz = (inner.height() - 4.0).clamp(18.0, 28.0);
+    // Album cover on left with play/pause spring scale (0.88x paused -> 1.0x playing)
+    let target_cover_scale = if media.playing || !media.active { 1.0 } else { 0.88 };
+    if state.media_cover_scale <= 0.1 {
+        state.media_cover_scale = target_cover_scale;
+    } else if !reduced_motion {
+        let dt = ui.input(|i| i.unstable_dt).clamp(0.004, 0.05);
+        let disp = target_cover_scale - state.media_cover_scale;
+        if disp.abs() > 0.003 || state.media_cover_vel.abs() > 0.01 {
+            let accel = disp * 300.0 - state.media_cover_vel * 22.0;
+            state.media_cover_vel += accel * dt;
+            state.media_cover_scale = (state.media_cover_scale + state.media_cover_vel * dt).clamp(0.80, 1.06);
+            ui.ctx().request_repaint();
+        } else {
+            state.media_cover_scale = target_cover_scale;
+            state.media_cover_vel = 0.0;
+        }
+    } else {
+        state.media_cover_scale = target_cover_scale;
+        state.media_cover_vel = 0.0;
+    }
+
+    let base_cover_sz = (inner.height() - 4.0).clamp(20.0, 28.0);
+    let cover_sz = base_cover_sz * state.media_cover_scale;
     let cover_rect = Rect::from_center_size(
-        Pos2::new(inner.left() + cover_sz * 0.5, inner.center().y - 1.5),
+        Pos2::new(inner.left() + base_cover_sz * 0.5, inner.center().y - 1.5),
         Vec2::splat(cover_sz),
     );
+    let cover_tint = if media.playing || !media.active {
+        Color32::WHITE
+    } else {
+        Color32::from_rgba_unmultiplied(210, 210, 210, 220)
+    };
     let mut cover_tid: Option<egui::TextureId> = None;
     if let Some((w, h, rgba)) = &media.cover_rgba
         && *w > 0
@@ -2025,11 +2695,11 @@ fn render_dock_media_wing(
             tid,
             cover_rect,
             Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-            Color32::WHITE,
+            cover_tint,
         );
     } else {
         ui.painter()
-            .rect_filled(cover_rect, CornerRadius::same(5), pal.glass_sheen);
+            .rect_filled(cover_rect, CornerRadius::same(6), pal.glass_sheen);
         paint_icon(
             ui.painter(),
             cover_rect.shrink(4.0),
@@ -2038,9 +2708,9 @@ fn render_dock_media_wing(
         );
     }
 
-    // Track title + controls
+    // Track title (with smooth marquee if wider than budget) + Artist subtitle + Controls
     let ctrl_w = 54.0;
-    let text_left = cover_rect.right() + 6.0;
+    let text_left = inner.left() + base_cover_sz + 7.0;
     let text_right = (inner.right() - ctrl_w).max(text_left + 20.0);
     let title_w = (text_right - text_left - 4.0).max(20.0);
     let title_str = if media.active && !media.title.is_empty() {
@@ -2050,21 +2720,50 @@ fn render_dock_media_wing(
     };
     let title_galley = ui.painter().layout_no_wrap(
         title_str.to_owned(),
-        FontId::proportional(9.5),
+        FontId::proportional(9.8),
         if media.active { pal.text } else { pal.muted },
     );
     let title_clip = Rect::from_min_size(
         Pos2::new(text_left, inner.top()),
-        Vec2::new(title_w, 16.0),
+        Vec2::new(title_w, 13.0),
     );
+    let overflow = (title_galley.size().x - title_w).max(0.0);
+    let marquee_offset = if overflow > 2.0 && media.playing && !reduced_motion {
+        let t_sec = ui.input(|i| i.time) as f32;
+        let cycle = (overflow / 22.0) + 2.4;
+        let phase = (t_sec % (cycle * 2.0)) / cycle;
+        let p = if phase <= 1.0 { phase } else { 2.0 - phase };
+        let smooth = p * p * (3.0 - 2.0 * p);
+        ui.ctx().request_repaint_after(Duration::from_millis(33));
+        -overflow * smooth
+    } else {
+        0.0
+    };
     ui.painter().with_clip_rect(title_clip).galley(
-        Pos2::new(text_left, inner.center().y - 3.5 - title_galley.size().y * 0.5),
+        Pos2::new(text_left + marquee_offset, inner.top() + 0.5),
         title_galley,
         Color32::TRANSPARENT,
     );
 
-    // Controls: Prev, Play/Pause, Next
-    let cy = inner.center().y - 2.0;
+    if media.active && !media.artist.is_empty() {
+        let artist_galley = ui.painter().layout_no_wrap(
+            media.artist.clone(),
+            FontId::proportional(8.0),
+            pal.muted,
+        );
+        let artist_clip = Rect::from_min_size(
+            Pos2::new(text_left, inner.top() + 12.0),
+            Vec2::new(title_w, 11.0),
+        );
+        ui.painter().with_clip_rect(artist_clip).galley(
+            Pos2::new(text_left, inner.top() + 12.0),
+            artist_galley,
+            Color32::TRANSPARENT,
+        );
+    }
+
+    // Controls: Prev, Play/Pause, Next (with tactile press scale 0.92x)
+    let cy = inner.center().y - 2.5;
     for (i, (icon, cmd)) in [
         (IconKind::Previous, MediaCommand::Previous),
         (
@@ -2085,13 +2784,15 @@ fn render_dock_media_wing(
         let bresp = ui
             .interact(brect, ui.scope_id().with(("dock_media_btn", i)), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand);
+        let press_scale = if bresp.is_pointer_button_down_on() { 0.90 } else { 1.0 };
+        let draw_rect = Rect::from_center_size(brect.center(), brect.size() * press_scale);
         if bresp.hovered() {
             ui.painter()
-                .circle_filled(brect.center(), 8.0, pal.glass_sheen);
+                .circle_filled(draw_rect.center(), 8.0 * press_scale, pal.glass_sheen);
         }
         paint_icon(
             ui.painter(),
-            brect.shrink(3.5),
+            draw_rect.shrink(3.5),
             icon,
             if i == 1 && media.playing {
                 pal.accent
@@ -2207,8 +2908,8 @@ pub fn render_all_apps_popup(
         ui.set_clip_rect(inner);
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new("Launchpad")
-                    .size(14.5)
+                RichText::new("All Application")
+                    .size(15.0)
                     .strong()
                     .color(pal.text),
             );
@@ -2266,11 +2967,18 @@ pub fn render_all_apps_popup(
         });
         ui.add_space(6.0);
 
-        ui.add(
+        let search_response = ui.add(
             egui::TextEdit::singleline(&mut state.app_search)
-                .hint_text("Search applications...")
+                .id_salt("dock_app_search")
+                .hint_text("Search Application")
                 .desired_width(f32::INFINITY),
         );
+        if state.app_search_focus_pending {
+            ui.memory_mut(|memory| memory.request_focus(search_response.id));
+            state.app_search_focus_pending = false;
+        }
+        let enter_launch = ui.input(|i| i.key_pressed(egui::Key::Enter))
+            && !state.app_search.trim().is_empty();
         ui.add_space(6.0);
 
         let query = state.app_search.trim().to_ascii_lowercase();
@@ -2282,6 +2990,7 @@ pub fn render_all_apps_popup(
         let list_h = (ui.available_height() - footer_h).max(100.0);
 
         let mut pin_toggle: Option<DockPinnedApp> = None;
+        let mut new_ctx_menu: Option<AllAppsContextMenu> = None;
         let ctx_ref = ui.ctx().clone();
 
         // Borrow installed_apps, icon_cache & cached_groups disjointly — zero per-frame allocations!
@@ -2290,6 +2999,7 @@ pub fn render_all_apps_popup(
             icon_cache,
             cached_groups_key,
             cached_groups,
+            all_apps_ctx_menu,
             ..
         } = state;
         let apps_slice: &[DockAppEntry] = installed_apps.as_deref().unwrap_or(&[]);
@@ -2316,9 +3026,7 @@ pub fn render_all_apps_popup(
                             .iter()
                             .enumerate()
                             .filter_map(|(i, a)| {
-                                (a.category == cat
-                                    && (query.is_empty()
-                                        || a.name.to_ascii_lowercase().contains(&query)))
+                                (a.category == cat && crate::dock::app_search_matches(a, &query))
                                 .then_some(i)
                             })
                             .collect();
@@ -2330,7 +3038,7 @@ pub fn render_all_apps_popup(
                 DockAllAppsGrouping::Alphabetical => {
                     let mut by_letter: Vec<(char, Vec<usize>)> = Vec::new();
                     for (i, app) in apps_slice.iter().enumerate() {
-                        if !query.is_empty() && !app.name.to_ascii_lowercase().contains(&query) {
+                        if !crate::dock::app_search_matches(app, &query) {
                             continue;
                         }
                         let ch = app
@@ -2444,11 +3152,12 @@ pub fn render_all_apps_popup(
                                                 action.toggle_all_apps = true;
                                             }
                                             if cell_resp.secondary_clicked() {
-                                                pin_toggle = Some(DockPinnedApp {
-                                                    name: app.name.clone(),
-                                                    exec: app.exec.clone(),
-                                                    icon_name: app.icon_name.clone(),
-                                                    wm_class: app.wm_class.clone(),
+                                                let pos = ui
+                                                    .input(|i| i.pointer.interact_pos())
+                                                    .unwrap_or(cell_rect.center());
+                                                new_ctx_menu = Some(AllAppsContextMenu {
+                                                    app: app.clone(),
+                                                    pos,
                                                 });
                                             }
                                         }
@@ -2514,6 +3223,31 @@ pub fn render_all_apps_popup(
                                             action.launch_exec = Some(app.exec.clone());
                                             action.toggle_all_apps = true;
                                         }
+                                        if row_resp.secondary_clicked() {
+                                            let pos = ui
+                                                .input(|i| i.pointer.interact_pos())
+                                                .unwrap_or(row_rect.center());
+                                            new_ctx_menu = Some(AllAppsContextMenu {
+                                                app: app.clone(),
+                                                pos,
+                                            });
+                                        }
+                                    }
+
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                RichText::new("Open").size(10.0).color(pal.text),
+                                            )
+                                            .fill(tint(18))
+                                            .corner_radius(CornerRadius::same(7))
+                                            .min_size(Vec2::new(46.0, 24.0)),
+                                        )
+                                        .on_hover_cursor(CursorIcon::PointingHand)
+                                        .clicked()
+                                    {
+                                        action.launch_exec = Some(app.exec.clone());
+                                        action.toggle_all_apps = true;
                                     }
 
                                     let pin_lbl = if is_pinned { "Pinned" } else { "Pin" };
@@ -2535,7 +3269,7 @@ pub fn render_all_apps_popup(
                                             )
                                             .fill(pin_fill)
                                             .corner_radius(CornerRadius::same(6))
-                                            .min_size(Vec2::new(48.0, 24.0)),
+                                            .min_size(Vec2::new(42.0, 24.0)),
                                         )
                                         .on_hover_cursor(CursorIcon::PointingHand)
                                         .clicked()
@@ -2563,6 +3297,75 @@ pub fn render_all_apps_popup(
                     });
                 }
             });
+        if enter_launch
+            && let Some((_, items)) = cached_groups.first()
+            && let Some(&first_idx) = items.first()
+            && let Some(first_app) = apps_slice.get(first_idx)
+        {
+            action.launch_exec = Some(first_app.exec.clone());
+            action.toggle_all_apps = true;
+        }
+        if let Some(menu) = new_ctx_menu {
+            *all_apps_ctx_menu = Some(menu);
+        }
+        if let Some(ctx_menu) = all_apps_ctx_menu.clone() {
+            let menu_w = 192.0;
+            let menu_h = 118.0;
+            let mx = ctx_menu.pos.x.clamp(inner.left() + 4.0, (inner.right() - menu_w - 4.0).max(inner.left() + 4.0));
+            let my = ctx_menu.pos.y.clamp(inner.top() + 4.0, (inner.bottom() - menu_h - 4.0).max(inner.top() + 4.0));
+            let menu_rect = Rect::from_min_size(Pos2::new(mx, my), Vec2::new(menu_w, menu_h));
+            ui.painter().rect_filled(menu_rect, CornerRadius::same(12), pal.popup_fill);
+            ui.painter().rect_stroke(
+                menu_rect,
+                CornerRadius::same(12),
+                Stroke::new(1.0, pal.inner_border),
+                egui::StrokeKind::Inside,
+            );
+            let mut close_ctx = false;
+            let minner = menu_rect.shrink(6.0);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(minner), |ui| {
+                ui.set_clip_rect(minner);
+                ui.spacing_mut().item_spacing.y = 2.0;
+                if dock_menu_item_with_icon(ui, IconKind::Play, "Open / Run", pal.text, pal.glass_sheen) {
+                    action.launch_exec = Some(ctx_menu.app.exec.clone());
+                    action.toggle_all_apps = true;
+                    close_ctx = true;
+                }
+                if dock_menu_item_with_icon(ui, IconKind::Star, "Run as Administrator", pal.accent, pal.glass_sheen) {
+                    action.launch_as_admin = Some(ctx_menu.app.exec.clone());
+                    action.toggle_all_apps = true;
+                    close_ctx = true;
+                }
+                let is_pinned = config.dock_pinned_apps.iter().any(|p| {
+                    p.name.eq_ignore_ascii_case(&ctx_menu.app.name)
+                        || (!p.wm_class.is_empty() && p.wm_class.eq_ignore_ascii_case(&ctx_menu.app.wm_class))
+                });
+                if dock_menu_item_with_icon(
+                    ui,
+                    IconKind::Star,
+                    if is_pinned { "Unpin from Dock" } else { "Pin to Dock" },
+                    pal.text,
+                    pal.glass_sheen,
+                ) {
+                    pin_toggle = Some(DockPinnedApp {
+                        name: ctx_menu.app.name.clone(),
+                        exec: ctx_menu.app.exec.clone(),
+                        icon_name: ctx_menu.app.icon_name.clone(),
+                        wm_class: ctx_menu.app.wm_class.clone(),
+                    });
+                    close_ctx = true;
+                }
+                if dock_menu_item_with_icon(ui, IconKind::Disk, "Open File Location", pal.muted, pal.glass_sheen) {
+                    open_app_location(&ctx_menu.app.exec);
+                    close_ctx = true;
+                }
+            });
+            if close_ctx
+                || (ui.input(|i| i.pointer.any_click()) && !ui.rect_contains_pointer(menu_rect))
+            {
+                *all_apps_ctx_menu = None;
+            }
+        }
         if load_state.1 {
             ui.ctx().request_repaint();
         }

@@ -1,7 +1,7 @@
 ; NSIS installer for Liebert Dynamic Island.
 ; Relative paths in NSIS are resolved from this script file, not the shell cwd.
 ; Build from the repository root (or pass absolute STAGING_DIR/OUT_FILE):
-;   makensis /DAPP_VERSION=0.5.9 installer\windows\installer.nsi
+;   makensis /DAPP_VERSION=0.6.0 installer\windows\installer.nsi
 ; The staging directory must contain liebert-dynamic-island.exe, liebert-dynamic-island.ico,
 ; LICENSE.md and README.md.
 
@@ -9,7 +9,7 @@
 
 !define APP_NAME "Liebert Dynamic Island"
 !ifndef APP_VERSION
-!define APP_VERSION "0.5.9"
+!define APP_VERSION "0.6.0"
 !endif
 !define APP_PUBLISHER "Zahwan316"
 !define APP_EXE "liebert-dynamic-island.exe"
@@ -51,6 +51,16 @@ Section "Install"
   File "${STAGING_DIR}\LICENSE.md"
   File "${STAGING_DIR}\README.md"
 
+  ; Install bundled Poppins fonts for the current user
+  SetOutPath "$LOCALAPPDATA\Microsoft\Windows\Fonts"
+  File "..\..\assets\fonts\Poppins-Regular.ttf"
+  File "..\..\assets\fonts\Poppins-SemiBold.ttf"
+  File "..\..\assets\fonts\Poppins-Bold.ttf"
+  WriteRegStr HKCU "Software\Microsoft\Windows NT\CurrentVersion\Fonts" "Poppins (TrueType)" "$LOCALAPPDATA\Microsoft\Windows\Fonts\Poppins-Regular.ttf"
+  WriteRegStr HKCU "Software\Microsoft\Windows NT\CurrentVersion\Fonts" "Poppins SemiBold (TrueType)" "$LOCALAPPDATA\Microsoft\Windows\Fonts\Poppins-SemiBold.ttf"
+  WriteRegStr HKCU "Software\Microsoft\Windows NT\CurrentVersion\Fonts" "Poppins Bold (TrueType)" "$LOCALAPPDATA\Microsoft\Windows\Fonts\Poppins-Bold.ttf"
+  SetOutPath "$INSTDIR"
+
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateDirectory "$SMPROGRAMS\${APP_NAME}"
   CreateShortcut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_ICO}"
@@ -72,6 +82,13 @@ Section "Uninstall"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
+
+  Delete "$LOCALAPPDATA\Microsoft\Windows\Fonts\Poppins-Regular.ttf"
+  Delete "$LOCALAPPDATA\Microsoft\Windows\Fonts\Poppins-SemiBold.ttf"
+  Delete "$LOCALAPPDATA\Microsoft\Windows\Fonts\Poppins-Bold.ttf"
+  DeleteRegValue HKCU "Software\Microsoft\Windows NT\CurrentVersion\Fonts" "Poppins (TrueType)"
+  DeleteRegValue HKCU "Software\Microsoft\Windows NT\CurrentVersion\Fonts" "Poppins SemiBold (TrueType)"
+  DeleteRegValue HKCU "Software\Microsoft\Windows NT\CurrentVersion\Fonts" "Poppins Bold (TrueType)"
 
   Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk"
   Delete "$SMPROGRAMS\${APP_NAME}\Uninstall.lnk"

@@ -6,7 +6,7 @@ cd "$ROOT_DIR"
 
 APP_NAME="Liebert Dynamic Island"
 BIN_NAME="liebert-dynamic-island"
-VERSION="0.5.9"
+VERSION="0.6.0"
 ARCH="x86_64"
 APPDIR="$ROOT_DIR/target/appimage/AppDir"
 RUNTIME_PATH="$ROOT_DIR/target/appimage/runtime-$ARCH"
@@ -38,6 +38,8 @@ chmod 755 "$APPDIR/AppRun"
 cp "$ROOT_DIR/assets/${BIN_NAME}.desktop" "$APPDIR/${BIN_NAME}.desktop"
 cp "$ROOT_DIR/assets/${BIN_NAME}.png" "$APPDIR/${BIN_NAME}.png"
 cp "$APPDIR/${BIN_NAME}.png" "$APPDIR/.DirIcon"
+mkdir -p "$APPDIR/usr/share/fonts/truetype/poppins"
+cp "$ROOT_DIR/assets/fonts/Poppins-"*.ttf "$APPDIR/usr/share/fonts/truetype/poppins/"
 
 if command -v desktop-file-validate >/dev/null 2>&1; then
     desktop-file-validate "$APPDIR/${BIN_NAME}.desktop"

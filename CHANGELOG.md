@@ -5,6 +5,19 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.6.0] - 2026-12-13
+
+### Added
+- **Dock Redesign & Popups (`src/ui/dock.rs`, `src/dock.rs`):** Redesigned the Dock bar, Media Wing, All Application launcher, Tray, Wifi, and Sounds popups based on the `assets/Dock-*.png` references (`#040404` pill, `#141414` surface, `#242424` border, `#F2F2F2` / `#8A8A8A` WCAG-compliant text).
+- **App Context Menu & Show Desktop (`src/ui/dock.rs`, `src/dock.rs`):** Added right-click context menu on Dock & All Applications items (`Open / Run`, `Run as Administrator`, `Focus Window`, `Pin / Unpin`, `Open File Location`, `Close Window`, `Force Close`), plus a dedicated **Show Desktop** button on the Dock.
+- **Super / Windows Key Global Trigger (`src/dock.rs`, `src/platform/windows_overlay.rs`, `src/platform/wayland_layer.rs`, `src/ui/mod.rs`):** Tapping the Windows / Super key automatically reveals the Dock and opens All Application with the search bar focused and `Enter`-to-launch.
+- **10 Additional Custom Dock Layouts (`src/config.rs`, `src/ui/dock.rs`, `src/ui/settings.rs`):** Expanded `DockLayoutStyle` from 10 to 20 distinct layouts (`IslandGroups`, `MediaFocus`, `TrayCluster`, `IconGarden`, `NotchRibbon`, `ActiveLedge`, `QuietCapsule`, `SignalRail`, `Workbench`, `CompactStack`) available on Windows and Linux.
+- **LIDI Motion & Reduced Motion Mode (`src/config.rs`, `src/ui/mod.rs`, `src/ui/dock.rs`, `src/ui/settings.rs`):** Added `reduced_motion` (`NEW`) for 120 ms cross-fade fallback, hover anticipation (`+4.5%` width / `+2px` height), spring-morphing Dock width & popups, album cover play/pause spring scale (`0.88x` / `1.0x`), smooth marquee text, and tactile press feedback.
+- **Poppins Default Font & Installer Packaging (`assets/fonts/`, `src/ui/fonts.rs`, `installer/windows/installer.nsi`, `scripts/build-appimage.sh`, `scripts/build-linux-release.sh`, `packaging/aur/PKGBUILD`):** Bundled `Poppins-Regular.ttf`, `Poppins-SemiBold.ttf`, and `Poppins-Bold.ttf` as the default UI font and included them in Windows NSIS, Linux AppImage, Linux tarball, and AUR packages.
+
+### Changed
+- **Unified Dock Action Dispatch (`src/ui/dock.rs`, `src/platform/windows_overlay.rs`, `src/platform/wayland_layer.rs`, `src/ui/mod.rs`):** Extracted `apply_dock_ui_action` and `trigger_super_all_apps` so all three overlay backends handle Dock actions identically.
+
 ## [0.5.9] - 2026-12-06
 
 ### Added

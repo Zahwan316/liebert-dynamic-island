@@ -2168,6 +2168,13 @@ fn render_display_tab(
             Some("Floating circular indicators when microphone or camera is in use"),
             accent,
         );
+        changed |= setting_toggle_row_new(
+            ui,
+            &mut config.reduced_motion,
+            "Reduced motion mode",
+            Some("Use fast 120 ms cross-fade instead of spring scaling and bounce animations"),
+            accent,
+        );
         if config.idle_display == IdleDisplayMode::Custom {
             setting_field_header_with_badge(
                 ui,
@@ -2762,14 +2769,14 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                 );
                 setting_field_header_with_badge(
                     ui,
-                    "Dock layout style (10 Themes)",
+                    "Dock layout style (20 options)",
                     "Structural dock layout, framing, and active indicator style",
                     Some(accent),
                 );
                 setting_row_new(
                     ui,
                     "Layout structure",
-                    Some("Choose from 10 distinct dock layouts"),
+                    Some("Choose from 20 dock layouts inspired by the supplied design references"),
                     accent,
                     |ui| {
                         egui::ComboBox::from_id_salt("dock_layout_style_combo")

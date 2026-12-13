@@ -39,7 +39,6 @@ use windows::core::{HSTRING, PCWSTR};
 
 use crate::calendar::{self, CalendarCommand};
 use crate::config::Config;
-use crate::dock::{execute_power_action, focus_running_app, launch_app};
 use crate::ipc::DaemonSnapshot;
 use crate::lyrics;
 use crate::platform::{self};
@@ -1851,6 +1850,10 @@ impl DockLayeredWindow {
         }
 
         let now = Instant::now();
+        let super_tapped = crate::dock::poll_super_key_tap();
+        if super_tapped {
+            crate::ui::dock::trigger_super_all_apps(dock_state);
+        }
         let running_changed = dock_state.refresh_running_if_due(now);
         let Some(hwnd) = self.hwnd else { return };
         let Some(ptr) = self.state_ptr else { return };
@@ -1859,7 +1862,8 @@ impl DockLayeredWindow {
 
         let sig = DockCfgSig::from_config(config);
         let animating = dock_state.needs_animation_tick() || dock_state.hovered_slot.is_some();
-        let due = running_changed
+        let due = super_tapped
+            || running_changed
             || animating
             || wnd.urgent_redraw
             || wnd.pointer_dirty
@@ -1923,25 +1927,7 @@ impl DockLayeredWindow {
                 dock_action = render_dock_bar(ui, config, dock_state);
             },
         );
-        if dock_action.toggle_all_apps {
-            dock_state.all_apps_open = !dock_state.all_apps_open;
-            if !dock_state.all_apps_open {
-                dock_state.free_popup_cache();
-            }
-        }
-        if let Some(id) = dock_action.focus_window {
-            focus_running_app(&id);
-        }
-        if let Some(exec) = dock_action.launch_exec {
-            launch_app(&exec);
-        }
-        if dock_action.open_task_manager {
-            crate::dock::open_task_manager();
-        }
-        if dock_action.open_settings {
-            crate::ui::dock::request_dock_open_settings();
-        }
-        if dock_action.config_changed {
+        if crate::ui::dock::apply_dock_ui_action(dock_action, dock_state) {
             let _ = config.save();
         }
         self.last_draw = Some(now);
@@ -2064,17 +2050,8 @@ impl AllAppsLayeredWindow {
                 pop_action = render_all_apps_popup(ui, config, dock_state);
             },
         );
-        if pop_action.toggle_all_apps {
-            dock_state.all_apps_open = false;
-        }
-        if let Some(exec) = pop_action.launch_exec {
-            launch_app(&exec);
-        }
-        if pop_action.config_changed {
+        if crate::ui::dock::apply_dock_ui_action(pop_action, dock_state) {
             let _ = config.save();
-        }
-        if let Some(pwr) = pop_action.power_action {
-            execute_power_action(pwr);
         }
     }
 }

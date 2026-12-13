@@ -367,10 +367,20 @@ pub enum DockLayoutStyle {
     BentoTiles,
     CyberRail,
     CompactShelf,
+    IslandGroups,
+    MediaFocus,
+    TrayCluster,
+    IconGarden,
+    NotchRibbon,
+    ActiveLedge,
+    QuietCapsule,
+    SignalRail,
+    Workbench,
+    CompactStack,
 }
 
 impl DockLayoutStyle {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 20] = [
         Self::MacOsFloating,
         Self::Windows11Taskbar,
         Self::SplitIsland,
@@ -381,6 +391,16 @@ impl DockLayoutStyle {
         Self::BentoTiles,
         Self::CyberRail,
         Self::CompactShelf,
+        Self::IslandGroups,
+        Self::MediaFocus,
+        Self::TrayCluster,
+        Self::IconGarden,
+        Self::NotchRibbon,
+        Self::ActiveLedge,
+        Self::QuietCapsule,
+        Self::SignalRail,
+        Self::Workbench,
+        Self::CompactStack,
     ];
 
     pub fn label(self) -> &'static str {
@@ -395,6 +415,16 @@ impl DockLayoutStyle {
             Self::BentoTiles => "8. Bento Tiles",
             Self::CyberRail => "9. Cyber Rail",
             Self::CompactShelf => "10. Compact Shelf",
+            Self::IslandGroups => "11. Island Groups",
+            Self::MediaFocus => "12. Media Focus",
+            Self::TrayCluster => "13. Tray Cluster",
+            Self::IconGarden => "14. Icon Garden",
+            Self::NotchRibbon => "15. Notch Ribbon",
+            Self::ActiveLedge => "16. Active Ledge",
+            Self::QuietCapsule => "17. Quiet Capsule",
+            Self::SignalRail => "18. Signal Rail",
+            Self::Workbench => "19. Workbench",
+            Self::CompactStack => "20. Compact Stack",
         }
     }
 }
@@ -991,6 +1021,7 @@ pub struct Config {
     pub show_battery: bool,
     pub show_game_guide: bool,
     pub start_with_os: bool,
+    pub reduced_motion: bool,
     pub pomodoro_focus_mins: u64,
     pub pomodoro_short_break_mins: u64,
     pub pomodoro_long_break_mins: u64,
@@ -1187,6 +1218,7 @@ impl Default for Config {
             show_battery: true,
             show_game_guide: false,
             start_with_os: false,
+            reduced_motion: false,
             pomodoro_focus_mins: 25,
             pomodoro_short_break_mins: 5,
             pomodoro_long_break_mins: 15,
@@ -1989,6 +2021,18 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dock_layout_styles_offer_twenty_distinct_choices() {
+        assert_eq!(DockLayoutStyle::ALL.len(), 20);
+        let mut labels = DockLayoutStyle::ALL
+            .into_iter()
+            .map(DockLayoutStyle::label)
+            .collect::<Vec<_>>();
+        labels.sort_unstable();
+        labels.dedup();
+        assert_eq!(labels.len(), 20);
+    }
 
     #[test]
     fn defaults_match_spec() {

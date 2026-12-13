@@ -1,6 +1,6 @@
 # Maintainer: Zahwan316
 pkgname=liebert-dynamic-island
-pkgver=0.5.9
+pkgver=0.6.0
 pkgrel=1
 pkgdesc="Lightweight native Rust Dynamic Island notification overlay"
 arch=('x86_64')
@@ -22,4 +22,7 @@ package() {
   install -Dm644 LICENSE.md "$pkgdir/usr/share/licenses/$pkgname/LICENSE.md"
   install -Dm644 "assets/$pkgname.desktop" "$pkgdir/usr/share/applications/$pkgname.desktop"
   install -Dm644 "assets/$pkgname.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/$pkgname.png"
+  install -Dm644 assets/fonts/Poppins-Regular.ttf "$pkgdir/usr/share/fonts/poppins/Poppins-Regular.ttf"
+  install -Dm644 assets/fonts/Poppins-SemiBold.ttf "$pkgdir/usr/share/fonts/poppins/Poppins-SemiBold.ttf"
+  install -Dm644 assets/fonts/Poppins-Bold.ttf "$pkgdir/usr/share/fonts/poppins/Poppins-Bold.ttf"
 }

@@ -36,7 +36,6 @@ use wayland_client::{Connection, QueueHandle};
 
 use crate::calendar::{self, CalendarCommand};
 use crate::config::Config;
-use crate::dock::{execute_power_action, focus_running_app, launch_app};
 use crate::lyrics;
 use crate::platform::{self, linux};
 use crate::tray::TrayController;
@@ -1730,6 +1729,10 @@ fn sync_wayland_aux_widgets(
 
     // 2. Desktop Dock (Layer::Top) + All Apps Floating Popup (Layer::Overlay)
     if app.config().dock_enabled && !app.is_any_fullscreen_active() {
+        let super_tapped = crate::dock::poll_super_key_tap();
+        if super_tapped {
+            crate::ui::dock::trigger_super_all_apps(dock_state);
+        }
         let running_changed = dock_state.refresh_running_if_due(now);
         let dock_sz = estimate_dock_bar_size(app.config(), dock_state);
         let want_w = dock_sz.x.round().max(64.0) as u32;
@@ -1801,25 +1804,7 @@ fn sync_wayland_aux_widgets(
                 let mut full_output = ctx.run_ui(raw_input, |ui| {
                     dock_action = render_dock_bar(ui, app.config_mut(), dock_state);
                 });
-                if dock_action.toggle_all_apps {
-                    dock_state.all_apps_open = !dock_state.all_apps_open;
-                    if !dock_state.all_apps_open {
-                        dock_state.free_popup_cache();
-                    }
-                }
-                if let Some(win_id) = dock_action.focus_window {
-                    focus_running_app(&win_id);
-                }
-                if let Some(exec) = dock_action.launch_exec {
-                    launch_app(&exec);
-                }
-                if dock_action.open_task_manager {
-                    crate::dock::open_task_manager();
-                }
-                if dock_action.open_settings {
-                    crate::ui::dock::request_dock_open_settings();
-                }
-                if dock_action.config_changed {
+                if crate::ui::dock::apply_dock_ui_action(dock_action, dock_state) {
                     let _ = app.config().save();
                 }
 
@@ -1958,20 +1943,17 @@ fn sync_wayland_aux_widgets(
                     let mut full_output = ctx.run_ui(raw_input, |ui| {
                         pop_action = render_all_apps_popup(ui, app.config_mut(), dock_state);
                     });
-                    if esc_pressed || pop_action.toggle_all_apps {
+                    if esc_pressed {
                         dock_state.all_apps_open = false;
+                        dock_state.free_popup_cache();
+                        dock_state.all_apps_ctx_menu = None;
                     }
-                    if let Some(exec) = pop_action.launch_exec {
-                        launch_app(&exec);
-                    }
-                    if pop_action.config_changed {
+                    let cfg_changed = crate::ui::dock::apply_dock_ui_action(pop_action, dock_state);
+                    if cfg_changed {
                         let _ = app.config().save();
                         if let Some(d_aux) = wl_state.dock_bar.as_mut() {
                             d_aux.needs_redraw = true;
                         }
-                    }
-                    if let Some(pwr) = pop_action.power_action {
-                        execute_power_action(pwr);
                     }
 
                     if dock_state.all_apps_open {

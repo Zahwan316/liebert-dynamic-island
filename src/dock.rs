@@ -12,6 +12,19 @@ pub struct DockAppEntry {
     pub category: String,
 }
 
+pub fn app_search_matches(app: &DockAppEntry, query: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    query.is_empty()
+        || [
+            app.name.as_str(),
+            app.category.as_str(),
+            app.wm_class.as_str(),
+            app.exec.as_str(),
+        ]
+        .into_iter()
+        .any(|field| field.to_lowercase().contains(&query))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DockTrayItem {
     pub id: String,
@@ -353,7 +366,147 @@ pub fn launch_app(exec: &str) {
     let _ = trimmed;
 }
 
-/// Opens the OS Task Manager / System Monitor from the dock context menu.
+/// Requests an elevated launch using the platform's standard consent prompt.
+pub fn launch_app_as_admin(exec: &str) {
+    let trimmed = exec.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::process::Stdio;
+        let parts = split_exec_args(trimmed);
+        let Some((prog, args)) = parts.split_first() else {
+            return;
+        };
+        let _ = Command::new("pkexec")
+            .arg(prog)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        use windows::core::{HSTRING, PCWSTR, w};
+        let (prog, args_str) = split_windows_exec(trimmed);
+        if prog.is_empty() {
+            return;
+        }
+        let target = HSTRING::from(prog);
+        let args = HSTRING::from(args_str);
+        let args_ptr = if args.is_empty() {
+            PCWSTR::null()
+        } else {
+            PCWSTR(args.as_ptr())
+        };
+        unsafe {
+            ShellExecuteW(
+                None,
+                w!("runas"),
+                &target,
+                args_ptr,
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            );
+        }
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let _ = trimmed;
+}
+
+/// Asks the window manager or desktop shell to reveal the desktop.
+pub fn show_desktop() {
+    #[cfg(windows)]
+    {
+        let _ = Command::new("explorer.exe")
+            .arg("shell:::{3080F90D-D7AD-11D9-BD98-0000947B0257}")
+            .spawn();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if show_desktop_x11() || show_desktop_kde() {
+            return;
+        }
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            let _ = Command::new("wtype")
+                .args(["-M", "logo", "-P", "d", "-p", "d", "-m", "logo"])
+                .status();
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn show_desktop_x11() -> bool {
+    use x11rb::connection::Connection as _;
+    use x11rb::protocol::xproto::{
+        CLIENT_MESSAGE_EVENT, ClientMessageData, ClientMessageEvent, ConnectionExt as _, EventMask,
+    };
+    let Ok((conn, screen_num)) = x11rb::connect(None) else {
+        return false;
+    };
+    let Some(screen) = conn.setup().roots.get(screen_num) else {
+        return false;
+    };
+    let Ok(cookie) = conn.intern_atom(false, b"_NET_SHOWING_DESKTOP") else {
+        return false;
+    };
+    let Ok(atom) = cookie.reply() else {
+        return false;
+    };
+    let event = ClientMessageEvent {
+        response_type: CLIENT_MESSAGE_EVENT,
+        format: 32,
+        sequence: 0,
+        window: screen.root,
+        type_: atom.atom,
+        data: ClientMessageData::from([1, 0, 0, 0, 0]),
+    };
+    conn.send_event(
+        false,
+        screen.root,
+        EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+        event,
+    )
+    .is_ok()
+        && conn.flush().is_ok()
+}
+
+#[cfg(target_os = "linux")]
+fn show_desktop_kde() -> bool {
+    for program in ["qdbus6", "qdbus"] {
+        if Command::new(program)
+            .args([
+                "org.kde.KWin",
+                "/KWin",
+                "org.kde.KWin.showDesktop",
+                "true",
+            ])
+            .status()
+            .is_ok_and(|status| status.success())
+        {
+            return true;
+        }
+    }
+    Command::new("gdbus")
+        .args([
+            "call",
+            "--session",
+            "--dest",
+            "org.kde.KWin",
+            "--object-path",
+            "/KWin",
+            "--method",
+            "org.kde.KWin.showDesktop",
+            "true",
+        ])
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
 pub fn open_task_manager() {
     #[cfg(windows)]
     {
@@ -381,6 +534,197 @@ pub fn open_task_manager() {
             }
         }
     }
+}
+
+/// Opens the parent folder of an application executable in the OS file manager.
+pub fn open_app_location(exec: &str) {
+    let trimmed = exec.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        let (prog, _) = split_windows_exec(trimmed);
+        if prog.is_empty() {
+            return;
+        }
+        let path = std::path::Path::new(&prog);
+        if path.exists() {
+            let _ = Command::new("explorer.exe")
+                .arg(format!("/select,{}", path.display()))
+                .spawn();
+        } else if let Some(parent) = path.parent() {
+            let _ = Command::new("explorer.exe").arg(parent).spawn();
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let parts = split_exec_args(trimmed);
+        let Some(prog) = parts.first() else {
+            return;
+        };
+        let resolved = if std::path::Path::new(prog).is_absolute() {
+            Some(std::path::PathBuf::from(prog))
+        } else {
+            std::env::var_os("PATH").and_then(|paths| {
+                std::env::split_paths(&paths)
+                    .map(|dir| dir.join(prog))
+                    .find(|p| p.is_file())
+            })
+        };
+        if let Some(dir) = resolved.and_then(|p| p.parent().map(std::path::Path::to_path_buf)) {
+            let _ = Command::new("xdg-open").arg(dir).spawn();
+        }
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let _ = trimmed;
+}
+
+/// Detects a standalone tap (press + release within 450ms, no other key pressed) of the
+/// Windows / Super key so the Dock & All Apps search can open automatically.
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+pub fn poll_super_key_tap() -> bool {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    #[derive(Default)]
+    struct SuperTapState {
+        down_since: Option<Instant>,
+        chord_used: bool,
+        last_poll: Option<Instant>,
+    }
+
+    static STATE: OnceLock<Mutex<SuperTapState>> = OnceLock::new();
+    let mutex = STATE.get_or_init(|| Mutex::new(SuperTapState::default()));
+    let Ok(mut st) = mutex.lock() else {
+        return false;
+    };
+    let now = Instant::now();
+    if st
+        .last_poll
+        .is_some_and(|t| now.duration_since(t) < Duration::from_millis(24))
+    {
+        return false;
+    }
+    st.last_poll = Some(now);
+
+    let (super_down, other_down) = platform_super_key_state();
+    if super_down {
+        if st.down_since.is_none() {
+            st.down_since = Some(now);
+            st.chord_used = other_down;
+        } else if other_down {
+            st.chord_used = true;
+        }
+        false
+    } else if let Some(since) = st.down_since.take() {
+        let was_chord = st.chord_used;
+        st.chord_used = false;
+        !was_chord && now.duration_since(since) <= Duration::from_millis(450)
+    } else {
+        false
+    }
+}
+
+#[cfg(windows)]
+fn platform_super_key_state() -> (bool, bool) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LWIN, VK_RWIN};
+    let is_down = |vk: i32| unsafe { (GetAsyncKeyState(vk) as u16 & 0x8000) != 0 };
+    let lwin = is_down(VK_LWIN.0 as i32);
+    let rwin = is_down(VK_RWIN.0 as i32);
+    let super_down = lwin || rwin;
+    if !super_down {
+        return (false, false);
+    }
+    let mut other = false;
+    for vk in 0x08i32..=0xFEi32 {
+        if vk == VK_LWIN.0 as i32 || vk == VK_RWIN.0 as i32 {
+            continue;
+        }
+        if is_down(vk) {
+            other = true;
+            break;
+        }
+    }
+    (true, other)
+}
+
+#[cfg(target_os = "linux")]
+fn platform_super_key_state() -> (bool, bool) {
+    use std::sync::{Mutex, OnceLock};
+    use x11rb::connection::Connection as _;
+    use x11rb::protocol::xproto::ConnectionExt as _;
+
+    struct X11KeymapCtx {
+        conn: x11rb::rust_connection::RustConnection,
+        super_keycodes: Vec<u8>,
+    }
+
+    static X11_CTX: OnceLock<Mutex<Option<X11KeymapCtx>>> = OnceLock::new();
+    let lock = X11_CTX.get_or_init(|| {
+        let ctx = (|| {
+            let (conn, _) = x11rb::connect(None).ok()?;
+            let setup = conn.setup();
+            let min_kc = setup.min_keycode;
+            let count = setup.max_keycode.saturating_sub(min_kc).saturating_add(1);
+            let map = conn.get_keyboard_mapping(min_kc, count).ok()?.reply().ok()?;
+            let syms_per = map.keysyms_per_keycode.max(1) as usize;
+            let mut super_keycodes = Vec::new();
+            for offset in 0..count as usize {
+                let start = offset * syms_per;
+                let end = (start + syms_per).min(map.keysyms.len());
+                if map.keysyms[start..end]
+                    .iter()
+                    .any(|&sym| sym == 0xFFEB || sym == 0xFFEC)
+                {
+                    super_keycodes.push(min_kc.saturating_add(offset as u8));
+                }
+            }
+            if super_keycodes.is_empty() {
+                return None;
+            }
+            Some(X11KeymapCtx {
+                conn,
+                super_keycodes,
+            })
+        })();
+        Mutex::new(ctx)
+    });
+    let Ok(guard) = lock.lock() else {
+        return (false, false);
+    };
+    let Some(ctx) = guard.as_ref() else {
+        return (false, false);
+    };
+    let Ok(cookie) = ctx.conn.query_keymap() else {
+        return (false, false);
+    };
+    let Ok(reply) = cookie.reply() else {
+        return (false, false);
+    };
+    let mut super_down = false;
+    let mut other_down = false;
+    for (byte_idx, &byte) in reply.keys.iter().enumerate() {
+        if byte == 0 {
+            continue;
+        }
+        for bit in 0..8 {
+            if (byte & (1 << bit)) != 0 {
+                let kc = (byte_idx * 8 + bit) as u8;
+                if ctx.super_keycodes.contains(&kc) {
+                    super_down = true;
+                } else if kc >= 8 {
+                    other_down = true;
+                }
+            }
+        }
+    }
+    (super_down, other_down)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn platform_super_key_state() -> (bool, bool) {
+    (false, false)
 }
 
 /// Executes OS power actions (Shutdown, Restart, Sleep) on Windows and Linux.
@@ -2008,6 +2352,21 @@ StartupWMClass=firefox
         assert_eq!(app.name, "Firefox");
         assert_eq!(app.wm_class, "firefox");
         assert_eq!(split_exec_args(&app.exec), vec!["firefox", "--new-window"]);
+    }
+
+    #[test]
+    fn app_search_matches_name_category_and_windows_class_without_case_sensitivity() {
+        let app = DockAppEntry {
+            name: "Visual Studio Code".to_owned(),
+            exec: "code".to_owned(),
+            icon_name: "code".to_owned(),
+            wm_class: "Code".to_owned(),
+            category: "Development".to_owned(),
+        };
+        assert!(app_search_matches(&app, "  VISUAL  "));
+        assert!(app_search_matches(&app, "development"));
+        assert!(app_search_matches(&app, "CODE"));
+        assert!(!app_search_matches(&app, "browser"));
     }
 
     #[test]
