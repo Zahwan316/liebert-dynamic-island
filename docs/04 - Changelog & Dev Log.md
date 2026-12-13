@@ -10,6 +10,18 @@ tags:
 
 ## 2026-12-13
 
+### Added (v0.6.1)
+- `src/config.rs`, `src/ui/desktop_clock.rs`: Menambahkan mode **Word by Word (Pop)** (`WidgetLyricLayout::WordByWordPop`) pada Widget Lyric serta memperbaiki perataan teks terbungkus (`LayoutJob` centered) dan memperlebar ukuran kartu lirik.
+- `src/ui/dock.rs`, `src/ui/mod.rs`: Menambahkan popup **Calendar & Activities** saat mengklik tanggal/jam di Dock, serta **Power & System Menu** tunggal pada modal All Application (`Shutdown`, `Restart`, `Sleep`, `Lock`, `Settings`, `Device Manager`, `Task Manager`, `Explorer/File Manager`, `Command Prompt/Terminal`, `PowerShell`) dengan tombol Power yang selalu tampil.
+- `src/dock.rs`, `src/ui/dock.rs`: Menampilkan aplikasi tray latar belakang (`StatusNotifierWatcher` di Linux / tray apps di Windows) pada popup Tray (`^`).
+- `src/config.rs`, `src/ui/desktop_clock.rs`, `src/ui/settings.rs`: Menambahkan **Widget Color Source** (`Settings`, `Wallpaper`, `Media Player`) (`NEW`) dan **Context Menu klik kanan** pada semua widget desktop (Add Widget, Size `-/+`, Color Source, Lock Position, Remove).
+- `src/ui/fonts.rs`, `src/ui/dock.rs`: Menambahkan feedback tekan tombol global (`active.expansion = -1.5`) serta efek bouncy spring pada ikon Dock.
+
+### Fixed (v0.6.1)
+- `src/dock.rs`, `src/ui/dock.rs`: Menjaga urutan ikon Dock tetap stabil saat berpindah aplikasi aktif, memperbaiki deteksi aplikasi Windows/Linux, merestore window yang di-minimize saat diklik, memperbaiki tombol Close (`×`) pada Dock Overview yang sebelumnya tertutup hit-box kartu, serta meningkatkan responsivitas hover saat Dock tersembunyi.
+- `src/dock.rs`, `src/ui/dock.rs`: Memperbaiki posisi & fungsi tombol **Show Desktop** di Linux dan Windows, serta menjadikan desain **Media Player di Dock** minimalis tanpa border.
+- `src/ui/icons.rs`, `src/ui/fonts.rs`: Memperbaiki ikon **Bluetooth** di seluruh UI serta memastikan **Poppins** menjadi default di `ClockCustomFont` tanpa glyph kotak (`□□□`).
+
 ### Added (v0.6.0)
 - `src/ui/dock.rs`, `src/dock.rs`: Redesign Dock, Media Wing, All Application, Tray, Wifi, dan Sounds popup berdasarkan referensi `assets/Dock-*.png` dengan palet `#040404` / `#141414` / `#242424` / `#F2F2F2` / `#8A8A8A` serta animasi spring & morph.
 - `src/ui/dock.rs`, `src/dock.rs`: Menambahkan context menu aplikasi di Dock & All Application (`Open / Run`, `Run as Administrator`, `Focus Window`, `Pin / Unpin`, `Open File Location`, `Close Window`, `Force Close`), tombol **Show Desktop**, serta trigger global tombol Windows/Super (`poll_super_key_tap`) yang langsung memfokuskan search box.

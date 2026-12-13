@@ -838,16 +838,16 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, kind: IconKind, color: Co
         IconKind::Bluetooth => {
             let top = Pos2::new(c.x, c.y - s * 0.38);
             let bot = Pos2::new(c.x, c.y + s * 0.38);
+            let r = s * 0.24;
+            let upper_pt = Pos2::new(c.x + r, c.y - s * 0.16);
+            let lower_pt = Pos2::new(c.x + r, c.y + s * 0.16);
+            let left_top = Pos2::new(c.x - r, c.y - s * 0.16);
+            let left_bot = Pos2::new(c.x - r, c.y + s * 0.16);
             painter.line_segment([top, bot], stroke);
-            painter.line_segment([top, Pos2::new(c.x + s * 0.24, c.y - s * 0.16)], stroke);
-            painter.line_segment(
-                [
-                    Pos2::new(c.x + s * 0.24, c.y - s * 0.16),
-                    Pos2::new(c.x - s * 0.24, c.y + s * 0.14),
-                ],
-                stroke,
-            );
-            painter.line_segment([Pos2::new(c.x - s * 0.24, c.y + s * 0.14), bot], stroke);
+            painter.line_segment([top, upper_pt], stroke);
+            painter.line_segment([upper_pt, left_bot], stroke);
+            painter.line_segment([left_top, lower_pt], stroke);
+            painter.line_segment([lower_pt, bot], stroke);
         }
         IconKind::Moon => {
             let r_out = s * 0.37;

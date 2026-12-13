@@ -3101,6 +3101,7 @@ impl IslandApp {
                 *counts.entry(item.app_name.clone()).or_insert(0) += 1;
             }
             dock::update_shared_dock_notifications(counts);
+            dock::update_shared_dock_calendar(self.calendar_events.clone());
         }
 
         if dock::take_dock_open_settings_request() {
@@ -3589,6 +3590,11 @@ impl IslandApp {
                         .send_viewport_cmd(ViewportCommand::OuterPosition(Pos2::new(nx, ny)));
                 }
                 if out.drag_stopped {
+                    aux_config_dirty = true;
+                }
+                if let Some(ctx_act) = out.context_action
+                    && desktop_clock::apply_widget_context_action(ctx_act, cfg_ref)
+                {
                     aux_config_dirty = true;
                 }
                 ui.ctx().request_repaint_after(Duration::from_millis(

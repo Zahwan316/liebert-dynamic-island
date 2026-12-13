@@ -5,6 +5,21 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.6.1] - 2026-12-13
+
+### Added
+- **Lyric Widget Word-by-Word Pop Mode (`src/config.rs`, `src/ui/desktop_clock.rs`):** Added `WidgetLyricLayout::WordByWordPop` displaying lyrics word by word with a smooth pop-in scale curve, plus centered `LayoutJob` alignment and widened lyric widget cards so wrapped text never misaligns or clips.
+- **Dock Calendar & Activities Popup (`src/ui/dock.rs`, `src/ui/mod.rs`):** Clicking the Date/Time on the Dock opens a floating monthly calendar and upcoming activities popup.
+- **Unified Power & System Menu (`src/dock.rs`, `src/ui/dock.rs`):** Fixed the All Application footer Power button visibility and consolidated all actions into one Power button menu (`Shutdown`, `Restart`, `Sleep`, `Lock`, `Settings`, `Device Manager`, `Task Manager`, `File Explorer`, `Command Prompt`, `PowerShell`).
+- **Live Background Tray Apps (`src/dock.rs`, `src/ui/dock.rs`):** Dock Tray (`^`) now lists running background tray apps (`StatusNotifierWatcher` on Linux, running tray apps on Windows) alongside quick toggles.
+- **Widget Color Source & Right-Click Menu (`src/config.rs`, `src/ui/desktop_clock.rs`, `src/ui/settings.rs`):** Added `WidgetColorSource` (`Settings`, `Wallpaper`, `Media Player`) (`NEW`) and a right-click context menu on all desktop widgets (Add/Toggle Widget, Size `-`/`+`, Color Source, Lock/Unlock Position, Remove).
+- **Global Tactile Button Feedback (`src/ui/fonts.rs`, `src/ui/dock.rs`):** Added shrink-on-press (`-1.5px` active expansion) globally across all egui buttons and bouncy spring press feedback on Dock app icons.
+
+### Fixed
+- **Dock Window Detection, Stable Order, Overview Close & Minimized Restore (`src/dock.rs`, `src/ui/dock.rs`):** Preserved first-seen Dock icon order so focusing an app never moves its icon; fixed `EnumWindows` cloaked/appwindow filtering on Windows and `_NET_WM_STATE_HIDDEN` unminimize on X11; fixed Dock Overview close (`×`) button hit-testing overlap; improved auto-hide edge hover responsiveness.
+- **Show Desktop Button & Minimalist Borderless Media Player (`src/dock.rs`, `src/ui/dock.rs`):** Guaranteed Show Desktop button visibility on Linux/Windows and reliable `SendInput` Win+D / X11 `_NET_SHOWING_DESKTOP` toggling; removed the border around the Dock Media Player for a minimalist look.
+- **Bluetooth Icon & Poppins Font Consistency (`src/ui/icons.rs`, `src/ui/fonts.rs`):** Fixed the missing half of the `IconKind::Bluetooth` vector rune and ensured `"Poppins"` resolves cleanly in `ClockCustomFont` with fallback fonts preventing `□□□` glyphs.
+
 ## [0.6.0] - 2026-12-13
 
 ### Added

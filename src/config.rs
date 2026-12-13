@@ -551,14 +551,16 @@ pub enum WidgetLyricLayout {
     DualLine,
     CompactLine,
     MinimalBar,
+    WordByWordPop,
 }
 
 impl WidgetLyricLayout {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::KaraokeStage,
         Self::DualLine,
         Self::CompactLine,
         Self::MinimalBar,
+        Self::WordByWordPop,
     ];
 
     pub fn label(self) -> &'static str {
@@ -567,6 +569,27 @@ impl WidgetLyricLayout {
             Self::DualLine => "Dual Line",
             Self::CompactLine => "Compact Line",
             Self::MinimalBar => "Minimal Bar",
+            Self::WordByWordPop => "Word by Word (Pop)",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum WidgetColorSource {
+    #[default]
+    Settings,
+    Wallpaper,
+    MediaPlayer,
+}
+
+impl WidgetColorSource {
+    pub const ALL: [Self; 3] = [Self::Settings, Self::Wallpaper, Self::MediaPlayer];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Settings => "Settings",
+            Self::Wallpaper => "Wallpaper",
+            Self::MediaPlayer => "Media Player",
         }
     }
 }
@@ -953,6 +976,7 @@ pub struct Config {
     pub widget_visualizer_custom_bg_color: [u8; 4],
     pub widget_stack_horizontal: bool,
     pub widget_gap: f32,
+    pub widget_color_source: WidgetColorSource,
     pub dock_enabled: bool,
     pub dock_position: DockPosition,
     pub dock_edge_margin: f32,
@@ -1139,6 +1163,7 @@ impl Default for Config {
             widget_visualizer_custom_bg_color: [22, 24, 30, 224],
             widget_stack_horizontal: false,
             widget_gap: 10.0,
+            widget_color_source: WidgetColorSource::Settings,
             dock_enabled: false,
             dock_position: DockPosition::Bottom,
             dock_edge_margin: 6.0,

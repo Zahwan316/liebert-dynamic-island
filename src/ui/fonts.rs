@@ -151,6 +151,7 @@ pub fn apply_taskbar_fonts_light(ctx: &egui::Context, font_name: &str) {
         .unwrap_or_default();
     defs.families.insert(egui::FontFamily::Monospace, prop_list);
     ctx.set_fonts(defs);
+    ctx.all_styles_mut(|st| st.visuals.widgets.active.expansion = -1.5);
 }
 
 fn apply_configured_fonts_with_options(
@@ -295,6 +296,7 @@ fn apply_configured_fonts_with_options(
         .unwrap_or_default();
     defs.families.insert(egui::FontFamily::Monospace, prop_list);
     ctx.set_fonts(defs);
+    ctx.all_styles_mut(|st| st.visuals.widgets.active.expansion = -1.5);
 }
 
 #[allow(dead_code)]
@@ -494,7 +496,11 @@ pub fn ensure_fallback_fonts_for_text(ctx: &egui::Context, text: &str) {
 /// installed system font) into a `FontId` for a specific `egui::Context`, caching the load.
 pub fn resolve_custom_font_id(ctx: &egui::Context, font_name: &str, size: f32) -> FontId {
     let trimmed = font_name.trim();
-    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("Proportional") || trimmed.eq_ignore_ascii_case("Default") {
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("Proportional")
+        || trimmed.eq_ignore_ascii_case("Default")
+        || trimmed.eq_ignore_ascii_case("Poppins")
+    {
         return FontId::proportional(size);
     }
     if trimmed.eq_ignore_ascii_case("Monospace") || trimmed.eq_ignore_ascii_case("Mono") {

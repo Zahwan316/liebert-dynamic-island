@@ -1651,7 +1651,11 @@ fn sync_wayland_aux_widgets(
                     let mut full_output = ctx.run_ui(raw_input, |ui| {
                         out_action = render_single_widget_ui(ui, &cfg_snap, *kind);
                     });
-                    let _ = out_action;
+                    if let Some(ctx_act) = out_action.context_action
+                        && crate::ui::desktop_clock::apply_widget_context_action(ctx_act, app.config_mut())
+                    {
+                        let _ = app.config().save();
+                    }
                     let clipped = ctx.tessellate(full_output.shapes, ppp);
                     clock_host
                         .soft

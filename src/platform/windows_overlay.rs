@@ -1698,6 +1698,7 @@ impl DesktopClockLayeredWindow {
         let Some(ctx) = self.egui_ctx.as_ref() else {
             return;
         };
+        let mut out = crate::ui::desktop_clock::DesktopClockOutput::default();
         present_aux_layered(
             hwnd,
             dib,
@@ -1712,9 +1713,14 @@ impl DesktopClockLayeredWindow {
             HWND_BOTTOM,
             &mut self.visible,
             |ui| {
-                let _ = render_single_widget_ui(ui, config, kind);
+                out = render_single_widget_ui(ui, config, kind);
             },
         );
+        if let Some(ctx_act) = out.context_action
+            && crate::ui::desktop_clock::apply_widget_context_action(ctx_act, config)
+        {
+            let _ = config.save();
+        }
         self.last_draw = Some(Instant::now());
         self.last_cfg_sig = Some(sig);
     }

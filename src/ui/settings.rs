@@ -3012,6 +3012,7 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                         });
                 },
             );
+
             setting_row_new(
                 ui,
                 "All Apps modal position",
@@ -3037,6 +3038,7 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                         });
                 },
             );
+
             setting_row_new(
                 ui,
                 "All Apps grouping",
@@ -3201,6 +3203,32 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                         });
                 },
             );
+            setting_row_new(
+                ui,
+                "Widget color source",
+                Some("Derive widget accent & background from Settings, Desktop Wallpaper, or Media Player"),
+                accent,
+                |ui| {
+                    egui::ComboBox::from_id_salt("widget_color_source_combo")
+                        .width(control_w)
+                        .selected_text(config.widget_color_source.label())
+                        .show_ui(ui, |ui| {
+                            for src in crate::config::WidgetColorSource::ALL {
+                                if ui
+                                    .selectable_value(
+                                        &mut config.widget_color_source,
+                                        src,
+                                        src.label(),
+                                    )
+                                    .changed()
+                                {
+                                    changed = true;
+                                }
+                            }
+                        });
+                },
+            );
+
             changed |= setting_toggle_row_new(
                 ui,
                 &mut config.widget_blur_enabled,
@@ -3339,6 +3367,7 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                         });
                 },
             );
+
             setting_row_new(
                 ui,
                 "Date style",
@@ -3364,6 +3393,7 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                         });
                 },
             );
+
             changed |= setting_toggle_row_new(
                 ui,
                 &mut config.desktop_clock_show_date,
@@ -3460,6 +3490,7 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                         });
                 },
             );
+
             setting_field_header_with_badge(
                 ui,
                 "Visualizer size",
@@ -3535,6 +3566,7 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                         });
                 },
             );
+
             changed |= setting_toggle_row_new(
                 ui,
                 &mut config.widget_calendar_show_all_dates,
@@ -3617,6 +3649,7 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                         });
                 },
             );
+
             setting_field_header_with_badge(
                 ui,
                 "Lyric widget size",
@@ -3692,6 +3725,7 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                         });
                 },
             );
+
             setting_field_header_with_badge(
                 ui,
                 "Controls widget size",

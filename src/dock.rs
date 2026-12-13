@@ -94,6 +94,13 @@ pub enum PowerAction {
     Shutdown,
     Restart,
     Sleep,
+    Lock,
+    OsSettings,
+    DeviceManager,
+    TaskManager,
+    FileExplorer,
+    CommandPrompt,
+    PowerShell,
 }
 
 impl PowerAction {
@@ -102,7 +109,36 @@ impl PowerAction {
             Self::Shutdown => "Shutdown",
             Self::Restart => "Restart",
             Self::Sleep => "Sleep",
+            Self::Lock => "Lock",
+            Self::OsSettings => {
+                if cfg!(windows) {
+                    "Windows Settings"
+                } else {
+                    "System Settings"
+                }
+            }
+            Self::DeviceManager => "Device Manager",
+            Self::TaskManager => "Task Manager",
+            Self::FileExplorer => {
+                if cfg!(windows) {
+                    "Windows Explorer"
+                } else {
+                    "File Manager"
+                }
+            }
+            Self::CommandPrompt => {
+                if cfg!(windows) {
+                    "Command Prompt"
+                } else {
+                    "Terminal"
+                }
+            }
+            Self::PowerShell => "PowerShell",
         }
+    }
+
+    pub fn requires_confirm(self) -> bool {
+        matches!(self, Self::Shutdown | Self::Restart | Self::Sleep)
     }
 }
 
@@ -418,13 +454,58 @@ pub fn launch_app_as_admin(exec: &str) {
     let _ = trimmed;
 }
 
-/// Asks the window manager or desktop shell to reveal the desktop.
+/// Asks the window manager or desktop shell to reveal/toggle the desktop.
 pub fn show_desktop() {
     #[cfg(windows)]
     {
-        let _ = Command::new("explorer.exe")
-            .arg("shell:::{3080F90D-D7AD-11D9-BD98-0000947B0257}")
-            .spawn();
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY,
+            VK_LWIN,
+        };
+        let key_d = VIRTUAL_KEY(0x44);
+        let inputs = [
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VK_LWIN,
+                        ..Default::default()
+                    },
+                },
+            },
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: key_d,
+                        ..Default::default()
+                    },
+                },
+            },
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: key_d,
+                        dwFlags: KEYEVENTF_KEYUP,
+                        ..Default::default()
+                    },
+                },
+            },
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VK_LWIN,
+                        dwFlags: KEYEVENTF_KEYUP,
+                        ..Default::default()
+                    },
+                },
+            },
+        ];
+        unsafe {
+            SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+        }
     }
     #[cfg(target_os = "linux")]
     {
@@ -434,7 +515,7 @@ pub fn show_desktop() {
         if std::env::var_os("WAYLAND_DISPLAY").is_some() {
             let _ = Command::new("wtype")
                 .args(["-M", "logo", "-P", "d", "-p", "d", "-m", "logo"])
-                .status();
+                .spawn();
         }
     }
 }
@@ -443,7 +524,8 @@ pub fn show_desktop() {
 fn show_desktop_x11() -> bool {
     use x11rb::connection::Connection as _;
     use x11rb::protocol::xproto::{
-        CLIENT_MESSAGE_EVENT, ClientMessageData, ClientMessageEvent, ConnectionExt as _, EventMask,
+        AtomEnum, CLIENT_MESSAGE_EVENT, ClientMessageData, ClientMessageEvent, ConnectionExt as _,
+        EventMask,
     };
     let Ok((conn, screen_num)) = x11rb::connect(None) else {
         return false;
@@ -457,13 +539,20 @@ fn show_desktop_x11() -> bool {
     let Ok(atom) = cookie.reply() else {
         return false;
     };
+    let currently_showing = conn
+        .get_property(false, screen.root, atom.atom, AtomEnum::CARDINAL, 0, 1)
+        .ok()
+        .and_then(|c| c.reply().ok())
+        .and_then(|p| p.value32().and_then(|mut it| it.next()))
+        .unwrap_or(0);
+    let next_val = if currently_showing == 0 { 1 } else { 0 };
     let event = ClientMessageEvent {
         response_type: CLIENT_MESSAGE_EVENT,
         format: 32,
         sequence: 0,
         window: screen.root,
         type_: atom.atom,
-        data: ClientMessageData::from([1, 0, 0, 0, 0]),
+        data: ClientMessageData::from([next_val, 0, 0, 0, 0]),
     };
     conn.send_event(
         false,
@@ -727,17 +816,62 @@ fn platform_super_key_state() -> (bool, bool) {
     (false, false)
 }
 
-/// Executes OS power actions (Shutdown, Restart, Sleep) on Windows and Linux.
+/// Executes OS power & system actions on Windows and Linux.
 pub fn execute_power_action(action: PowerAction) {
     #[cfg(target_os = "linux")]
     {
-        let arg = match action {
-            PowerAction::Shutdown => "poweroff",
-            PowerAction::Restart => "reboot",
-            PowerAction::Sleep => "suspend",
-        };
-        if Command::new("systemctl").arg(arg).spawn().is_err() {
-            let _ = Command::new("loginctl").arg(arg).spawn();
+        match action {
+            PowerAction::Shutdown | PowerAction::Restart | PowerAction::Sleep => {
+                let arg = match action {
+                    PowerAction::Shutdown => "poweroff",
+                    PowerAction::Restart => "reboot",
+                    PowerAction::Sleep => "suspend",
+                    _ => unreachable!(),
+                };
+                if Command::new("systemctl").arg(arg).spawn().is_err() {
+                    let _ = Command::new("loginctl").arg(arg).spawn();
+                }
+            }
+            PowerAction::Lock => {
+                if Command::new("loginctl").arg("lock-session").spawn().is_err() {
+                    let _ = Command::new("xdg-screensaver").arg("lock").spawn();
+                }
+            }
+            PowerAction::OsSettings => {
+                for cmd in ["gnome-control-center", "systemsettings", "xfce4-settings-manager"] {
+                    if Command::new(cmd).spawn().is_ok() {
+                        break;
+                    }
+                }
+            }
+            PowerAction::DeviceManager => {
+                for cmd in ["hardinfo2", "hardinfo", "kinfocenter", "gnome-control-center"] {
+                    if Command::new(cmd).spawn().is_ok() {
+                        break;
+                    }
+                }
+            }
+            PowerAction::TaskManager => open_task_manager(),
+            PowerAction::FileExplorer => {
+                let home = std::env::var_os("HOME").unwrap_or_else(|| ".".into());
+                let _ = Command::new("xdg-open").arg(home).spawn();
+            }
+            PowerAction::CommandPrompt => {
+                for term in ["x-terminal-emulator", "kitty", "alacritty", "gnome-terminal", "konsole", "xfce4-terminal"] {
+                    if Command::new(term).spawn().is_ok() {
+                        break;
+                    }
+                }
+            }
+            PowerAction::PowerShell => {
+                if Command::new("pwsh").spawn().is_err() {
+                    for term in ["x-terminal-emulator", "kitty", "alacritty", "gnome-terminal", "konsole"] {
+                        if Command::new(term).spawn().is_ok() {
+                            break;
+                        }
+                    }
+                }
+            }
         }
     }
     #[cfg(windows)]
@@ -763,10 +897,117 @@ pub fn execute_power_action(action: PowerAction) {
                     .creation_flags(CREATE_NO_WINDOW)
                     .spawn();
             }
+            PowerAction::Lock => {
+                let _ = Command::new("rundll32.exe")
+                    .args(["user32.dll,LockWorkStation"])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn();
+            }
+            PowerAction::OsSettings => {
+                let _ = Command::new("cmd")
+                    .args(["/C", "start", "", "ms-settings:"])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn();
+            }
+            PowerAction::DeviceManager => {
+                let _ = Command::new("cmd")
+                    .args(["/C", "start", "", "devmgmt.msc"])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn();
+            }
+            PowerAction::TaskManager => open_task_manager(),
+            PowerAction::FileExplorer => {
+                let _ = Command::new("explorer.exe").spawn();
+            }
+            PowerAction::CommandPrompt => {
+                let _ = Command::new("cmd.exe").args(["/C", "start", "cmd.exe"]).creation_flags(CREATE_NO_WINDOW).spawn();
+            }
+            PowerAction::PowerShell => {
+                let _ = Command::new("cmd.exe").args(["/C", "start", "powershell.exe"]).creation_flags(CREATE_NO_WINDOW).spawn();
+            }
         }
     }
     #[cfg(not(any(windows, target_os = "linux")))]
     let _ = action;
+}
+
+/// Lists background tray applications (StatusNotifierItem on Linux, background tray apps on Windows).
+pub fn list_background_tray_apps() -> Vec<DockAppEntry> {
+    let mut apps = Vec::new();
+    #[cfg(target_os = "linux")]
+    {
+        let _ = zbus::block_on(async {
+            let conn = zbus::Connection::session().await.ok()?;
+            let proxy = zbus::Proxy::new(
+                &conn,
+                "org.kde.StatusNotifierWatcher",
+                "/StatusNotifierWatcher",
+                "org.kde.StatusNotifierWatcher",
+            )
+            .await
+            .ok()?;
+            let items: Vec<String> = proxy
+                .get_property("RegisteredStatusNotifierItems")
+                .await
+                .ok()?;
+            for item in items {
+                let (dest, path) = if let Some((d, p)) = item.split_once('/') {
+                    (d.to_owned(), format!("/{p}"))
+                } else {
+                    (item.clone(), "/StatusNotifierItem".to_owned())
+                };
+                if let Ok(ip) = zbus::Proxy::new(
+                    &conn,
+                    dest.as_str(),
+                    path.as_str(),
+                    "org.kde.StatusNotifierItem",
+                )
+                .await
+                {
+                    let id: String = ip.get_property("Id").await.unwrap_or_default();
+                    let title: String = ip.get_property("Title").await.unwrap_or_default();
+                    let icon: String = ip.get_property("IconName").await.unwrap_or_default();
+                    let name = if !title.is_empty() {
+                        title
+                    } else if !id.is_empty() {
+                        pretty_app_name(&id)
+                    } else {
+                        continue;
+                    };
+                    if name.to_ascii_lowercase().contains("liebert") {
+                        continue;
+                    }
+                    apps.push(DockAppEntry {
+                        name,
+                        exec: String::new(),
+                        icon_name: icon,
+                        wm_class: id,
+                        category: "Tray".to_owned(),
+                    });
+                }
+            }
+            Some(())
+        });
+    }
+    #[cfg(windows)]
+    {
+        // Include running apps + common background tray apps if present
+        let running = list_running_apps();
+        let mut seen = std::collections::HashSet::new();
+        for r in running {
+            let key = r.app_name.to_ascii_lowercase();
+            if seen.insert(key) {
+                apps.push(DockAppEntry {
+                    name: r.app_name,
+                    exec: r.exec,
+                    icon_name: String::new(),
+                    wm_class: r.wm_class,
+                    category: "Tray".to_owned(),
+                });
+            }
+        }
+    }
+    apps
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -1192,6 +1433,25 @@ fn focus_linux_running_app(id: &str) {
                 .intern_atom(false, b"_NET_ACTIVE_WINDOW")
                 .map(|c| c.reply())
         {
+            if let (Ok(Ok(wm_state)), Ok(Ok(hidden))) = (
+                conn.intern_atom(false, b"_NET_WM_STATE").map(|c| c.reply()),
+                conn.intern_atom(false, b"_NET_WM_STATE_HIDDEN").map(|c| c.reply()),
+            ) {
+                let unhide_ev = ClientMessageEvent {
+                    response_type: CLIENT_MESSAGE_EVENT,
+                    format: 32,
+                    sequence: 0,
+                    window: win,
+                    type_: wm_state.atom,
+                    data: ClientMessageData::from([0, hidden.atom, 0, 1, 0]),
+                };
+                let _ = conn.send_event(
+                    false,
+                    screen.root,
+                    EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+                    unhide_ev,
+                );
+            }
             let _ = conn.map_window(win);
             let _ = conn.configure_window(
                 win,
@@ -1761,11 +2021,14 @@ fn list_windows_running_apps() -> Vec<DockRunningApp> {
                 std::mem::size_of::<u32>() as u32,
             )
         };
-        if cloaked != 0 {
+        let is_iconic = unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(hwnd) }.as_bool();
+        if cloaked != 0 && !(cloaked == 2 && is_iconic) {
             return BOOL(1);
         }
         let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
-        if (ex_style & WS_EX_TOOLWINDOW.0) != 0 {
+        if (ex_style & WS_EX_TOOLWINDOW.0) != 0
+            && (ex_style & windows::Win32::UI::WindowsAndMessaging::WS_EX_APPWINDOW.0) == 0
+        {
             return BOOL(1);
         }
         let tlen = unsafe { GetWindowTextLengthW(hwnd) };
@@ -1864,6 +2127,7 @@ fn list_windows_running_apps() -> Vec<DockRunningApp> {
         fg_hwnd: fg,
     };
     let _ = unsafe { EnumWindows(Some(enum_proc), LPARAM((&mut ctx as *mut Ctx) as isize)) };
+    ctx.out.sort_by(|a, b| a.id.cmp(&b.id));
     ctx.out
 }
 

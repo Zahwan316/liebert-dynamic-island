@@ -24,7 +24,27 @@ use crate::ui::desktop_clock::read_shared_widget_media;
 use crate::ui::icons::{IconKind, paint_icon};
 
 static SHARED_DOCK_NOTIFICATIONS: OnceLock<Mutex<HashMap<String, usize>>> = OnceLock::new();
+static SHARED_DOCK_CALENDAR: OnceLock<Mutex<Vec<crate::calendar_types::CalendarEvent>>> =
+    OnceLock::new();
 static SHARED_MEDIA_TX: OnceLock<Mutex<Option<mpsc::Sender<MediaCommand>>>> = OnceLock::new();
+
+#[allow(dead_code)]
+pub fn update_shared_dock_calendar(events: Vec<crate::calendar_types::CalendarEvent>) {
+    if let Ok(mut guard) = SHARED_DOCK_CALENDAR
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+    {
+        *guard = events;
+    }
+}
+
+fn read_shared_dock_calendar() -> Vec<crate::calendar_types::CalendarEvent> {
+    SHARED_DOCK_CALENDAR
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
 static DOCK_OPEN_SETTINGS_REQ: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
@@ -72,6 +92,7 @@ pub enum DockTrayPopupKind {
     Tray,
     Wifi,
     Sounds,
+    Calendar,
 }
 
 #[derive(Clone)]
@@ -126,6 +147,8 @@ pub struct DockRuntimeState {
     pub media_cover_scale: f32,
     pub media_cover_vel: f32,
     pub all_apps_ctx_menu: Option<AllAppsContextMenu>,
+    pub power_menu_open: bool,
+    pub tray_bg_apps: Option<(Instant, Vec<DockAppEntry>)>,
     pub auto_hide_reveal: f32,
     pub auto_hide_leave_since: Option<Instant>,
     pub context_menu: Option<DockContextMenu>,
@@ -149,8 +172,20 @@ impl DockRuntimeState {
         }
         self.last_running_refresh = Some(now);
         let fresh = list_running_apps();
-        if fresh != self.running {
-            self.running = fresh;
+        // Preserve first-seen window order so activating/focusing an app never moves its dock icon.
+        let mut by_id: HashMap<String, DockRunningApp> =
+            fresh.into_iter().map(|w| (w.id.clone(), w)).collect();
+        let mut ordered = Vec::with_capacity(by_id.len());
+        for existing in &self.running {
+            if let Some(updated) = by_id.remove(&existing.id) {
+                ordered.push(updated);
+            }
+        }
+        let mut remaining: Vec<DockRunningApp> = by_id.into_values().collect();
+        remaining.sort_by(|a, b| a.id.cmp(&b.id));
+        ordered.extend(remaining);
+        if ordered != self.running {
+            self.running = ordered;
             true
         } else {
             false
@@ -809,7 +844,7 @@ pub fn render_dock_bar(
 
     let target_reveal = if keep_shown { 1.0 } else { 0.0 };
     if (state.auto_hide_reveal - target_reveal).abs() > 0.01 {
-        state.auto_hide_reveal += (target_reveal - state.auto_hide_reveal) * 0.28;
+        state.auto_hide_reveal += (target_reveal - state.auto_hide_reveal) * 0.42;
         ui.ctx().request_repaint();
     } else {
         state.auto_hide_reveal = target_reveal;
@@ -817,6 +852,26 @@ pub fn render_dock_bar(
 
     let is_vertical = matches!(config.dock_position, DockPosition::Left | DockPosition::Right);
     if config.dock_auto_hide && state.auto_hide_reveal < 0.08 {
+        // Near-invisible edge hit-catcher so Windows layered alpha & Wayland pointer catch hover immediately.
+        let catch_rect = match config.dock_position {
+            DockPosition::Bottom => Rect::from_center_size(
+                Pos2::new(canvas.center().x, canvas.bottom() - 5.0),
+                Vec2::new(180.0, 10.0),
+            ),
+            DockPosition::Left => Rect::from_center_size(
+                Pos2::new(canvas.left() + 5.0, canvas.center().y),
+                Vec2::new(10.0, 180.0),
+            ),
+            DockPosition::Right => Rect::from_center_size(
+                Pos2::new(canvas.right() - 5.0, canvas.center().y),
+                Vec2::new(10.0, 180.0),
+            ),
+        };
+        ui.painter().rect_filled(
+            catch_rect,
+            CornerRadius::same(4),
+            Color32::from_rgba_unmultiplied(0, 0, 0, 2),
+        );
         // Subtle glowing edge indicator pill so user always knows where the dock lives
         let strip = match config.dock_position {
             DockPosition::Bottom => Rect::from_center_size(
@@ -1369,13 +1424,14 @@ pub fn render_dock_bar(
                 )
                 .on_hover_cursor(CursorIcon::PointingHand);
 
+            let press_scale = if resp.is_pointer_button_down_on() { 0.89 } else { 1.0 };
             let lift = (next_scale - 1.0) * icon_sz * 0.45;
             let tile_center = match config.dock_position {
                 DockPosition::Bottom => Pos2::new(item_center.x, item_center.y - lift),
                 DockPosition::Left => Pos2::new(item_center.x + lift, item_center.y),
                 DockPosition::Right => Pos2::new(item_center.x - lift, item_center.y),
             };
-            let tile_rect = Rect::from_center_size(tile_center, Vec2::splat(icon_sz * next_scale));
+            let tile_rect = Rect::from_center_size(tile_center, Vec2::splat(icon_sz * next_scale * press_scale));
 
             if layout_style == DockLayoutStyle::BentoTiles {
                 let bento_bg = if resp.hovered() {
@@ -1502,6 +1558,7 @@ pub fn render_dock_bar(
                 new_tooltip = Some((slot.tooltip.clone(), tile_rect.center_top()));
             }
             if resp.clicked() {
+                state.hover_vels[idx] = 2.8;
                 state.context_menu = None;
                 state.dock_menu_open = false;
                 if let Some(win) = slot
@@ -1670,21 +1727,32 @@ pub fn render_dock_bar(
             }
             axis += 26.0;
 
-            // 4) Clock & Date (12:00 / 11 September 2026)
-            if axis + 88.0 <= bar_rect.right() - 18.0 {
+            // 4) Clock & Date (12:00 / 11 September 2026) — click to open Calendar & Activities
+            if axis + 78.0 <= bar_rect.right() - 22.0 {
                 let now_local = chrono::Local::now();
                 let time_str = now_local.format("%H:%M").to_string();
-                let date_str = now_local.format("%-d %B %Y").to_string();
+                let date_str = now_local.format("%-d %b %Y").to_string();
                 let clock_rect = Rect::from_center_size(
-                    Pos2::new(axis + 42.0, cross_c),
-                    Vec2::new(84.0, 28.0),
+                    Pos2::new(axis + 38.0, cross_c),
+                    Vec2::new(76.0, 28.0),
                 );
+                let clock_resp = ui
+                    .interact(clock_rect, ui.scope_id().with("dock_clock_btn"), Sense::click())
+                    .on_hover_cursor(CursorIcon::PointingHand);
+                let cal_active = state.tray_popup == Some(DockTrayPopupKind::Calendar);
+                if cal_active || clock_resp.hovered() {
+                    ui.painter()
+                        .rect_filled(clock_rect, CornerRadius::same(7), pal.glass_sheen);
+                }
+                if clock_resp.hovered() {
+                    new_tooltip = Some(("Calendar & Activities".to_owned(), clock_rect.center_top()));
+                }
                 ui.painter().text(
                     Pos2::new(clock_rect.center().x, clock_rect.center().y - 5.5),
                     Align2::CENTER_CENTER,
                     time_str,
                     FontId::proportional(11.0),
-                    pal.text,
+                    if cal_active { pal.accent } else { pal.text },
                 );
                 ui.painter().text(
                     Pos2::new(clock_rect.center().x, clock_rect.center().y + 6.5),
@@ -1693,46 +1761,57 @@ pub fn render_dock_bar(
                     FontId::proportional(8.0),
                     pal.muted,
                 );
-                axis += 88.0;
+                if clock_resp.clicked() {
+                    state.context_menu = None;
+                    state.dock_menu_open = false;
+                    if cal_active {
+                        state.tray_popup = None;
+                    } else {
+                        state.tray_popup = Some(DockTrayPopupKind::Calendar);
+                        state.tray_popup_anchor_x = clock_rect.center().x;
+                        state.tray_popup_anim = 0.05;
+                    }
+                }
+                axis += 78.0;
             }
         }
 
         // 5) Show Desktop button (always accessible at the far end of the horizontal dock)
         if !is_vertical {
-            let sd_x = (bar_rect.right() - pad_x - 8.0).max(axis + 8.0);
-            if sd_x + 8.0 <= bar_rect.right() {
-                let sd_rect = Rect::from_center_size(
-                    Pos2::new(sd_x, cross_c),
-                    Vec2::new(14.0, (icon_sz * 0.72).clamp(20.0, 30.0)),
-                );
-                let sd_resp = ui
-                    .interact(sd_rect, ui.scope_id().with("dock_show_desktop_btn"), Sense::click())
-                    .on_hover_cursor(CursorIcon::PointingHand);
-                let sd_fill = if sd_resp.hovered() {
-                    pal.glass_sheen
-                } else {
-                    Color32::from_rgba_unmultiplied(pal.text.r(), pal.text.g(), pal.text.b(), 14)
-                };
-                ui.painter().rect_filled(sd_rect, CornerRadius::same(5), sd_fill);
-                ui.painter().rect_stroke(
-                    sd_rect,
-                    CornerRadius::same(5),
-                    Stroke::new(1.0, pal.inner_border),
-                    egui::StrokeKind::Inside,
-                );
-                let sdc = sd_rect.center();
-                ui.painter().rect_stroke(
-                    Rect::from_center_size(sdc, Vec2::new(7.0, 5.5)),
-                    CornerRadius::same(1),
-                    Stroke::new(1.0, if sd_resp.hovered() { pal.accent } else { pal.muted }),
-                    egui::StrokeKind::Inside,
-                );
-                if sd_resp.hovered() {
-                    new_tooltip = Some(("Show Desktop".to_owned(), sd_rect.center_top()));
-                }
-                if sd_resp.clicked() {
-                    action.show_desktop = true;
-                }
+            let sd_x = (bar_rect.right() - pad_x - 8.0).clamp(bar_rect.left() + 12.0, bar_rect.right() - 8.0);
+            let sd_rect = Rect::from_center_size(
+                Pos2::new(sd_x, cross_c),
+                Vec2::new(15.0, (icon_sz * 0.72).clamp(20.0, 30.0)),
+            );
+            let sd_resp = ui
+                .interact(sd_rect, ui.scope_id().with("dock_show_desktop_btn"), Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand);
+            let press_s = if sd_resp.is_pointer_button_down_on() { 0.90 } else { 1.0 };
+            let sd_draw = Rect::from_center_size(sd_rect.center(), sd_rect.size() * press_s);
+            let sd_fill = if sd_resp.hovered() {
+                pal.glass_sheen
+            } else {
+                Color32::from_rgba_unmultiplied(pal.text.r(), pal.text.g(), pal.text.b(), 16)
+            };
+            ui.painter().rect_filled(sd_draw, CornerRadius::same(5), sd_fill);
+            ui.painter().rect_stroke(
+                sd_draw,
+                CornerRadius::same(5),
+                Stroke::new(1.0, pal.inner_border),
+                egui::StrokeKind::Inside,
+            );
+            let sdc = sd_draw.center();
+            ui.painter().rect_stroke(
+                Rect::from_center_size(sdc, Vec2::new(7.0, 5.5)),
+                CornerRadius::same(1),
+                Stroke::new(1.0, if sd_resp.hovered() { pal.accent } else { pal.muted }),
+                egui::StrokeKind::Inside,
+            );
+            if sd_resp.hovered() {
+                new_tooltip = Some(("Show Desktop".to_owned(), sd_rect.center_top()));
+            }
+            if sd_resp.clicked() {
+                action.show_desktop = true;
             }
         }
         let _ = axis;
@@ -1757,6 +1836,7 @@ pub fn render_dock_bar(
             state.last_preview_slot = Some(idx);
             state.preview_spring = 0.62;
             state.preview_vel = 4.2;
+            ui.ctx().request_repaint();
         }
         state.hovered_slot = Some(idx);
         state.hovered_anchor_x = cx;
@@ -2048,9 +2128,10 @@ pub fn render_dock_bar(
     if let Some(kind) = state.tray_popup {
         let t = state.tray_popup_anim.clamp(0.0, 1.0);
         let (pop_w, pop_h) = match kind {
-            DockTrayPopupKind::Tray => (196.0, 74.0),
+            DockTrayPopupKind::Tray => (240.0, 134.0),
             DockTrayPopupKind::Wifi => (256.0, 214.0),
             DockTrayPopupKind::Sounds => (256.0, 214.0),
+            DockTrayPopupKind::Calendar => (268.0, 238.0),
         };
         let px = (state.tray_popup_anchor_x - pop_w * 0.5).clamp(
             canvas.left() + 4.0,
@@ -2084,17 +2165,23 @@ pub fn render_dock_bar(
             let snap = read_shared_snapshot();
             match kind {
                 DockTrayPopupKind::Tray => {
+                    ui.label(RichText::new("System Tray").size(12.0).strong().color(fade(pal.text)));
+                    ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         let items = list_dock_tray_items();
                         for (ti, item) in items.iter().enumerate() {
-                            let (r, resp) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
-                            let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+                            let (r, resp) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
+                            let resp = resp
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .on_hover_text(&item.label);
+                            let press_s = if resp.is_pointer_button_down_on() { 0.90 } else { 1.0 };
+                            let dr = Rect::from_center_size(r.center(), r.size() * press_s);
                             let bg = if resp.hovered() {
                                 pal.glass_sheen
                             } else {
                                 Color32::from_rgb(20, 20, 20)
                             };
-                            ui.painter().rect_filled(r, CornerRadius::same(8), fade(bg));
+                            ui.painter().rect_filled(dr, CornerRadius::same(7), fade(bg));
                             let ic = match item.id.as_str() {
                                 "wifi" => IconKind::Wifi,
                                 "bt" => IconKind::Bluetooth,
@@ -2102,7 +2189,7 @@ pub fn render_dock_bar(
                             };
                             paint_icon(
                                 ui.painter(),
-                                r.shrink(7.0),
+                                dr.shrink(6.5),
                                 ic,
                                 fade(if item.status == "on" { pal.accent } else { pal.muted }),
                             );
@@ -2120,17 +2207,21 @@ pub fn render_dock_bar(
                             (IconKind::Moon, "Night Light", false),
                             (IconKind::Cpu, "Task Manager", true),
                         ] {
-                            let (r, resp) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
-                            let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+                            let (r, resp) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
+                            let resp = resp
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .on_hover_text(tip);
+                            let press_s = if resp.is_pointer_button_down_on() { 0.90 } else { 1.0 };
+                            let dr = Rect::from_center_size(r.center(), r.size() * press_s);
                             let bg = if resp.hovered() {
                                 pal.glass_sheen
                             } else {
                                 Color32::from_rgb(20, 20, 20)
                             };
-                            ui.painter().rect_filled(r, CornerRadius::same(8), fade(bg));
+                            ui.painter().rect_filled(dr, CornerRadius::same(7), fade(bg));
                             paint_icon(
                                 ui.painter(),
-                                r.shrink(7.0),
+                                dr.shrink(6.5),
                                 ic,
                                 fade(if !is_tm && snap.night_light_enabled { pal.accent } else { pal.text }),
                             );
@@ -2142,9 +2233,160 @@ pub fn render_dock_bar(
                                     dispatch_widget_control(ControlsCommand::ToggleNightLight);
                                 }
                             }
-                            let _ = tip;
                         }
                     });
+                    ui.add_space(5.0);
+                    ui.label(RichText::new("Background Apps").size(9.5).color(fade(pal.muted)));
+                    ui.add_space(3.0);
+                    let refresh_tray = state
+                        .tray_bg_apps
+                        .as_ref()
+                        .is_none_or(|(ts, _)| now.duration_since(*ts) >= Duration::from_secs(2));
+                    if refresh_tray {
+                        state.tray_bg_apps = Some((now, crate::dock::list_background_tray_apps()));
+                    }
+                    let bg_apps = state
+                        .tray_bg_apps
+                        .as_ref()
+                        .map(|(_, list)| list.clone())
+                        .unwrap_or_default();
+                    let ctx_ref = ui.ctx().clone();
+                    let mut load_state = (4usize, false);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::splat(4.0);
+                        if bg_apps.is_empty() {
+                            ui.label(RichText::new("No background tray apps").size(10.0).color(fade(pal.muted)));
+                        }
+                        for app in bg_apps.iter().take(12) {
+                            let (r, resp) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::click());
+                            let resp = resp
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .on_hover_text(&app.name);
+                            if resp.hovered() {
+                                ui.painter().rect_filled(r, CornerRadius::same(6), fade(pal.glass_sheen));
+                            }
+                            let tid = load_icon_from_cache(
+                                &mut state.icon_cache,
+                                &ctx_ref,
+                                &app.icon_name,
+                                &app.exec,
+                                &app.wm_class,
+                                &app.name,
+                                &mut load_state,
+                            );
+                            paint_dock_app_tile(
+                                ui.painter(),
+                                r.shrink(2.0),
+                                &app.name,
+                                tid,
+                                None,
+                                resp.hovered(),
+                            );
+                            if resp.clicked() && !app.exec.is_empty() {
+                                action.launch_exec = Some(app.exec.clone());
+                                close_tray = true;
+                            }
+                        }
+                    });
+                }
+                DockTrayPopupKind::Calendar => {
+                    use chrono::Datelike as _;
+                    let now_local = chrono::Local::now();
+                    let cal_events = read_shared_dock_calendar();
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(now_local.format("%B %Y").to_string())
+                                .size(13.0)
+                                .strong()
+                                .color(fade(pal.text)),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                RichText::new(now_local.format("%A, %-d %b").to_string())
+                                    .size(9.5)
+                                    .color(fade(pal.accent)),
+                            );
+                        });
+                    });
+                    ui.add_space(4.0);
+                    let col_w = (inner.width() / 7.0).floor();
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        for d in ["M", "T", "W", "T", "F", "S", "S"] {
+                            let (r, _) = ui.allocate_exact_size(Vec2::new(col_w, 14.0), Sense::hover());
+                            ui.painter().text(
+                                r.center(),
+                                Align2::CENTER_CENTER,
+                                d,
+                                FontId::proportional(9.0),
+                                fade(pal.muted),
+                            );
+                        }
+                    });
+                    let first_day = now_local.date_naive().with_day(1).unwrap_or_else(|| now_local.date_naive());
+                    let start_wd = first_day.weekday().num_days_from_monday() as i32;
+                    let next_month = if first_day.month() == 12 {
+                        chrono::NaiveDate::from_ymd_opt(first_day.year() + 1, 1, 1)
+                    } else {
+                        chrono::NaiveDate::from_ymd_opt(first_day.year(), first_day.month() + 1, 1)
+                    };
+                    let days_in_month = next_month
+                        .map(|nm| (nm - first_day).num_days() as i32)
+                        .unwrap_or(30);
+                    let today_num = now_local.day() as i32;
+                    let mut day = 1 - start_wd;
+                    for _week in 0..6 {
+                        if day > days_in_month {
+                            break;
+                        }
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            for _wd in 0..7 {
+                                let (r, _) = ui.allocate_exact_size(Vec2::new(col_w, 17.0), Sense::hover());
+                                if day >= 1 && day <= days_in_month {
+                                    let is_today = day == today_num;
+                                    if is_today {
+                                        ui.painter().circle_filled(r.center(), 7.5, fade(pal.accent));
+                                    }
+                                    ui.painter().text(
+                                        r.center(),
+                                        Align2::CENTER_CENTER,
+                                        day.to_string(),
+                                        FontId::proportional(9.2),
+                                        fade(if is_today {
+                                            Color32::from_rgb(16, 18, 24)
+                                        } else {
+                                            pal.text
+                                        }),
+                                    );
+                                }
+                                day += 1;
+                            }
+                        });
+                    }
+                    ui.add_space(4.0);
+                    ui.painter().line_segment(
+                        [Pos2::new(inner.left(), ui.cursor().top()), Pos2::new(inner.right(), ui.cursor().top())],
+                        Stroke::new(1.0, fade(pal.inner_border)),
+                    );
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("Activities").size(10.0).strong().color(fade(pal.muted)));
+                    let now_utc = chrono::Utc::now().timestamp();
+                    let upcoming = crate::calendar_types::upcoming_events(&cal_events, now_utc, 3);
+                    if upcoming.is_empty() {
+                        ui.label(RichText::new("No upcoming activities").size(9.5).color(fade(pal.muted)));
+                    } else {
+                        for ev in upcoming {
+                            crate::ui::fonts::ensure_fallback_fonts_for_text(ui.ctx(), &ev.summary);
+                            let countdown = crate::calendar_types::format_countdown(ev.start_utc, ev.end_utc, now_utc);
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(&ev.summary).size(9.8).color(fade(pal.text)));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    ui.label(RichText::new(countdown).size(9.0).color(fade(pal.accent)));
+                                });
+                            });
+                        }
+                    }
                 }
                 DockTrayPopupKind::Wifi => {
                     ui.horizontal(|ui| {
@@ -2391,21 +2633,21 @@ pub fn render_dock_bar(
                 Pos2::new(wrect.left(), wrect.top() + 22.0),
                 Pos2::new(wrect.right(), wrect.bottom()),
             );
+            let wresp = ui
+                .interact(
+                    wrect,
+                    ui.scope_id().with(("dock_prev", h_idx, wi)),
+                    Sense::click(),
+                )
+                .on_hover_cursor(CursorIcon::PointingHand);
             let close_btn_rect = Rect::from_center_size(
-                Pos2::new(wrect.right() - 9.0, wrect.top() + 10.0),
-                Vec2::splat(14.0),
+                Pos2::new(wrect.right() - 10.0, wrect.top() + 10.0),
+                Vec2::splat(18.0),
             );
             let close_resp = ui
                 .interact(
                     close_btn_rect,
                     ui.scope_id().with(("dock_prev_close", h_idx, wi)),
-                    Sense::click(),
-                )
-                .on_hover_cursor(CursorIcon::PointingHand);
-            let wresp = ui
-                .interact(
-                    wrect,
-                    ui.scope_id().with(("dock_prev", h_idx, wi)),
                     Sense::click(),
                 )
                 .on_hover_cursor(CursorIcon::PointingHand);
@@ -2627,17 +2869,11 @@ fn render_dock_media_wing(
     let eff_pos_ms = media.effective_position_ms();
 
     let bg = if pal.is_light {
-        Color32::from_rgba_unmultiplied(20, 24, 34, 16)
+        Color32::from_rgba_unmultiplied(20, 24, 34, 10)
     } else {
-        Color32::from_rgb(20, 20, 20)
+        Color32::from_rgba_unmultiplied(255, 255, 255, 10)
     };
     ui.painter().rect_filled(rect, CornerRadius::same(10), bg);
-    ui.painter().rect_stroke(
-        rect,
-        CornerRadius::same(10),
-        Stroke::new(1.0, pal.inner_border),
-        egui::StrokeKind::Inside,
-    );
     let inner = rect.shrink2(Vec2::new(6.0, 4.0));
 
     // Album cover on left with play/pause spring scale (0.88x paused -> 1.0x playing)
@@ -2983,9 +3219,9 @@ pub fn render_all_apps_popup(
 
         let query = state.app_search.trim().to_ascii_lowercase();
         let footer_h = if state.confirm_power.is_some() {
-            70.0
+            82.0
         } else {
-            44.0
+            50.0
         };
         let list_h = (ui.available_height() - footer_h).max(100.0);
 
@@ -3415,7 +3651,7 @@ pub fn render_all_apps_popup(
                     let confirm_col = match pending {
                         PowerAction::Shutdown => Color32::from_rgb(228, 88, 92),
                         PowerAction::Restart => Color32::from_rgb(232, 168, 72),
-                        PowerAction::Sleep => pal.accent,
+                        _ => pal.accent,
                     };
                     if ui
                         .add(
@@ -3477,52 +3713,83 @@ pub fn render_all_apps_popup(
                 pal.muted,
             );
 
+            let mut power_btn_rect = Rect::NOTHING;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                for (act, icon, col, tip) in [
-                    (
-                        PowerAction::Shutdown,
-                        IconKind::Power,
-                        Color32::from_rgb(236, 102, 108),
-                        "Shut down",
-                    ),
-                    (
-                        PowerAction::Restart,
-                        IconKind::Refresh,
-                        Color32::from_rgb(236, 184, 86),
-                        "Restart",
-                    ),
-                    (
-                        PowerAction::Sleep,
-                        IconKind::Moon,
-                        Color32::from_rgb(122, 188, 255),
-                        "Sleep",
-                    ),
-                ] {
-                    let (rect, resp) =
-                        ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
-                    let resp = resp
-                        .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text(tip);
-                    let bg = if state.confirm_power == Some(act) {
-                        Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 48)
-                    } else if resp.hovered() {
-                        tint(26)
-                    } else {
-                        tint(14)
-                    };
-                    ui.painter().rect_filled(rect, CornerRadius::same(8), bg);
-                    paint_icon(
-                        ui.painter(),
-                        Rect::from_center_size(rect.center(), Vec2::splat(13.0)),
-                        icon,
-                        col,
-                    );
-                    if resp.clicked() {
-                        state.confirm_power = Some(act);
-                    }
+                let (rect, resp) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
+                power_btn_rect = rect;
+                let resp = resp
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text("Power & System Menu");
+                let press_s = if resp.is_pointer_button_down_on() { 0.90 } else { 1.0 };
+                let drect = Rect::from_center_size(rect.center(), rect.size() * press_s);
+                let bg = if state.power_menu_open {
+                    Color32::from_rgba_unmultiplied(pal.accent.r(), pal.accent.g(), pal.accent.b(), 48)
+                } else if resp.hovered() {
+                    tint(26)
+                } else {
+                    tint(14)
+                };
+                ui.painter().rect_filled(drect, CornerRadius::same(8), bg);
+                paint_icon(
+                    ui.painter(),
+                    Rect::from_center_size(drect.center(), Vec2::splat(13.0)),
+                    IconKind::Power,
+                    if state.power_menu_open { pal.accent } else { pal.text },
+                );
+                if resp.clicked() {
+                    state.power_menu_open = !state.power_menu_open;
                 }
             });
+
+            if state.power_menu_open {
+                let menu_w = 198.0;
+                let menu_h = 264.0;
+                let mx = (power_btn_rect.right() - menu_w).clamp(inner.left(), (inner.right() - menu_w).max(inner.left()));
+                let my = (power_btn_rect.top() - menu_h - 6.0).max(inner.top() + 4.0);
+                let pmenu_rect = Rect::from_min_size(Pos2::new(mx, my), Vec2::new(menu_w, menu_h));
+                ui.painter().rect_filled(pmenu_rect, CornerRadius::same(12), pal.popup_fill);
+                ui.painter().rect_stroke(
+                    pmenu_rect,
+                    CornerRadius::same(12),
+                    Stroke::new(1.0, pal.inner_border),
+                    egui::StrokeKind::Inside,
+                );
+                let pinner = pmenu_rect.shrink(6.0);
+                let mut close_pmenu = false;
+                ui.scope_builder(egui::UiBuilder::new().max_rect(pinner), |ui| {
+                    ui.set_clip_rect(pinner);
+                    ui.spacing_mut().item_spacing.y = 1.5;
+                    for (act, icon, col) in [
+                        (PowerAction::Shutdown, IconKind::Power, Color32::from_rgb(236, 102, 108)),
+                        (PowerAction::Restart, IconKind::Refresh, Color32::from_rgb(236, 184, 86)),
+                        (PowerAction::Sleep, IconKind::Moon, Color32::from_rgb(122, 188, 255)),
+                        (PowerAction::Lock, IconKind::Info, pal.text),
+                        (PowerAction::OsSettings, IconKind::Settings, pal.text),
+                        (PowerAction::DeviceManager, IconKind::Sliders, pal.text),
+                        (PowerAction::TaskManager, IconKind::Cpu, pal.text),
+                        (PowerAction::FileExplorer, IconKind::Disk, pal.text),
+                        (PowerAction::CommandPrompt, IconKind::Monitor, pal.text),
+                        (PowerAction::PowerShell, IconKind::Monitor, pal.accent),
+                    ] {
+                        if dock_menu_item_with_icon(ui, icon, act.label(), col, pal.glass_sheen) {
+                            if act.requires_confirm() {
+                                state.confirm_power = Some(act);
+                            } else {
+                                action.power_action = Some(act);
+                                action.toggle_all_apps = true;
+                            }
+                            close_pmenu = true;
+                        }
+                    }
+                });
+                if close_pmenu
+                    || (ui.input(|i| i.pointer.any_click())
+                        && !ui.rect_contains_pointer(pmenu_rect)
+                        && !ui.rect_contains_pointer(power_btn_rect))
+                {
+                    state.power_menu_open = false;
+                }
+            }
         });
     });
 
