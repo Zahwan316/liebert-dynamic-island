@@ -349,6 +349,11 @@ fn open_widget_ctx() -> Option<DesktopWidgetKind> {
         .and_then(|g| g.map(|s| s.kind))
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn is_widget_context_menu_open(kind: DesktopWidgetKind) -> bool {
+    open_widget_ctx() == Some(kind)
+}
+
 fn open_widget_ctx_state() -> Option<WidgetCtxPopupState> {
     OPEN_WIDGET_CTX
         .get_or_init(|| Mutex::new(None))
@@ -377,6 +382,20 @@ fn update_widget_ctx_spring(spring: f32, vel: f32) {
     }
 }
 
+/// Computes a rich yet balanced surface tint RGB from a sampled source accent (`Wallpaper` or `MediaPlayer`).
+pub(crate) fn derive_tinted_surface_rgb([dr, dg, db]: [u8; 3], is_light: bool) -> [u8; 3] {
+    let blend = |base: u8, src: u8, t: f32| -> u8 {
+        ((base as f32) * (1.0 - t) + (src as f32) * t)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    if is_light {
+        [blend(242, dr, 0.22), blend(244, dg, 0.22), blend(248, db, 0.22)]
+    } else {
+        [blend(14, dr, 0.30), blend(16, dg, 0.30), blend(20, db, 0.30)]
+    }
+}
+
 /// Extracts dominant accent RGB from the current OS desktop wallpaper (cached 8 seconds).
 pub fn current_wallpaper_accent_rgb() -> Option<[u8; 3]> {
     type WallpaperColorCache = Option<(std::time::Instant, Option<[u8; 3]>)>;
@@ -389,16 +408,44 @@ pub fn current_wallpaper_accent_rgb() -> Option<[u8; 3]> {
     {
         return cached;
     }
-    let path = resolve_wallpaper_path();
-    let rgb = path.as_deref().and_then(extract_dominant_rgb_from_image);
+    let mut rgb = None;
+    for path in resolve_wallpaper_candidates() {
+        if let Some(found) = extract_dominant_rgb_from_image(&path) {
+            rgb = Some(found);
+            break;
+        }
+    }
     if let Ok(mut g) = lock.lock() {
         *g = Some((now, rgb));
     }
     rgb
 }
 
+pub(crate) fn current_media_accent_rgb() -> Option<[u8; 3]> {
+    read_shared_widget_media().album_color
+}
+
 fn extract_dominant_rgb_from_image(path: &str) -> Option<[u8; 3]> {
-    let img = image::open(path).ok()?;
+    // Use magic-byte format sniffing because Windows `TranscodedWallpaper` has no file extension.
+    let img = image::ImageReader::open(path)
+        .ok()
+        .and_then(|r| r.with_guessed_format().ok())
+        .and_then(|r| r.decode().ok())
+        .or_else(|| {
+            #[cfg(target_os = "linux")]
+            {
+                let out = std::process::Command::new("magick")
+                    .args([path, "-thumbnail", "24x24", "png:-"])
+                    .output()
+                    .ok()
+                    .filter(|o| o.status.success())?;
+                image::load_from_memory(&out.stdout).ok()
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                None
+            }
+        })?;
     let small = img.thumbnail(24, 24).to_rgb8();
     let mut best_sat = 0.0_f32;
     let mut best_rgb = None;
@@ -420,7 +467,7 @@ fn extract_dominant_rgb_from_image(path: &str) -> Option<[u8; 3]> {
             }
         }
     }
-    if best_sat > 0.22 {
+    if best_sat > 0.20 {
         best_rgb
     } else {
         Some([
@@ -431,7 +478,14 @@ fn extract_dominant_rgb_from_image(path: &str) -> Option<[u8; 3]> {
     }
 }
 
-fn resolve_wallpaper_path() -> Option<String> {
+fn resolve_wallpaper_candidates() -> Vec<String> {
+    let mut out = Vec::new();
+    let mut push_file = |p: String| {
+        let p = p.trim().to_owned();
+        if !p.is_empty() && std::path::Path::new(&p).is_file() && !out.contains(&p) {
+            out.push(p);
+        }
+    };
     #[cfg(windows)]
     {
         use windows::Win32::UI::WindowsAndMessaging::{SPI_GETDESKWALLPAPER, SystemParametersInfoW};
@@ -447,9 +501,7 @@ fn resolve_wallpaper_path() -> Option<String> {
         if ok.is_ok() {
             let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
             let s = String::from_utf16_lossy(&buf[..end]).trim().to_owned();
-            if !s.is_empty() && std::path::Path::new(&s).is_file() {
-                return Some(s);
-            }
+            push_file(s);
         }
         // Fallback for Windows 10/11 slideshows, Spotlight, and per-monitor wallpapers
         if let Some(appdata) = std::env::var_os("APPDATA") {
@@ -458,18 +510,23 @@ fn resolve_wallpaper_path() -> Option<String> {
                 .join("Windows")
                 .join("Themes")
                 .join("TranscodedWallpaper");
-            if transcoded.is_file() {
-                return Some(transcoded.to_string_lossy().into_owned());
-            }
+            push_file(transcoded.to_string_lossy().into_owned());
         }
-        None
     }
     #[cfg(target_os = "linux")]
     {
         fn decode_file_uri(raw: &str) -> String {
-            let trimmed = raw.trim().trim_matches('\'').trim_matches('"');
-            let stripped = trimmed.strip_prefix("file://").unwrap_or(trimmed);
-            let mut out = String::with_capacity(stripped.len());
+            let mut trimmed = raw.trim().trim_matches('\'').trim_matches('"').to_owned();
+            if let Some(rest) = trimmed.strip_prefix("~/")
+                && let Some(home) = std::env::var_os("HOME")
+            {
+                trimmed = std::path::PathBuf::from(home)
+                    .join(rest)
+                    .to_string_lossy()
+                    .into_owned();
+            }
+            let stripped = trimmed.strip_prefix("file://").unwrap_or(&trimmed);
+            let mut decoded = String::with_capacity(stripped.len());
             let bytes = stripped.as_bytes();
             let mut i = 0;
             while i < bytes.len() {
@@ -478,63 +535,68 @@ fn resolve_wallpaper_path() -> Option<String> {
                     && let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3])
                     && let Ok(val) = u8::from_str_radix(hex, 16)
                 {
-                    out.push(val as char);
+                    decoded.push(val as char);
                     i += 3;
                     continue;
                 }
-                out.push(bytes[i] as char);
+                decoded.push(bytes[i] as char);
                 i += 1;
             }
-            out
+            decoded
         }
 
-        for key in ["picture-uri-dark", "picture-uri"] {
-            if let Ok(out) = std::process::Command::new("gsettings")
-                .args(["get", "org.gnome.desktop.background", key])
-                .output()
-                && out.status.success()
+        let de_env = std::env::var("XDG_CURRENT_DESKTOP")
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let is_gnome_de = de_env.contains("gnome")
+            || de_env.contains("unity")
+            || de_env.contains("cinnamon")
+            || de_env.contains("budgie");
+
+        let collect_gsettings = |push: &mut dyn FnMut(String)| {
+            for key in ["picture-uri-dark", "picture-uri"] {
+                if let Ok(res) = std::process::Command::new("gsettings")
+                    .args(["get", "org.gnome.desktop.background", key])
+                    .output()
+                    && res.status.success()
+                {
+                    push(decode_file_uri(&String::from_utf8_lossy(&res.stdout)));
+                }
+            }
+        };
+        if is_gnome_de {
+            collect_gsettings(&mut push_file);
+        }
+
+        // Live Wayland wallpaper daemons (`awww`, `swww`, `hyprpaper`)
+        for prog in ["awww", "swww"] {
+            if let Ok(res) = std::process::Command::new(prog).arg("query").output()
+                && res.status.success()
             {
-                let p = decode_file_uri(&String::from_utf8_lossy(&out.stdout));
-                if !p.is_empty() && std::path::Path::new(&p).is_file() {
-                    return Some(p);
+                for line in String::from_utf8_lossy(&res.stdout).lines() {
+                    if let Some((_, rhs)) = line.split_once("image:") {
+                        push_file(decode_file_uri(rhs));
+                    }
                 }
             }
         }
-        if let Ok(out) = std::process::Command::new("hyprctl")
+        if let Ok(res) = std::process::Command::new("hyprctl")
             .args(["hyprpaper", "listactive"])
             .output()
-            && out.status.success()
+            && res.status.success()
         {
-            for line in String::from_utf8_lossy(&out.stdout).lines() {
+            for line in String::from_utf8_lossy(&res.stdout).lines() {
                 if let Some((_, rhs)) = line.split_once('=') {
-                    let p = decode_file_uri(rhs);
-                    if !p.is_empty() && std::path::Path::new(&p).is_file() {
-                        return Some(p);
-                    }
+                    push_file(decode_file_uri(rhs));
                 }
             }
         }
-        if let Ok(out) = std::process::Command::new("swww").arg("query").output()
-            && out.status.success()
-        {
-            for line in String::from_utf8_lossy(&out.stdout).lines() {
-                if let Some((_, rhs)) = line.split_once("image:") {
-                    let p = decode_file_uri(rhs);
-                    if !p.is_empty() && std::path::Path::new(&p).is_file() {
-                        return Some(p);
-                    }
-                }
-            }
-        }
-        if let Ok(out) = std::process::Command::new("xfconf-query")
+        if let Ok(res) = std::process::Command::new("xfconf-query")
             .args(["-c", "xfce4-desktop", "-p", "/backdrop/screen0/monitor0/workspace0/last-image"])
             .output()
-            && out.status.success()
+            && res.status.success()
         {
-            let p = decode_file_uri(&String::from_utf8_lossy(&out.stdout));
-            if !p.is_empty() && std::path::Path::new(&p).is_file() {
-                return Some(p);
-            }
+            push_file(decode_file_uri(&String::from_utf8_lossy(&res.stdout)));
         }
         if let Some(home) = std::env::var_os("HOME") {
             let kde = std::path::PathBuf::from(&home)
@@ -542,10 +604,17 @@ fn resolve_wallpaper_path() -> Option<String> {
             if let Ok(text) = std::fs::read_to_string(kde) {
                 for line in text.lines() {
                     if let Some(rest) = line.strip_prefix("Image=") {
-                        let p = decode_file_uri(rest);
-                        if !p.is_empty() && std::path::Path::new(&p).is_file() {
-                            return Some(p);
-                        }
+                        push_file(decode_file_uri(rest));
+                    }
+                }
+            }
+            let waypaper = std::path::PathBuf::from(&home).join(".config/waypaper/config.ini");
+            if let Ok(text) = std::fs::read_to_string(waypaper) {
+                for line in text.lines() {
+                    if let Some((_, rhs)) = line.trim().split_once('=')
+                        && line.trim_start().starts_with("wallpaper")
+                    {
+                        push_file(decode_file_uri(rhs));
                     }
                 }
             }
@@ -556,28 +625,26 @@ fn resolve_wallpaper_path() -> Option<String> {
                     if let Some(rest) = t.strip_prefix("preload")
                         && let Some((_, rhs)) = rest.split_once('=')
                     {
-                        let p = decode_file_uri(rhs);
-                        if !p.is_empty() && std::path::Path::new(&p).is_file() {
-                            return Some(p);
-                        }
+                        push_file(decode_file_uri(rhs));
                     }
                 }
             }
             let fehbg = std::path::PathBuf::from(&home).join(".fehbg");
             if let Ok(text) = std::fs::read_to_string(fehbg) {
                 for tok in text.split('\'') {
-                    if std::path::Path::new(tok).is_file() {
-                        return Some(tok.to_owned());
-                    }
+                    push_file(tok.to_owned());
                 }
             }
+            let wal = std::path::PathBuf::from(&home).join(".cache/wal/wal");
+            if let Ok(text) = std::fs::read_to_string(wal) {
+                push_file(decode_file_uri(&text));
+            }
         }
-        None
+        if !is_gnome_de {
+            collect_gsettings(&mut push_file);
+        }
     }
-    #[cfg(not(any(windows, target_os = "linux")))]
-    {
-        None
-    }
+    out
 }
 
 struct WidgetPalette {
@@ -645,26 +712,16 @@ impl WidgetPalette {
         let dynamic_rgb = match config.widget_color_source {
             WidgetColorSource::Settings => None,
             WidgetColorSource::Wallpaper => current_wallpaper_accent_rgb(),
-            WidgetColorSource::MediaPlayer => read_shared_widget_media().album_color,
+            WidgetColorSource::MediaPlayer => current_media_accent_rgb(),
         };
         if let Some([dr, dg, db]) = dynamic_rgb {
             accent = Color32::from_rgb(dr, dg, db);
-            if is_light {
-                bg_rgb = [
-                    (226 + (dr as u16 / 10)).min(255) as u8,
-                    (226 + (dg as u16 / 10)).min(255) as u8,
-                    (226 + (db as u16 / 10)).min(255) as u8,
-                ];
-            } else {
-                bg_rgb = [
-                    (12 + (dr as u16 / 9)).min(48) as u8,
-                    (12 + (dg as u16 / 9)).min(48) as u8,
-                    (12 + (db as u16 / 9)).min(48) as u8,
-                ];
-            }
+            bg_rgb = derive_tinted_surface_rgb([dr, dg, db], is_light);
         }
 
-        let bg = if let Some(k) = kind
+        let bg = if dynamic_rgb.is_some() {
+            Color32::from_rgba_unmultiplied(bg_rgb[0], bg_rgb[1], bg_rgb[2], blur_alpha)
+        } else if let Some(k) = kind
             && let Some([cr, cg, cb, ca]) = k.custom_bg(config)
         {
             Color32::from_rgba_unmultiplied(cr, cg, cb, ca)
@@ -867,7 +924,7 @@ pub fn estimate_single_widget_size(config: &Config, kind: DesktopWidgetKind) -> 
         DesktopWidgetKind::Lyric => lyric_card_size(config),
     };
     if open_widget_ctx() == Some(kind) {
-        Vec2::new(base.x.max(256.0), base.y.max(276.0))
+        Vec2::new(base.x.max(336.0), base.y.max(332.0))
     } else {
         base
     }
@@ -1130,45 +1187,35 @@ pub fn render_single_widget_ui(
             ctx_st.spring = 1.0;
         }
         let sp = ctx_st.spring;
-        let target_w = 240.0_f32.min((full_rect.width() - 8.0).max(196.0));
-        let target_h = 264.0_f32.min((full_rect.height() - 8.0).max(200.0));
-        let menu_w = target_w * (0.86 + 0.14 * sp);
-        let menu_h = target_h * (0.84 + 0.16 * sp);
+        let target_w = 324.0_f32.min((full_rect.width() - 6.0).max(248.0));
+        let target_h = 316.0_f32.min((full_rect.height() - 6.0).max(240.0));
+        let menu_w = target_w * (0.88 + 0.12 * sp);
+        let menu_h = target_h * (0.86 + 0.14 * sp);
         let mx = ctx_st.anchor.x.clamp(
-            full_rect.left() + 4.0,
-            (full_rect.right() - menu_w - 4.0).max(full_rect.left() + 4.0),
+            full_rect.left() + 3.0,
+            (full_rect.right() - menu_w - 3.0).max(full_rect.left() + 3.0),
         );
         let my = ctx_st.anchor.y.clamp(
-            full_rect.top() + 4.0,
-            (full_rect.bottom() - menu_h - 4.0).max(full_rect.top() + 4.0),
+            full_rect.top() + 3.0,
+            (full_rect.bottom() - menu_h - 3.0).max(full_rect.top() + 3.0),
         );
         let menu_rect = Rect::from_min_size(Pos2::new(mx, my), Vec2::new(menu_w, menu_h));
-        let shadow_rect = menu_rect.expand(3.0).translate(Vec2::new(0.0, 3.0));
-        ui.painter().rect_filled(
-            shadow_rect,
-            CornerRadius::same(14),
-            Color32::from_rgba_unmultiplied(0, 0, 0, 96),
-        );
-        let menu_bg = if pal.is_light {
-            Color32::from_rgba_unmultiplied(248, 249, 252, 250)
-        } else {
-            Color32::from_rgba_unmultiplied(12, 12, 16, 250)
-        };
-        ui.painter().rect_filled(menu_rect, CornerRadius::same(13), menu_bg);
-        ui.painter().rect_stroke(
-            menu_rect,
-            CornerRadius::same(13),
-            Stroke::new(1.0, pal.border),
-            egui::StrokeKind::Inside,
-        );
-        let inner = menu_rect.shrink(10.0);
+        let target_menu_rect = Rect::from_min_size(Pos2::new(mx, my), Vec2::new(target_w, target_h));
         let mut close_menu = ui.input(|i| i.key_pressed(egui::Key::Escape));
+
         let kind_name = match kind {
-            DesktopWidgetKind::Clock => "Clock Widget",
-            DesktopWidgetKind::Visualizer => "Visualizer Widget",
-            DesktopWidgetKind::Calendar => "Calendar Widget",
-            DesktopWidgetKind::Controls => "Controls Widget",
-            DesktopWidgetKind::Lyric => "Lyric Widget",
+            DesktopWidgetKind::Clock => "Clock",
+            DesktopWidgetKind::Visualizer => "Visualizer",
+            DesktopWidgetKind::Calendar => "Calendar",
+            DesktopWidgetKind::Controls => "Controls",
+            DesktopWidgetKind::Lyric => "Lyric",
+        };
+        let kind_icon = match kind {
+            DesktopWidgetKind::Clock => IconKind::Clock,
+            DesktopWidgetKind::Visualizer => IconKind::MusicNote,
+            DesktopWidgetKind::Calendar => IconKind::Calendar,
+            DesktopWidgetKind::Controls => IconKind::Sliders,
+            DesktopWidgetKind::Lyric => IconKind::MusicNote,
         };
         let layout_lbl = match kind {
             DesktopWidgetKind::Clock => config.desktop_clock_layout.label(),
@@ -1177,267 +1224,434 @@ pub fn render_single_widget_ui(
             DesktopWidgetKind::Controls => config.widget_controls_layout.label(),
             DesktopWidgetKind::Lyric => config.widget_lyric_layout.label(),
         };
-        ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
-            ui.set_clip_rect(inner);
-            ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
-            ui.horizontal(|ui| {
-                let (ir, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
-                paint_icon(ui.painter(), ir.shrink(1.0), IconKind::Sliders, pal.accent);
-                ui.label(egui::RichText::new(kind_name).size(10.8).strong().color(pal.text));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let (cr, cresp) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
-                    let cresp = cresp.on_hover_cursor(CursorIcon::PointingHand);
-                    if cresp.hovered() {
-                        ui.painter().circle_filled(cr.center(), 8.0, pal.well);
-                    }
-                    paint_icon(ui.painter(), cr.shrink(4.5), IconKind::Close, pal.muted);
-                    if cresp.clicked() {
-                        close_menu = true;
-                    }
-                });
-            });
-            ui.painter().line_segment(
-                [Pos2::new(inner.left(), ui.cursor().top()), Pos2::new(inner.right(), ui.cursor().top())],
-                Stroke::new(1.0, pal.border),
-            );
-            ui.add_space(1.0);
+        let cell_bg = if pal.is_light {
+            Color32::from_rgba_unmultiplied(20, 24, 34, 12)
+        } else {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 11)
+        };
+        let cell_hi = if pal.is_light {
+            Color32::from_rgba_unmultiplied(20, 24, 34, 22)
+        } else {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 22)
+        };
+        let menu_bg = if pal.is_light {
+            Color32::from_rgba_unmultiplied(248, 249, 252, 252)
+        } else {
+            Color32::from_rgba_unmultiplied(11, 12, 16, 252)
+        };
+        let fg_chip = if pal.is_light {
+            Color32::WHITE
+        } else {
+            Color32::from_rgb(12, 14, 18)
+        };
 
-            // Per-widget Layout & Background row
-            ui.horizontal(|ui| {
-                if ui
-                    .add(
-                        egui::Button::new(egui::RichText::new(format!("Layout: {layout_lbl}")).size(9.3).color(pal.text))
-                            .fill(pal.well)
-                            .corner_radius(CornerRadius::same(6))
-                            .min_size(Vec2::new(146.0, 20.0)),
-                    )
-                    .on_hover_cursor(CursorIcon::PointingHand)
-                    .clicked()
-                {
-                    context_action = Some(WidgetContextAction::CycleLayout(kind));
-                }
-                let bg_on = kind.show_background(config);
-                if ui
-                    .add(
-                        egui::Button::new(
-                            egui::RichText::new(if bg_on { "Bg: On" } else { "Bg: Off" })
-                                .size(9.0)
-                                .color(if bg_on { pal.accent } else { pal.muted }),
-                        )
-                        .fill(pal.well)
-                        .corner_radius(CornerRadius::same(6))
-                        .min_size(Vec2::new(52.0, 20.0)),
-                    )
-                    .on_hover_cursor(CursorIcon::PointingHand)
-                    .clicked()
-                {
-                    context_action = Some(WidgetContextAction::ToggleBackground(kind));
-                }
-            });
+        // Foreground Order ensures right-click Bento Grid controls always beat background/widget hitboxes.
+        egui::Area::new(ui.scope_id().with(("widget_ctx_bento_area", kind.id_salt())))
+            .order(egui::Order::Foreground)
+            .fixed_pos(menu_rect.min)
+            .show(ui.ctx(), |ui| {
+                ui.set_min_size(menu_rect.size());
+                ui.set_max_size(menu_rect.size());
+                let full = Rect::from_min_size(menu_rect.min, menu_rect.size());
+                let p = ui.painter();
+                p.rect_filled(
+                    full.expand(2.5).translate(Vec2::new(0.0, 3.0)),
+                    CornerRadius::same(16),
+                    Color32::from_rgba_unmultiplied(0, 0, 0, 96),
+                );
+                p.rect_filled(full, CornerRadius::same(15), menu_bg);
 
-            // Widget-specific settings row
-            ui.horizontal(|ui| {
-                match kind {
-                    DesktopWidgetKind::Clock => {
-                        for (lbl, active, act) in [
-                            (if config.clock_24h { "24h" } else { "12h" }, true, WidgetContextAction::ToggleClock24h),
-                            ("Date", config.desktop_clock_show_date, WidgetContextAction::ToggleClockDate),
-                            ("Sec", config.desktop_clock_show_seconds, WidgetContextAction::ToggleClockSeconds),
-                        ] {
+                let inner = full.shrink(10.0);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+                    ui.set_clip_rect(inner);
+                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+
+                    // Header strip
+                    ui.horizontal(|ui| {
+                        let (badge_r, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
+                        ui.painter().rect_filled(
+                            badge_r,
+                            CornerRadius::same(6),
+                            Color32::from_rgba_unmultiplied(
+                                pal.accent.r(),
+                                pal.accent.g(),
+                                pal.accent.b(),
+                                36,
+                            ),
+                        );
+                        paint_icon(ui.painter(), badge_r.shrink(4.0), kind_icon, pal.accent);
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            ui.label(
+                                egui::RichText::new(format!("{kind_name} Widget"))
+                                    .size(11.0)
+                                    .strong()
+                                    .color(pal.text),
+                            );
+                            ui.label(
+                                egui::RichText::new(format!("{} · Quick Bento", config.widget_theme.label()))
+                                    .size(8.2)
+                                    .color(pal.muted),
+                            );
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let (cr, cresp) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::click());
+                            let cresp = cresp
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .on_hover_text("Close menu");
+                            if cresp.hovered() {
+                                ui.painter().circle_filled(cr.center(), 9.0, cell_hi);
+                            }
+                            paint_icon(ui.painter(), cr.shrink(5.0), IconKind::Close, pal.muted);
+                            if cresp.clicked() {
+                                close_menu = true;
+                            }
+                        });
+                    });
+
+                    let row_w = inner.width();
+                    let col_gap = 6.0;
+                    let half_w = ((row_w - col_gap) * 0.5).max(100.0);
+
+                    // Bento Row 1: [Layout Card] + [Scale & Surface Card]
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = col_gap;
+                        let (l_card, _) = ui.allocate_exact_size(Vec2::new(half_w, 54.0), Sense::hover());
+                        ui.painter().rect_filled(l_card, CornerRadius::same(11), cell_bg);
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(l_card.shrink(8.0)), |ui| {
+                            ui.spacing_mut().item_spacing.y = 4.0;
+                            ui.label(egui::RichText::new("LAYOUT").size(7.8).strong().color(pal.muted));
                             if ui
                                 .add(
-                                    egui::Button::new(egui::RichText::new(lbl).size(9.0).color(if active { pal.accent } else { pal.muted }))
-                                        .fill(pal.well)
-                                        .corner_radius(CornerRadius::same(6))
-                                        .min_size(Vec2::new(48.0, 19.0)),
+                                    egui::Button::new(
+                                        egui::RichText::new(format!("{layout_lbl}  ↻"))
+                                            .size(9.4)
+                                            .strong()
+                                            .color(pal.text),
+                                    )
+                                    .fill(cell_hi)
+                                    .stroke(Stroke::NONE)
+                                    .corner_radius(CornerRadius::same(7))
+                                    .min_size(Vec2::new(half_w - 16.0, 22.0)),
                                 )
                                 .on_hover_cursor(CursorIcon::PointingHand)
+                                .on_hover_text("Switch widget layout preset")
                                 .clicked()
                             {
-                                context_action = Some(act);
+                                context_action = Some(WidgetContextAction::CycleLayout(kind));
                             }
-                        }
-                    }
-                    DesktopWidgetKind::Lyric => {
-                        let al = config.widget_lyric_text_align.label();
+                        });
+
+                        let (r_card, _) = ui.allocate_exact_size(Vec2::new(half_w, 54.0), Sense::hover());
+                        ui.painter().rect_filled(r_card, CornerRadius::same(11), cell_bg);
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(r_card.shrink(8.0)), |ui| {
+                            ui.spacing_mut().item_spacing.y = 4.0;
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new("SIZE").size(7.8).strong().color(pal.muted));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    let bg_on = kind.show_background(config);
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                egui::RichText::new(if bg_on { "Bg" } else { "No Bg" })
+                                                    .size(7.8)
+                                                    .color(if bg_on { pal.accent } else { pal.muted }),
+                                            )
+                                            .fill(if bg_on { cell_hi } else { Color32::TRANSPARENT })
+                                            .stroke(Stroke::NONE)
+                                            .corner_radius(CornerRadius::same(5))
+                                            .min_size(Vec2::new(34.0, 14.0)),
+                                        )
+                                        .on_hover_cursor(CursorIcon::PointingHand)
+                                        .on_hover_text("Toggle card background")
+                                        .clicked()
+                                    {
+                                        context_action = Some(WidgetContextAction::ToggleBackground(kind));
+                                    }
+                                });
+                            });
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                if ui
+                                    .add(
+                                        egui::Button::new(egui::RichText::new("−").size(10.0).color(pal.text))
+                                            .fill(cell_hi)
+                                            .stroke(Stroke::NONE)
+                                            .corner_radius(CornerRadius::same(6))
+                                            .min_size(Vec2::new(26.0, 20.0)),
+                                    )
+                                    .on_hover_cursor(CursorIcon::PointingHand)
+                                    .on_hover_text("Decrease widget scale (-10%)")
+                                    .clicked()
+                                {
+                                    context_action = Some(WidgetContextAction::ScaleDelta(kind, -0.10));
+                                }
+                                ui.label(
+                                    egui::RichText::new(format!("{:.0}%", kind.scale(config) * 100.0))
+                                        .size(9.5)
+                                        .strong()
+                                        .color(pal.text),
+                                );
+                                if ui
+                                    .add(
+                                        egui::Button::new(egui::RichText::new("+").size(10.0).color(pal.text))
+                                            .fill(cell_hi)
+                                            .stroke(Stroke::NONE)
+                                            .corner_radius(CornerRadius::same(6))
+                                            .min_size(Vec2::new(26.0, 20.0)),
+                                    )
+                                    .on_hover_cursor(CursorIcon::PointingHand)
+                                    .on_hover_text("Increase widget scale (+10%)")
+                                    .clicked()
+                                {
+                                    context_action = Some(WidgetContextAction::ScaleDelta(kind, 0.10));
+                                }
+                            });
+                        });
+                    });
+
+                    // Bento Row 2: [Color Source Cell] + [Widget Options Cell]
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = col_gap;
+                        let (c_card, _) = ui.allocate_exact_size(Vec2::new(half_w, 56.0), Sense::hover());
+                        ui.painter().rect_filled(c_card, CornerRadius::same(11), cell_bg);
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(c_card.shrink(8.0)), |ui| {
+                            ui.spacing_mut().item_spacing.y = 4.0;
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new("COLOR SOURCE").size(7.8).strong().color(pal.muted));
+                                let dot_pos = Pos2::new(ui.available_rect_before_wrap().right() - 5.0, ui.available_rect_before_wrap().center().y);
+                                ui.painter().circle_filled(dot_pos, 3.5, pal.accent);
+                            });
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 3.0;
+                                let pill_w = ((half_w - 22.0) / 3.0).max(36.0);
+                                for (src, lbl, tip) in [
+                                    (WidgetColorSource::Settings, "App", "Use Settings accent & surface"),
+                                    (WidgetColorSource::Wallpaper, "Wall", "Match OS wallpaper color"),
+                                    (WidgetColorSource::MediaPlayer, "Song", "Match playing album color"),
+                                ] {
+                                    let on = config.widget_color_source == src;
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                egui::RichText::new(lbl)
+                                                    .size(8.4)
+                                                    .color(if on { fg_chip } else { pal.muted }),
+                                            )
+                                            .fill(if on { pal.accent } else { cell_hi })
+                                            .stroke(Stroke::NONE)
+                                            .corner_radius(CornerRadius::same(6))
+                                            .min_size(Vec2::new(pill_w, 20.0)),
+                                        )
+                                        .on_hover_cursor(CursorIcon::PointingHand)
+                                        .on_hover_text(tip)
+                                        .clicked()
+                                    {
+                                        context_action = Some(WidgetContextAction::SetColorSource(src));
+                                    }
+                                }
+                            });
+                        });
+
+                        let (o_card, _) = ui.allocate_exact_size(Vec2::new(half_w, 56.0), Sense::hover());
+                        ui.painter().rect_filled(o_card, CornerRadius::same(11), cell_bg);
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(o_card.shrink(8.0)), |ui| {
+                            ui.spacing_mut().item_spacing.y = 4.0;
+                            ui.label(egui::RichText::new("OPTIONS").size(7.8).strong().color(pal.muted));
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 3.0;
+                                match kind {
+                                    DesktopWidgetKind::Clock => {
+                                        let pill_w = ((half_w - 22.0) / 3.0).max(36.0);
+                                        for (lbl, active, act, tip) in [
+                                            (if config.clock_24h { "24h" } else { "12h" }, true, WidgetContextAction::ToggleClock24h, "Toggle 24-hour / 12-hour format"),
+                                            ("Date", config.desktop_clock_show_date, WidgetContextAction::ToggleClockDate, "Show/hide date line"),
+                                            ("Sec", config.desktop_clock_show_seconds, WidgetContextAction::ToggleClockSeconds, "Show/hide seconds"),
+                                        ] {
+                                            if ui
+                                                .add(
+                                                    egui::Button::new(egui::RichText::new(lbl).size(8.4).color(if active { fg_chip } else { pal.muted }))
+                                                        .fill(if active { pal.accent } else { cell_hi })
+                                                        .stroke(Stroke::NONE)
+                                                        .corner_radius(CornerRadius::same(6))
+                                                        .min_size(Vec2::new(pill_w, 20.0)),
+                                                )
+                                                .on_hover_cursor(CursorIcon::PointingHand)
+                                                .on_hover_text(tip)
+                                                .clicked()
+                                            {
+                                                context_action = Some(act);
+                                            }
+                                        }
+                                    }
+                                    DesktopWidgetKind::Lyric => {
+                                        let pill_w = ((half_w - 22.0) / 3.0).max(36.0);
+                                        let al = match config.widget_lyric_text_align {
+                                            WidgetTextAlign::Left => "L",
+                                            WidgetTextAlign::Center => "C",
+                                            WidgetTextAlign::Right => "R",
+                                        };
+                                        if ui
+                                            .add(
+                                                egui::Button::new(egui::RichText::new(format!("Al:{al}")).size(8.4).color(fg_chip))
+                                                    .fill(pal.accent)
+                                                    .stroke(Stroke::NONE)
+                                                    .corner_radius(CornerRadius::same(6))
+                                                    .min_size(Vec2::new(pill_w, 20.0)),
+                                            )
+                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                            .on_hover_text("Cycle text alignment (Left / Center / Right)")
+                                            .clicked()
+                                        {
+                                            context_action = Some(WidgetContextAction::CycleLyricAlign);
+                                        }
+                                        for (lbl, active, act, tip) in [
+                                            ("Rom", config.romaji_lyrics, WidgetContextAction::ToggleLyricRomaji, "Toggle Romaji subtitle"),
+                                            ("Tr", config.translate_lyrics, WidgetContextAction::ToggleLyricTranslate, "Toggle translated subtitle"),
+                                        ] {
+                                            if ui
+                                                .add(
+                                                    egui::Button::new(egui::RichText::new(lbl).size(8.4).color(if active { fg_chip } else { pal.muted }))
+                                                        .fill(if active { pal.accent } else { cell_hi })
+                                                        .stroke(Stroke::NONE)
+                                                        .corner_radius(CornerRadius::same(6))
+                                                        .min_size(Vec2::new(pill_w, 20.0)),
+                                                )
+                                                .on_hover_cursor(CursorIcon::PointingHand)
+                                                .on_hover_text(tip)
+                                                .clicked()
+                                            {
+                                                context_action = Some(act);
+                                            }
+                                        }
+                                    }
+                                    DesktopWidgetKind::Calendar => {
+                                        let all_on = config.widget_calendar_show_all_dates;
+                                        if ui
+                                            .add(
+                                                egui::Button::new(
+                                                    egui::RichText::new(if all_on { "Adjacent Days: On" } else { "Month Only" })
+                                                        .size(8.6)
+                                                        .color(if all_on { fg_chip } else { pal.text }),
+                                                )
+                                                .fill(if all_on { pal.accent } else { cell_hi })
+                                                .stroke(Stroke::NONE)
+                                                .corner_radius(CornerRadius::same(6))
+                                                .min_size(Vec2::new(half_w - 16.0, 20.0)),
+                                            )
+                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                            .on_hover_text("Show or hide adjacent month day numbers")
+                                            .clicked()
+                                        {
+                                            context_action = Some(WidgetContextAction::ToggleCalendarAllDates);
+                                        }
+                                    }
+                                    _ => {
+                                        let blur_lbl = if config.widget_blur_enabled {
+                                            "Blur Active"
+                                        } else {
+                                            "Solid Surface"
+                                        };
+                                        ui.label(egui::RichText::new(blur_lbl).size(8.8).color(pal.muted));
+                                    }
+                                }
+                            });
+                        });
+                    });
+
+                    // Bento Row 3: Active Widgets Bar (5 Bento chips)
+                    let (w_card, _) = ui.allocate_exact_size(Vec2::new(row_w, 52.0), Sense::hover());
+                    ui.painter().rect_filled(w_card, CornerRadius::same(11), cell_bg);
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(w_card.shrink(8.0)), |ui| {
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        ui.label(egui::RichText::new("DESKTOP WIDGETS (TOGGLE ADD / HIDE)").size(7.8).strong().color(pal.muted));
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            let chip_w = ((row_w - 16.0 - 16.0) / 5.0).max(46.0);
+                            for (k, short, tip) in [
+                                (DesktopWidgetKind::Clock, "Clock", "Show/hide Clock widget"),
+                                (DesktopWidgetKind::Visualizer, "Visual", "Show/hide Audio Visualizer widget"),
+                                (DesktopWidgetKind::Calendar, "Cal", "Show/hide Calendar widget"),
+                                (DesktopWidgetKind::Controls, "Ctrl", "Show/hide System Controls widget"),
+                                (DesktopWidgetKind::Lyric, "Lyric", "Show/hide Lyric widget"),
+                            ] {
+                                let on = k.is_enabled(config);
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            egui::RichText::new(short)
+                                                .size(8.6)
+                                                .color(if on { fg_chip } else { pal.muted }),
+                                        )
+                                        .fill(if on { pal.accent } else { cell_hi })
+                                        .stroke(Stroke::NONE)
+                                        .corner_radius(CornerRadius::same(6))
+                                        .min_size(Vec2::new(chip_w, 19.0)),
+                                    )
+                                    .on_hover_cursor(CursorIcon::PointingHand)
+                                    .on_hover_text(tip)
+                                    .clicked()
+                                {
+                                    context_action = Some(WidgetContextAction::ToggleWidget(k));
+                                }
+                            }
+                        });
+                    });
+
+                    // Footer Action Split: [Lock Position] + [Remove Widget]
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = col_gap;
+                        let lock_lbl = if config.desktop_clock_locked {
+                            "Unlock Position"
+                        } else {
+                            "Lock Position"
+                        };
                         if ui
                             .add(
-                                egui::Button::new(egui::RichText::new(format!("Align: {al}")).size(9.0).color(pal.accent))
-                                    .fill(pal.well)
-                                    .corner_radius(CornerRadius::same(6))
-                                    .min_size(Vec2::new(78.0, 19.0)),
+                                egui::Button::new(egui::RichText::new(lock_lbl).size(9.4).strong().color(pal.text))
+                                    .fill(cell_bg)
+                                    .stroke(Stroke::NONE)
+                                    .corner_radius(CornerRadius::same(9))
+                                    .min_size(Vec2::new(half_w, 26.0)),
                             )
                             .on_hover_cursor(CursorIcon::PointingHand)
+                            .on_hover_text("Toggle dragging lock across desktop widgets")
                             .clicked()
                         {
-                            context_action = Some(WidgetContextAction::CycleLyricAlign);
+                            context_action = Some(WidgetContextAction::ToggleLock);
+                            close_menu = true;
                         }
-                        for (lbl, active, act) in [
-                            ("Romaji", config.romaji_lyrics, WidgetContextAction::ToggleLyricRomaji),
-                            ("Trans", config.translate_lyrics, WidgetContextAction::ToggleLyricTranslate),
-                        ] {
-                            if ui
-                                .add(
-                                    egui::Button::new(egui::RichText::new(lbl).size(9.0).color(if active { pal.accent } else { pal.muted }))
-                                        .fill(pal.well)
-                                        .corner_radius(CornerRadius::same(6))
-                                        .min_size(Vec2::new(56.0, 19.0)),
-                                )
-                                .on_hover_cursor(CursorIcon::PointingHand)
-                                .clicked()
-                            {
-                                context_action = Some(act);
-                            }
-                        }
-                    }
-                    DesktopWidgetKind::Calendar => {
-                        let all_on = config.widget_calendar_show_all_dates;
                         if ui
                             .add(
                                 egui::Button::new(
-                                    egui::RichText::new(if all_on { "Dates: All" } else { "Dates: Events" })
-                                        .size(9.0)
-                                        .color(if all_on { pal.accent } else { pal.muted }),
+                                    egui::RichText::new("Remove Widget")
+                                        .size(9.4)
+                                        .strong()
+                                        .color(Color32::from_rgb(245, 108, 114)),
                                 )
-                                .fill(pal.well)
-                                .corner_radius(CornerRadius::same(6))
-                                .min_size(Vec2::new(104.0, 19.0)),
+                                .fill(Color32::from_rgba_unmultiplied(245, 108, 114, 24))
+                                .stroke(Stroke::NONE)
+                                .corner_radius(CornerRadius::same(9))
+                                .min_size(Vec2::new(half_w, 26.0)),
                             )
                             .on_hover_cursor(CursorIcon::PointingHand)
+                            .on_hover_text("Hide this widget from the desktop")
                             .clicked()
                         {
-                            context_action = Some(WidgetContextAction::ToggleCalendarAllDates);
+                            context_action = Some(WidgetContextAction::RemoveWidget(kind));
+                            close_menu = true;
                         }
-                    }
-                    _ => {}
-                }
+                    });
+                });
             });
 
-            // Size row
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Scale").size(9.5).color(pal.muted));
-                if ui
-                    .add(egui::Button::new(egui::RichText::new(" − ").size(9.5).color(pal.text)).fill(pal.well).corner_radius(CornerRadius::same(5)).min_size(Vec2::new(26.0, 19.0)))
-                    .on_hover_cursor(CursorIcon::PointingHand)
-                    .clicked()
-                {
-                    context_action = Some(WidgetContextAction::ScaleDelta(kind, -0.10));
-                }
-                ui.label(
-                    egui::RichText::new(format!("{:.0}%", kind.scale(config) * 100.0))
-                        .size(9.5)
-                        .strong()
-                        .color(pal.text),
-                );
-                if ui
-                    .add(egui::Button::new(egui::RichText::new(" + ").size(9.5).color(pal.text)).fill(pal.well).corner_radius(CornerRadius::same(5)).min_size(Vec2::new(26.0, 19.0)))
-                    .on_hover_cursor(CursorIcon::PointingHand)
-                    .clicked()
-                {
-                    context_action = Some(WidgetContextAction::ScaleDelta(kind, 0.10));
-                }
-            });
-
-            // Color source row
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Color").size(9.5).color(pal.muted));
-                for (src, lbl) in [
-                    (WidgetColorSource::Settings, "Settings"),
-                    (WidgetColorSource::Wallpaper, "Wallpaper"),
-                    (WidgetColorSource::MediaPlayer, "Media"),
-                ] {
-                    let on = config.widget_color_source == src;
-                    if ui
-                        .add(
-                            egui::Button::new(egui::RichText::new(lbl).size(8.8).color(if on { pal.accent } else { pal.muted }))
-                                .fill(if on { pal.well } else { Color32::TRANSPARENT })
-                                .corner_radius(CornerRadius::same(5))
-                                .min_size(Vec2::new(50.0, 19.0)),
-                        )
-                        .on_hover_cursor(CursorIcon::PointingHand)
-                        .clicked()
-                    {
-                        context_action = Some(WidgetContextAction::SetColorSource(src));
-                    }
-                }
-            });
-
-            // Add/toggle other widgets row
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Widgets").size(9.2).color(pal.muted));
-                for (k, short) in [
-                    (DesktopWidgetKind::Clock, "Clk"),
-                    (DesktopWidgetKind::Visualizer, "Vis"),
-                    (DesktopWidgetKind::Calendar, "Cal"),
-                    (DesktopWidgetKind::Controls, "Ctl"),
-                    (DesktopWidgetKind::Lyric, "Lyr"),
-                ] {
-                    let on = k.is_enabled(config);
-                    if ui
-                        .add(
-                            egui::Button::new(egui::RichText::new(short).size(8.8).color(if on { pal.accent } else { pal.muted }))
-                                .fill(if on { pal.well } else { Color32::TRANSPARENT })
-                                .corner_radius(CornerRadius::same(5))
-                                .min_size(Vec2::new(26.0, 18.0)),
-                        )
-                        .on_hover_cursor(CursorIcon::PointingHand)
-                        .clicked()
-                    {
-                        context_action = Some(WidgetContextAction::ToggleWidget(k));
-                    }
-                }
-            });
-
-            ui.painter().line_segment(
-                [Pos2::new(inner.left(), ui.cursor().top()), Pos2::new(inner.right(), ui.cursor().top())],
-                Stroke::new(1.0, pal.border),
-            );
-            ui.add_space(1.0);
-
-            // Lock Position & Remove Widget row
-            ui.horizontal(|ui| {
-                let lock_lbl = if config.desktop_clock_locked {
-                    "Unlock Position"
-                } else {
-                    "Lock Position"
-                };
-                if ui
-                    .add(
-                        egui::Button::new(egui::RichText::new(lock_lbl).size(9.5).color(pal.text))
-                            .fill(pal.well)
-                            .corner_radius(CornerRadius::same(6))
-                            .min_size(Vec2::new(106.0, 22.0)),
-                    )
-                    .on_hover_cursor(CursorIcon::PointingHand)
-                    .clicked()
-                {
-                    context_action = Some(WidgetContextAction::ToggleLock);
-                    close_menu = true;
-                }
-                if ui
-                    .add(
-                        egui::Button::new(
-                            egui::RichText::new("Remove")
-                                .size(9.5)
-                                .color(Color32::from_rgb(240, 102, 108)),
-                        )
-                        .fill(pal.well)
-                        .corner_radius(CornerRadius::same(6))
-                        .min_size(Vec2::new(82.0, 22.0)),
-                    )
-                    .on_hover_cursor(CursorIcon::PointingHand)
-                    .clicked()
-                {
-                    context_action = Some(WidgetContextAction::RemoveWidget(kind));
-                    close_menu = true;
-                }
-            });
-        });
-        if close_menu
-            || (ui.input(|i| i.pointer.any_click())
-                && !bg_resp.secondary_clicked()
-                && !ui.rect_contains_pointer(menu_rect))
-        {
+        let clicked_outside = ui.input(|i| i.pointer.any_click())
+            && context_action.is_none()
+            && !bg_resp.secondary_clicked()
+            && ui
+                .input(|i| i.pointer.interact_pos())
+                .is_none_or(|pos| !target_menu_rect.expand(6.0).contains(pos));
+        if close_menu || clicked_outside {
             set_open_widget_ctx_at(None, Pos2::ZERO);
         }
     }
@@ -1959,13 +2173,12 @@ fn render_visualizer_widget(
     }
     let eng = step_visualizer_engine(ui.ctx(), &media);
     let is_playing = media.playing && media.active;
-    let accent = if config.widget_color_source == WidgetColorSource::Wallpaper {
-        pal.accent
-    } else {
-        media
+    let accent = match config.widget_color_source {
+        WidgetColorSource::Wallpaper | WidgetColorSource::Settings => pal.accent,
+        WidgetColorSource::MediaPlayer => media
             .album_color
             .map(|[r, g, b]| Color32::from_rgb(r, g, b))
-            .unwrap_or(pal.accent)
+            .unwrap_or(pal.accent),
     };
     let cover_tex = if config.widget_visualizer_layout == WidgetVisualizerLayout::RingCover {
         load_shared_cover_texture(ui.ctx(), "widget_vis_ring", &media)
@@ -1988,28 +2201,43 @@ fn render_visualizer_widget(
 
     match config.widget_visualizer_layout {
         WidgetVisualizerLayout::BarsClassic => {
-            let header = if media.active && !media.title.is_empty() {
-                let state = if is_playing { "PLAYING" } else { "PAUSED" };
-                let short: String = media.title.chars().take(22).collect();
-                format!("{state} · {short}")
-            } else {
-                "NO MEDIA".to_owned()
-            };
-            p.text(
-                Pos2::new(inner.left(), inner.top() + 7.0 * s),
-                Align2::LEFT_CENTER,
-                header,
-                FontId::proportional(9.5 * s),
+            // Minimalist status dot + pill badge header
+            let hdr_r = Rect::from_min_size(inner.min, Vec2::new(inner.width(), 16.0 * s));
+            p.circle_filled(
+                Pos2::new(hdr_r.left() + 4.0 * s, hdr_r.center().y),
+                2.5 * s,
                 if is_playing { accent } else { pal.muted },
             );
-            let bars = 20usize;
-            let area =
-                Rect::from_min_max(Pos2::new(inner.left(), inner.top() + 18.0 * s), inner.max);
+            let header = if media.active && !media.title.is_empty() {
+                media.title.chars().take(26).collect::<String>()
+            } else {
+                "Idle Spectrum".to_owned()
+            };
+            p.text(
+                Pos2::new(hdr_r.left() + 12.0 * s, hdr_r.center().y),
+                Align2::LEFT_CENTER,
+                header,
+                FontId::proportional(9.8 * s),
+                if is_playing { pal.text } else { pal.muted },
+            );
+            p.text(
+                Pos2::new(hdr_r.right(), hdr_r.center().y),
+                Align2::RIGHT_CENTER,
+                if is_playing { "LIVE" } else { "PAUSED" },
+                FontId::monospace(8.2 * s),
+                if is_playing { accent } else { pal.muted },
+            );
+            let bars = 22usize;
+            let area = Rect::from_min_max(
+                Pos2::new(inner.left(), inner.top() + 21.0 * s),
+                inner.max,
+            );
             let step = area.width() / bars as f32;
-            let bw = (step * 0.58).max(3.0 * s);
+            let bw = (step * 0.56).max(3.0 * s);
+            let bar_r = CornerRadius::same((bw * 0.5).round().max(1.0) as u8);
             for i in 0..bars {
-                let amp = eng.levels[i].clamp(0.08, 1.0);
-                let peak = eng.peaks[i].clamp(amp, 1.0);
+                let amp = eng.levels[i % 24].clamp(0.10, 1.0);
+                let peak = eng.peaks[i % 24].clamp(amp, 1.0);
                 let bh = area.height() * amp;
                 let bx = area.left() + (i as f32 + 0.5) * step;
                 let bar_rect = Rect::from_min_max(
@@ -2018,19 +2246,14 @@ fn render_visualizer_widget(
                 );
                 let col = if !is_playing && eng.fade < 0.05 {
                     pal.well
-                } else if i % 3 == 0 {
-                    accent
                 } else {
-                    pal.text
+                    let a = (155.0 + 100.0 * amp).round() as u8;
+                    Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), a)
                 };
-                p.rect_filled(bar_rect, CornerRadius::same(2), col);
+                p.rect_filled(bar_rect, bar_r, col);
                 if eng.fade > 0.05 {
                     let py = area.bottom() - area.height() * peak;
-                    p.rect_filled(
-                        Rect::from_min_size(Pos2::new(bx - bw * 0.5, py - 2.0 * s), Vec2::new(bw, 2.0 * s)),
-                        CornerRadius::same(1),
-                        accent,
-                    );
+                    p.circle_filled(Pos2::new(bx, py - 1.5 * s), (bw * 0.38).max(1.2), pal.text);
                 }
             }
         }
@@ -2255,12 +2478,18 @@ fn render_calendar_widget(
                 Pos2::new(prev_rect.right() + 2.0, hdr_rect.top()),
                 Pos2::new(next_rect.left() - 2.0, hdr_rect.bottom()),
             );
-            let prev_r = ui.interact(prev_rect, ui.scope_id().with("cal_prev"), Sense::click())
-                .on_hover_cursor(CursorIcon::PointingHand);
-            let next_r = ui.interact(next_rect, ui.scope_id().with("cal_next"), Sense::click())
-                .on_hover_cursor(CursorIcon::PointingHand);
-            let title_r = ui.interact(title_rect, ui.scope_id().with("cal_today"), Sense::click())
-                .on_hover_cursor(CursorIcon::PointingHand);
+            let prev_r = ui
+                .interact(prev_rect, ui.scope_id().with("cal_prev"), Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text("Previous month");
+            let next_r = ui
+                .interact(next_rect, ui.scope_id().with("cal_next"), Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text("Next month");
+            let title_r = ui
+                .interact(title_rect, ui.scope_id().with("cal_today"), Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text("Jump back to current month");
             if prev_r.clicked() {
                 month_shift -= 1;
                 ui.ctx().data_mut(|d| d.insert_temp(shift_id, month_shift));
@@ -2758,13 +2987,12 @@ fn render_lyric_widget(
         crate::ui::fonts::ensure_fallback_fonts_for_text(ui.ctx(), txt);
     }
 
-    let accent = if config.widget_color_source == WidgetColorSource::Wallpaper {
-        pal.accent
-    } else {
-        media
+    let accent = match config.widget_color_source {
+        WidgetColorSource::Wallpaper | WidgetColorSource::Settings => pal.accent,
+        WidgetColorSource::MediaPlayer => media
             .album_color
             .map(|[r, g, b]| Color32::from_rgb(r, g, b))
-            .unwrap_or(pal.accent)
+            .unwrap_or(pal.accent),
     };
     let cover_tex = load_shared_cover_texture(ui.ctx(), "widget_lyric", &media);
     let show_bg = DesktopWidgetKind::Lyric.show_background(config);
@@ -3440,7 +3668,8 @@ fn render_controls_widget(
                             ui.scope_id().with(("cc_tile", idx)),
                             Sense::click(),
                         )
-                        .on_hover_cursor(CursorIcon::PointingHand);
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text(lbl);
                     let c_fill = if active {
                         active_col
                     } else if resp.hovered() {
@@ -4061,5 +4290,39 @@ mod tests {
             DesktopWidgetKind::Calendar.position(&cfg),
             DesktopWidgetKind::Clock.position(&cfg)
         );
+    }
+
+    #[test]
+    fn derive_tinted_surface_rgb_blends_cleanly_in_dark_and_light() {
+        let dark = derive_tinted_surface_rgb([200, 100, 40], false);
+        assert!(dark[0] > dark[2]);
+        assert!(dark[0] < 120);
+
+        let light = derive_tinted_surface_rgb([40, 80, 220], true);
+        assert!(light[2] > light[0]);
+        assert!(light[0] > 180);
+    }
+
+    #[test]
+    fn apply_widget_context_action_updates_all_settings() {
+        let mut cfg = Config::default();
+        assert!(apply_widget_context_action(
+            WidgetContextAction::SetColorSource(crate::config::WidgetColorSource::Wallpaper),
+            &mut cfg
+        ));
+        assert_eq!(
+            cfg.widget_color_source,
+            crate::config::WidgetColorSource::Wallpaper
+        );
+        assert!(apply_widget_context_action(
+            WidgetContextAction::ScaleDelta(DesktopWidgetKind::Clock, 0.1),
+            &mut cfg
+        ));
+        assert!((cfg.desktop_clock_scale - 1.1).abs() < 0.001);
+        assert!(apply_widget_context_action(
+            WidgetContextAction::ToggleLock,
+            &mut cfg
+        ));
+        assert!(cfg.desktop_clock_locked);
     }
 }

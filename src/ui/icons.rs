@@ -74,16 +74,21 @@ impl NeutralRamp {
 #[allow(dead_code)] // Subset used by overlay; full enum used by Settings UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsTab {
+    General,
     Appearance,
-    Dock,
-    Widgets,
+    Pill,
+    Expanded,
+    Notifications,
     Lyrics,
-    Features,
-    Updates,
-    System,
-    Battery,
+    Widgets,
+    Dock,
+    Discord,
     Todo,
     Calendar,
+    System,
+    Battery,
+    Features,
+    Updates,
     About,
 }
 
@@ -91,42 +96,57 @@ pub enum SettingsTab {
 impl SettingsTab {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Appearance => "Display",
-            Self::Dock => "Dock",
-            Self::Widgets => "Widgets",
+            Self::General => "General",
+            Self::Appearance => "Theme & Fonts",
+            Self::Pill => "Pill Mode",
+            Self::Expanded => "Expanded & Home",
+            Self::Notifications => "Notifications",
             Self::Lyrics => "Lyrics",
-            Self::Features => "Features",
-            Self::Updates => "Updates",
-            Self::System => "System",
-            Self::Battery => "Battery",
+            Self::Widgets => "Widgets",
+            Self::Dock => "Dock",
+            Self::Discord => "Discord",
             Self::Todo => "Tasks",
             Self::Calendar => "Calendar",
+            Self::System => "System Monitor",
+            Self::Battery => "Battery",
+            Self::Features => "Features",
+            Self::Updates => "Updates",
             Self::About => "About",
         }
     }
 
     pub fn subtitle(self) -> &'static str {
         match self {
-            Self::Appearance => "Layout, theme presets, mascot, clock",
-            Self::Dock => "macOS-style app dock, themes, blur, magnification, pinned apps",
-            Self::Widgets => "Desktop Clock, Date, Visualizer, Calendar & Controls widgets",
-            Self::Lyrics => "Media sync, karaoke styling, translation",
-            Self::Features => "Notifications, fullscreen hiding, Discord, timer",
-            Self::Updates => "GitHub release checks and automatic installs",
-            Self::System => "OS startup and taskbar resource monitors",
-            Self::Battery => "Power status and low-battery alerts",
+            Self::General => "Startup, hover & collapse timing, reduced motion & reset",
+            Self::Appearance => "Theme presets, dark/light surfaces, borders, Poppins fonts & sliders",
+            Self::Pill => "Notch vs floating placement, idle modes, mascot & privacy badges",
+            Self::Expanded => "Expanded panel size, Home & feature tabs, Pomodoro intervals",
+            Self::Notifications => "OS popups, sound, fullscreen auto-hide & excluded apps",
+            Self::Lyrics => "Media sync, karaoke styling, translation & timing offset",
+            Self::Widgets => "Desktop Clock, Visualizer, Calendar, Controls & Lyric widgets",
+            Self::Dock => "macOS-style app dock, wallpaper tint, layouts, blur & All Apps",
+            Self::Discord => "Discord voice channels, IPC auto-link & OAuth sign-in",
             Self::Todo => "Local checklist stored in todos.toml",
             Self::Calendar => "Secret .ics feed sync and upcoming schedule",
+            Self::System => "Taskbar & HUD CPU/GPU/RAM/Net polling",
+            Self::Battery => "Power status and low-battery alerts",
+            Self::Features => "Notifications, fullscreen hiding, Discord & timer",
+            Self::Updates => "GitHub release checks and automatic installs",
             Self::About => "Version info, release notes, runtime profile",
         }
     }
 
     pub fn icon(self) -> IconKind {
         match self {
-            Self::Appearance => IconKind::Monitor,
-            Self::Dock => IconKind::Controls,
-            Self::Widgets => IconKind::Spark,
+            Self::General => IconKind::Sliders,
+            Self::Appearance => IconKind::Spark,
+            Self::Pill => IconKind::Home,
+            Self::Expanded => IconKind::Monitor,
+            Self::Notifications => IconKind::Bell,
             Self::Lyrics => IconKind::MusicNote,
+            Self::Widgets => IconKind::Calendar,
+            Self::Dock => IconKind::Controls,
+            Self::Discord => IconKind::Headphones,
             Self::Features => IconKind::Sliders,
             Self::Updates => IconKind::ArrowDown,
             Self::System => IconKind::Cpu,
@@ -137,19 +157,32 @@ impl SettingsTab {
         }
     }
 
-    pub fn all() -> [Self; 11] {
+    pub fn all() -> [Self; 15] {
         [
+            Self::General,
             Self::Appearance,
-            Self::Dock,
-            Self::Widgets,
+            Self::Pill,
+            Self::Expanded,
+            Self::Notifications,
             Self::Lyrics,
-            Self::Features,
-            Self::Updates,
-            Self::System,
-            Self::Battery,
+            Self::Widgets,
+            Self::Dock,
+            Self::Discord,
             Self::Todo,
             Self::Calendar,
+            Self::System,
+            Self::Battery,
+            Self::Updates,
             Self::About,
+        ]
+    }
+
+    pub fn groups() -> [(&'static str, &'static [Self]); 4] {
+        [
+            ("ISLAND", &[Self::General, Self::Appearance, Self::Pill, Self::Expanded]),
+            ("MODULES", &[Self::Notifications, Self::Lyrics, Self::Widgets, Self::Dock]),
+            ("WORKSPACE", &[Self::Discord, Self::Todo, Self::Calendar]),
+            ("SYSTEM", &[Self::System, Self::Battery, Self::Updates, Self::About]),
         ]
     }
 }

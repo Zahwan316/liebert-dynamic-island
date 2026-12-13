@@ -1563,6 +1563,7 @@ fn sync_wayland_aux_widgets(
     let screen_w = platform::primary_monitor_logical_width(1.0).max(640.0);
 
     // 1. Desktop Widgets (Layer::Bottom, independent per-widget drag & surfaces)
+    let mut widget_ctx_mutated = false;
     for (w_idx, kind) in DesktopWidgetKind::ALL.iter().enumerate() {
         let clock_host = &mut widget_hosts[w_idx];
         if kind.is_enabled(app.config()) {
@@ -1651,10 +1652,17 @@ fn sync_wayland_aux_widgets(
                     let mut full_output = ctx.run_ui(raw_input, |ui| {
                         out_action = render_single_widget_ui(ui, &cfg_snap, *kind);
                     });
+                    let mut widget_saved_now = false;
                     if let Some(ctx_act) = out_action.context_action
-                        && crate::ui::desktop_clock::apply_widget_context_action(ctx_act, app.config_mut())
+                        && crate::ui::desktop_clock::apply_widget_context_action(
+                            ctx_act,
+                            app.config_mut(),
+                        )
                     {
                         let _ = app.config().save();
+                        app.send_config_to_daemon(app.config().clone());
+                        widget_saved_now = true;
+                        widget_ctx_mutated = true;
                     }
                     let clipped = ctx.tessellate(full_output.shapes, ppp);
                     clock_host
@@ -1708,7 +1716,7 @@ fn sync_wayland_aux_widgets(
                     clock_host
                         .soft
                         .free_textures_after_paint(full_output.textures_delta);
-                    aux.needs_redraw = false;
+                    aux.needs_redraw = widget_saved_now;
                     clock_host.last_draw = now;
                     let step_ms = if animated_widget {
                         33
@@ -1717,7 +1725,11 @@ fn sync_wayland_aux_widgets(
                     } else {
                         5000
                     };
-                    clock_host.next_repaint = now + Duration::from_millis(step_ms);
+                    clock_host.next_repaint = if widget_saved_now {
+                        now
+                    } else {
+                        now + Duration::from_millis(step_ms)
+                    };
                 }
             }
         } else if wl_state.desktop_widgets[w_idx].is_some() {
@@ -1728,6 +1740,14 @@ fn sync_wayland_aux_widgets(
             clock_host.clear();
             platform::trim_heap();
             flushed = true;
+        }
+    }
+    if widget_ctx_mutated {
+        for aux in wl_state.desktop_widgets.iter_mut().flatten() {
+            aux.needs_redraw = true;
+        }
+        if let Some(aux) = wl_state.dock_bar.as_mut() {
+            aux.needs_redraw = true;
         }
     }
 
@@ -1810,6 +1830,7 @@ fn sync_wayland_aux_widgets(
                 });
                 if crate::ui::dock::apply_dock_ui_action(dock_action, dock_state) {
                     let _ = app.config().save();
+                    app.send_config_to_daemon(app.config().clone());
                 }
 
                 let clipped = ctx.tessellate(full_output.shapes, ppp);

@@ -10,6 +10,7 @@ use egui::{
 use crate::config::{
     Config, DockAllAppsGrouping, DockAllAppsLayout, DockColorMode, DockLauncherIcon,
     DockLayoutStyle, DockPinnedApp, DockPopupPosition, DockPosition, DockTheme, ThemeMode,
+    WidgetColorSource,
 };
 use crate::controls::{ControlsCommand, dispatch_widget_control, read_shared_snapshot};
 use crate::dock::{
@@ -419,7 +420,7 @@ impl DockPalette {
             246
         };
 
-        let (base_rgb, accent, text_rgb) = match config.dock_theme {
+        let (mut base_rgb, mut accent, text_rgb) = match config.dock_theme {
             DockTheme::Auto => {
                 let [br, bg, bb, _] = config.bg_color;
                 let [tr, tg, tb] = config.text_color;
@@ -506,13 +507,32 @@ impl DockPalette {
             }
         };
 
-        let bar_fill = if config.custom_card_bg_enabled {
+        let dynamic_rgb = match config.dock_color_source {
+            WidgetColorSource::Settings => None,
+            WidgetColorSource::Wallpaper => crate::ui::desktop_clock::current_wallpaper_accent_rgb(),
+            WidgetColorSource::MediaPlayer => crate::ui::desktop_clock::current_media_accent_rgb(),
+        };
+        if let Some([dr, dg, db]) = dynamic_rgb {
+            accent = Color32::from_rgb(dr, dg, db);
+            base_rgb = crate::ui::desktop_clock::derive_tinted_surface_rgb([dr, dg, db], is_light);
+        }
+
+        let bar_fill = if dynamic_rgb.is_some() {
+            Color32::from_rgba_unmultiplied(base_rgb[0], base_rgb[1], base_rgb[2], blur_alpha)
+        } else if config.custom_card_bg_enabled {
             let [cr, cg, cb, ca] = config.custom_card_bg_color;
             Color32::from_rgba_unmultiplied(cr, cg, cb, ca)
         } else {
             Color32::from_rgba_unmultiplied(base_rgb[0], base_rgb[1], base_rgb[2], blur_alpha)
         };
-        let popup_fill = if config.custom_card_bg_enabled {
+        let popup_fill = if dynamic_rgb.is_some() {
+            Color32::from_rgba_unmultiplied(
+                base_rgb[0],
+                base_rgb[1],
+                base_rgb[2],
+                blur_alpha.max(228),
+            )
+        } else if config.custom_card_bg_enabled {
             let [cr, cg, cb, ca] = config.custom_card_bg_color;
             Color32::from_rgba_unmultiplied(cr, cg, cb, ca.max(228))
         } else {
@@ -2460,7 +2480,9 @@ pub fn render_dock_bar(
                         ui.label(RichText::new("Wifi").size(13.0).strong().color(fade(pal.text)));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let (sr, sresp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
-                            let sresp = sresp.on_hover_cursor(CursorIcon::PointingHand);
+                            let sresp = sresp
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .on_hover_text("Open OS Wi-Fi Settings");
                             if sresp.hovered() {
                                 ui.painter().rect_filled(sr, CornerRadius::same(6), fade(pal.glass_sheen));
                             }
@@ -2528,7 +2550,9 @@ pub fn render_dock_bar(
                         ui.label(RichText::new("Sounds").size(13.0).strong().color(fade(pal.text)));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let (sr, sresp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
-                            let sresp = sresp.on_hover_cursor(CursorIcon::PointingHand);
+                            let sresp = sresp
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .on_hover_text("Open OS Sound Settings");
                             if sresp.hovered() {
                                 ui.painter().rect_filled(sr, CornerRadius::same(6), fade(pal.glass_sheen));
                             }
@@ -2716,7 +2740,8 @@ pub fn render_dock_bar(
                     ui.scope_id().with(("dock_prev_close", h_idx, wi)),
                     Sense::click(),
                 )
-                .on_hover_cursor(CursorIcon::PointingHand);
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text("Close window");
             if wresp.hovered() {
                 ui.painter()
                     .rect_filled(wrect, CornerRadius::same(8), pal.glass_sheen);
@@ -3073,8 +3098,8 @@ fn render_dock_media_wing(
 
     // Controls: Prev, Play/Pause, Next (with tactile press scale 0.92x)
     let cy = inner.center().y - 2.5;
-    for (i, (icon, cmd)) in [
-        (IconKind::Previous, MediaCommand::Previous),
+    for (i, (icon, cmd, tip)) in [
+        (IconKind::Previous, MediaCommand::Previous, "Previous track"),
         (
             if media.playing {
                 IconKind::Pause
@@ -3082,8 +3107,9 @@ fn render_dock_media_wing(
                 IconKind::Play
             },
             MediaCommand::TogglePlayPause,
+            if media.playing { "Pause" } else { "Play" },
         ),
-        (IconKind::Next, MediaCommand::Next),
+        (IconKind::Next, MediaCommand::Next, "Next track"),
     ]
     .into_iter()
     .enumerate()
@@ -3092,7 +3118,8 @@ fn render_dock_media_wing(
         let brect = Rect::from_center_size(Pos2::new(bx, cy), Vec2::splat(16.0));
         let bresp = ui
             .interact(brect, ui.scope_id().with(("dock_media_btn", i)), Sense::click())
-            .on_hover_cursor(CursorIcon::PointingHand);
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(tip);
         let press_scale = if bresp.is_pointer_button_down_on() { 0.90 } else { 1.0 };
         let draw_rect = Rect::from_center_size(brect.center(), brect.size() * press_scale);
         if bresp.hovered() {
@@ -3185,7 +3212,7 @@ fn dock_menu_item_with_icon(
     resp.clicked()
 }
 
-pub const ALL_APPS_POPUP_SIZE: Vec2 = Vec2::new(412.0, 464.0);
+pub const ALL_APPS_POPUP_SIZE: Vec2 = Vec2::new(452.0, 492.0);
 
 pub fn render_all_apps_popup(
     ui: &mut egui::Ui,
@@ -3202,6 +3229,11 @@ pub fn render_all_apps_popup(
             Color32::from_rgba_unmultiplied(255, 255, 255, alpha)
         }
     };
+    let fg_on_accent = if pal.is_light {
+        Color32::WHITE
+    } else {
+        Color32::from_rgb(14, 16, 20)
+    };
 
     let card_rect = ui.max_rect().shrink(2.0);
     if ui.input(|i| i.key_pressed(egui::Key::Escape))
@@ -3209,67 +3241,68 @@ pub fn render_all_apps_popup(
     {
         action.toggle_all_apps = true;
     }
-    ui.painter()
-        .rect_filled(card_rect, CornerRadius::same(24), pal.popup_fill);
-    ui.painter().rect_stroke(
-        card_rect,
-        CornerRadius::same(24),
-        Stroke::new(1.0, pal.inner_border),
-        egui::StrokeKind::Inside,
+    // Minimalist borderless macOS-style frosted sheet (subtle shadow, zero outer border stroke)
+    ui.painter().rect_filled(
+        card_rect.translate(Vec2::new(0.0, 3.0)),
+        CornerRadius::same(26),
+        Color32::from_rgba_unmultiplied(0, 0, 0, 64),
     );
+    ui.painter()
+        .rect_filled(card_rect, CornerRadius::same(26), pal.popup_fill);
 
-    let inner = card_rect.shrink(16.0);
+    let inner = card_rect.shrink(18.0);
+    let mut trigger_refresh = false;
+    let mut trigger_show_desktop = false;
     ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
         ui.set_clip_rect(inner);
+
+        // Header bar: Title + Layout switcher + Grouping + Refresh + Close (all icons carry tooltips)
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 5.0;
             ui.label(
-                RichText::new("All Application")
-                    .size(15.0)
+                RichText::new("Applications")
+                    .size(15.5)
                     .strong()
                     .color(pal.text),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
                     .add(
-                        egui::Button::new(RichText::new("×").size(14.0).color(pal.muted))
-                            .fill(tint(18))
-                            .corner_radius(CornerRadius::same(6))
+                        egui::Button::new(RichText::new("×").size(13.5).color(pal.muted))
+                            .fill(tint(14))
+                            .stroke(Stroke::NONE)
+                            .corner_radius(CornerRadius::same(11))
                             .min_size(Vec2::splat(22.0)),
                     )
                     .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text("Close Applications drawer (Esc)")
                     .clicked()
                 {
                     action.toggle_all_apps = true;
                 }
-                let layout_lbl = match config.dock_all_apps_layout {
-                    DockAllAppsLayout::GroupedGrid => "Grid",
-                    DockAllAppsLayout::GroupedList => "List",
-                };
-                if ui
-                    .add(
-                        egui::Button::new(RichText::new(layout_lbl).size(10.5).color(pal.accent))
-                            .fill(tint(16))
-                            .corner_radius(CornerRadius::same(6))
-                            .min_size(Vec2::new(40.0, 22.0)),
-                    )
+                let (ref_r, ref_resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+                let ref_resp = ref_resp
                     .on_hover_cursor(CursorIcon::PointingHand)
-                    .clicked()
-                {
-                    config.dock_all_apps_layout = match config.dock_all_apps_layout {
-                        DockAllAppsLayout::GroupedGrid => DockAllAppsLayout::GroupedList,
-                        DockAllAppsLayout::GroupedList => DockAllAppsLayout::GroupedGrid,
-                    };
-                    action.config_changed = true;
+                    .on_hover_text("Refresh installed applications list");
+                if ref_resp.hovered() {
+                    ui.painter().circle_filled(ref_r.center(), 10.5, tint(20));
                 }
+                paint_icon(ui.painter(), ref_r.shrink(5.0), IconKind::Refresh, pal.muted);
+                if ref_resp.clicked() {
+                    trigger_refresh = true;
+                }
+
                 let grp_lbl = config.dock_all_apps_grouping.label();
                 if ui
                     .add(
-                        egui::Button::new(RichText::new(grp_lbl).size(10.5).color(pal.text))
-                            .fill(tint(16))
-                            .corner_radius(CornerRadius::same(6))
+                        egui::Button::new(RichText::new(grp_lbl).size(10.0).color(pal.text))
+                            .fill(tint(14))
+                            .stroke(Stroke::NONE)
+                            .corner_radius(CornerRadius::same(8))
                             .min_size(Vec2::new(66.0, 22.0)),
                     )
                     .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text("Switch grouping mode (Category / A–Z)")
                     .clicked()
                 {
                     config.dock_all_apps_grouping = match config.dock_all_apps_grouping {
@@ -3278,65 +3311,145 @@ pub fn render_all_apps_popup(
                     };
                     action.config_changed = true;
                 }
+
+                // Segmented 4-layout pill bar: Grid · Compact · Bento · List
+                for lay in DockAllAppsLayout::ALL.into_iter().rev() {
+                    let active = config.dock_all_apps_layout == lay;
+                    let tip = match lay {
+                        DockAllAppsLayout::GroupedGrid => "Launchpad Grid layout",
+                        DockAllAppsLayout::GroupedList => "Finder List layout with Pin buttons",
+                        DockAllAppsLayout::CompactGrid => "Compact 5-column Launchpad grid",
+                        DockAllAppsLayout::MinimalBento => "Minimalist 2-column Bento app cards",
+                    };
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(lay.label())
+                                    .size(9.5)
+                                    .color(if active { fg_on_accent } else { pal.muted }),
+                            )
+                            .fill(if active { pal.accent } else { tint(12) })
+                            .stroke(Stroke::NONE)
+                            .corner_radius(CornerRadius::same(7))
+                            .min_size(Vec2::new(42.0, 22.0)),
+                        )
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text(tip)
+                        .clicked()
+                    {
+                        config.dock_all_apps_layout = lay;
+                        action.config_changed = true;
+                    }
+                }
             });
         });
-        ui.add_space(6.0);
+        ui.add_space(8.0);
 
-        let search_response = ui.add(
-            egui::TextEdit::singleline(&mut state.app_search)
-                .id_salt("dock_app_search")
-                .hint_text("Search Application")
-                .desired_width(f32::INFINITY),
-        );
-        if state.app_search_focus_pending {
-            ui.memory_mut(|memory| memory.request_focus(search_response.id));
+        // macOS Spotlight-style borderless search capsule
+        let search_outer_w = ui.available_width();
+        let (search_capsule_r, _) =
+            ui.allocate_exact_size(Vec2::new(search_outer_w, 30.0), Sense::hover());
+        ui.painter()
+            .rect_filled(search_capsule_r, CornerRadius::same(11), tint(14));
+        let mut focus_edit_id = None;
+        let search_inner = search_capsule_r.shrink2(Vec2::new(10.0, 4.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(search_inner), |ui| {
+            ui.horizontal(|ui| {
+                let (sr_ico, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                paint_icon(ui.painter(), sr_ico.shrink(2.0), IconKind::Spark, pal.accent);
+                let has_q = !state.app_search.is_empty();
+                let edit_w = (ui.available_width() - if has_q { 24.0 } else { 4.0 }).max(100.0);
+                let search_response = ui.add(
+                    egui::TextEdit::singleline(&mut state.app_search)
+                        .id_salt("dock_app_search")
+                        .frame(egui::Frame::NONE)
+                        .hint_text("Search applications, commands, or categories…")
+                        .desired_width(edit_w),
+                );
+                focus_edit_id = Some(search_response.id);
+                if has_q {
+                    let (clr_r, clr_resp) =
+                        ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
+                    let clr_resp = clr_resp
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text("Clear search query");
+                    if clr_resp.hovered() {
+                        ui.painter().circle_filled(clr_r.center(), 8.0, tint(22));
+                    }
+                    paint_icon(ui.painter(), clr_r.shrink(4.5), IconKind::Close, pal.muted);
+                    if clr_resp.clicked() {
+                        state.app_search.clear();
+                    }
+                }
+            });
+        });
+        if state.app_search_focus_pending
+            && let Some(id) = focus_edit_id
+        {
+            ui.memory_mut(|memory| memory.request_focus(id));
             state.app_search_focus_pending = false;
         }
         let enter_launch = ui.input(|i| i.key_pressed(egui::Key::Enter))
             && !state.app_search.trim().is_empty();
-        ui.add_space(5.0);
+        ui.add_space(7.0);
 
-        // Quick Category Filter Pills + System Quick Shortcuts
+        // Quick Category Filter Pills + macOS Quick System Buttons (every icon has tooltip)
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            for (cat_val, cat_lbl) in [
-                (None, "All"),
-                (Some("Internet"), "Web"),
-                (Some("Development"), "Dev"),
-                (Some("Media"), "Media"),
-                (Some("System"), "Sys"),
+            for (cat_val, cat_lbl, tip) in [
+                (None, "All", "Show all applications"),
+                (Some("Internet"), "Web", "Filter web browsers & network apps"),
+                (Some("Development"), "Dev", "Filter developer tools & editors"),
+                (Some("Media"), "Media", "Filter audio, video & graphics apps"),
+                (Some("Games"), "Games", "Filter games"),
+                (Some("System"), "Sys", "Filter system utilities"),
             ] {
                 let active = state.all_apps_category.as_deref() == cat_val;
                 if ui
                     .add(
                         egui::Button::new(
                             RichText::new(cat_lbl)
-                                .size(9.5)
-                                .color(if active { Color32::from_rgb(16, 18, 24) } else { pal.muted }),
+                                .size(9.4)
+                                .color(if active { fg_on_accent } else { pal.muted }),
                         )
-                        .fill(if active { pal.accent } else { tint(16) })
-                        .corner_radius(CornerRadius::same(7))
-                        .min_size(Vec2::new(34.0, 20.0)),
+                        .fill(if active { pal.accent } else { tint(12) })
+                        .stroke(Stroke::NONE)
+                        .corner_radius(CornerRadius::same(8))
+                        .min_size(Vec2::new(34.0, 21.0)),
                     )
                     .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text(tip)
                     .clicked()
                 {
                     state.all_apps_category = cat_val.map(str::to_owned);
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.spacing_mut().item_spacing.x = 3.0;
+                let (sd_r, sd_resp) = ui.allocate_exact_size(Vec2::splat(21.0), Sense::click());
+                let sd_resp = sd_resp
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text("Minimize all / Show Desktop");
+                if sd_resp.hovered() {
+                    ui.painter().circle_filled(sd_r.center(), 10.0, tint(22));
+                }
+                paint_icon(ui.painter(), sd_r.shrink(4.5), IconKind::Minimize, pal.muted);
+                if sd_resp.clicked() {
+                    trigger_show_desktop = true;
+                }
+
                 for (act, ic, tip) in [
-                    (PowerAction::OsSettings, IconKind::Settings, "System Settings"),
-                    (PowerAction::CommandPrompt, IconKind::Monitor, "Terminal"),
-                    (PowerAction::FileExplorer, IconKind::Disk, "Files"),
+                    (PowerAction::OsSettings, IconKind::Settings, "Open OS Settings"),
+                    (PowerAction::TaskManager, IconKind::Cpu, "Open Task Manager / Monitor"),
+                    (PowerAction::CommandPrompt, IconKind::Monitor, "Launch Terminal"),
+                    (PowerAction::FileExplorer, IconKind::Disk, "Open File Manager"),
                 ] {
-                    let (r, resp) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::click());
+                    let (r, resp) = ui.allocate_exact_size(Vec2::splat(21.0), Sense::click());
                     let resp = resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tip);
                     if resp.hovered() {
-                        ui.painter().rect_filled(r, CornerRadius::same(6), tint(24));
+                        ui.painter().circle_filled(r.center(), 10.0, tint(22));
                     }
-                    paint_icon(ui.painter(), r.shrink(4.0), ic, pal.muted);
+                    paint_icon(ui.painter(), r.shrink(4.5), ic, pal.muted);
                     if resp.clicked() {
                         action.power_action = Some(act);
                         action.toggle_all_apps = true;
@@ -3344,12 +3457,12 @@ pub fn render_all_apps_popup(
                 }
             });
         });
-        ui.add_space(5.0);
+        ui.add_space(6.0);
 
         let query = state.app_search.trim().to_ascii_lowercase();
         let cat_filter = state.all_apps_category.clone();
         let footer_reserved_h = if state.confirm_power.is_some() {
-            78.0
+            80.0
         } else {
             48.0
         };
@@ -3364,7 +3477,6 @@ pub fn render_all_apps_popup(
         let mut new_ctx_menu: Option<AllAppsContextMenu> = None;
         let ctx_ref = ui.ctx().clone();
 
-        // Borrow installed_apps, icon_cache & cached_groups disjointly — zero per-frame allocations!
         let DockRuntimeState {
             installed_apps,
             icon_cache,
@@ -3381,9 +3493,7 @@ pub fn render_all_apps_popup(
         );
         if cached_groups_key.as_ref() != Some(&key_now) {
             cached_groups.clear();
-            let cat_ok = |a: &DockAppEntry| {
-                cat_filter.as_deref().is_none_or(|c| a.category == c)
-            };
+            let cat_ok = |a: &DockAppEntry| cat_filter.as_deref().is_none_or(|c| a.category == c);
             match config.dock_all_apps_grouping {
                 DockAllAppsGrouping::ByCategory => {
                     const CAT_ORDER: [&str; 7] = [
@@ -3449,53 +3559,268 @@ pub fn render_all_apps_popup(
                 .max_height(list_h)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                let mut total_shown = 0usize;
-                for (group_title, group) in cached_groups.iter() {
-                    total_shown += group.len();
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(format!("{group_title} ({})", group.len()))
-                            .size(10.5)
-                            .strong()
-                            .color(pal.muted),
-                    );
-                    ui.add_space(3.0);
+                    let mut total_shown = 0usize;
+                    let show_headers = config.dock_all_apps_layout != DockAllAppsLayout::CompactGrid;
+                    for (group_title, group) in cached_groups.iter() {
+                        total_shown += group.len();
+                        if show_headers {
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(format!("{group_title} · {}", group.len()))
+                                    .size(9.8)
+                                    .strong()
+                                    .color(pal.muted),
+                            );
+                            ui.add_space(3.0);
+                        }
 
-                    match config.dock_all_apps_layout {
-                        DockAllAppsLayout::GroupedGrid => {
-                            let avail = ui.available_width();
-                            let cols = 4usize;
-                            let cell_w = ((avail - 18.0) / cols as f32).max(76.0);
-                            egui::Grid::new(("dock_apps_grid", group_title))
-                                .num_columns(cols)
-                                .spacing(Vec2::new(6.0, 6.0))
-                                .show(ui, |ui| {
-                                    for (idx, &app_idx) in group.iter().enumerate() {
-                                        let app = &apps_slice[app_idx];
-                                        let (cell_rect, cell_resp) = ui.allocate_exact_size(
-                                            Vec2::new(cell_w, 64.0),
+                        match config.dock_all_apps_layout {
+                            DockAllAppsLayout::GroupedGrid | DockAllAppsLayout::CompactGrid => {
+                                let cols = if config.dock_all_apps_layout == DockAllAppsLayout::CompactGrid {
+                                    5usize
+                                } else {
+                                    4usize
+                                };
+                                let avail = ui.available_width();
+                                let cell_w = ((avail - (cols as f32 - 1.0) * 6.0) / cols as f32).max(66.0);
+                                let cell_h = if cols == 5 { 56.0 } else { 66.0 };
+                                let icon_base = if cols == 5 { 24.0 } else { 29.0 };
+                                egui::Grid::new(("dock_apps_grid", group_title, cols))
+                                    .num_columns(cols)
+                                    .spacing(Vec2::new(6.0, 6.0))
+                                    .show(ui, |ui| {
+                                        for (idx, &app_idx) in group.iter().enumerate() {
+                                            let app = &apps_slice[app_idx];
+                                            let (cell_rect, cell_resp) = ui.allocate_exact_size(
+                                                Vec2::new(cell_w, cell_h),
+                                                Sense::click(),
+                                            );
+                                            if ui.is_rect_visible(cell_rect) {
+                                                let cell_resp = cell_resp
+                                                    .on_hover_cursor(CursorIcon::PointingHand)
+                                                    .on_hover_text(format!(
+                                                        "{} ({})\nLeft-click to launch · Right-click for actions",
+                                                        app.name, app.category
+                                                    ));
+                                                if cell_resp.hovered() {
+                                                    ui.painter().rect_filled(
+                                                        cell_rect,
+                                                        CornerRadius::same(12),
+                                                        tint(18),
+                                                    );
+                                                }
+                                                let icon_rect = Rect::from_center_size(
+                                                    Pos2::new(
+                                                        cell_rect.center().x,
+                                                        cell_rect.top() + if cols == 5 { 19.0 } else { 22.0 },
+                                                    ),
+                                                    Vec2::splat(if cell_resp.hovered() {
+                                                        icon_base + 3.0
+                                                    } else {
+                                                        icon_base
+                                                    }),
+                                                );
+                                                let tex_id = load_icon_from_cache(
+                                                    icon_cache,
+                                                    &ctx_ref,
+                                                    &app.icon_name,
+                                                    &app.exec,
+                                                    &app.wm_class,
+                                                    &app.name,
+                                                    &mut load_state,
+                                                );
+                                                paint_dock_app_tile(
+                                                    ui.painter(),
+                                                    icon_rect,
+                                                    &app.name,
+                                                    tex_id,
+                                                    None,
+                                                    cell_resp.hovered(),
+                                                );
+                                                let max_chars = if cols == 5 { 9 } else { 12 };
+                                                let short: String = app.name.chars().take(max_chars).collect();
+                                                ui.painter().text(
+                                                    Pos2::new(
+                                                        cell_rect.center().x,
+                                                        cell_rect.bottom() - 9.0,
+                                                    ),
+                                                    Align2::CENTER_CENTER,
+                                                    short,
+                                                    FontId::proportional(if cols == 5 { 9.2 } else { 9.8 }),
+                                                    pal.text,
+                                                );
+                                                if cell_resp.clicked() {
+                                                    action.launch_exec = Some(app.exec.clone());
+                                                    action.toggle_all_apps = true;
+                                                }
+                                                if cell_resp.secondary_clicked() {
+                                                    let pos = ui
+                                                        .input(|i| i.pointer.interact_pos())
+                                                        .unwrap_or(cell_rect.center());
+                                                    new_ctx_menu = Some(AllAppsContextMenu {
+                                                        app: app.clone(),
+                                                        pos,
+                                                    });
+                                                }
+                                            }
+                                            if (idx + 1) % cols == 0 {
+                                                ui.end_row();
+                                            }
+                                        }
+                                    });
+                            }
+                            DockAllAppsLayout::MinimalBento => {
+                                let avail = ui.available_width();
+                                let cols = 2usize;
+                                let cell_w = ((avail - 8.0) / 2.0).max(160.0);
+                                egui::Grid::new(("dock_apps_bento", group_title))
+                                    .num_columns(cols)
+                                    .spacing(Vec2::new(8.0, 6.0))
+                                    .show(ui, |ui| {
+                                        for (idx, &app_idx) in group.iter().enumerate() {
+                                            let app = &apps_slice[app_idx];
+                                            let is_pinned = config.dock_pinned_apps.iter().any(|p| {
+                                                p.name.eq_ignore_ascii_case(&app.name)
+                                                    || (!p.wm_class.is_empty()
+                                                        && p.wm_class.eq_ignore_ascii_case(&app.wm_class))
+                                            });
+                                            let (card_rect, card_resp) = ui.allocate_exact_size(
+                                                Vec2::new(cell_w, 46.0),
+                                                Sense::click(),
+                                            );
+                                            if ui.is_rect_visible(card_rect) {
+                                                let card_resp = card_resp
+                                                    .on_hover_cursor(CursorIcon::PointingHand)
+                                                    .on_hover_text(format!(
+                                                        "{} — {}",
+                                                        app.name, app.category
+                                                    ));
+                                                let bg = if card_resp.hovered() {
+                                                    tint(22)
+                                                } else {
+                                                    tint(11)
+                                                };
+                                                ui.painter().rect_filled(
+                                                    card_rect,
+                                                    CornerRadius::same(12),
+                                                    bg,
+                                                );
+                                                let icon_rect = Rect::from_center_size(
+                                                    Pos2::new(card_rect.left() + 22.0, card_rect.center().y),
+                                                    Vec2::splat(26.0),
+                                                );
+                                                let tex_id = load_icon_from_cache(
+                                                    icon_cache,
+                                                    &ctx_ref,
+                                                    &app.icon_name,
+                                                    &app.exec,
+                                                    &app.wm_class,
+                                                    &app.name,
+                                                    &mut load_state,
+                                                );
+                                                paint_dock_app_tile(
+                                                    ui.painter(),
+                                                    icon_rect,
+                                                    &app.name,
+                                                    tex_id,
+                                                    is_pinned.then_some(pal.accent),
+                                                    card_resp.hovered(),
+                                                );
+                                                let text_x = icon_rect.right() + 9.0;
+                                                let short_title: String = app.name.chars().take(16).collect();
+                                                ui.painter().text(
+                                                    Pos2::new(text_x, card_rect.center().y - 6.0),
+                                                    Align2::LEFT_CENTER,
+                                                    short_title,
+                                                    FontId::proportional(11.0),
+                                                    pal.text,
+                                                );
+                                                ui.painter().text(
+                                                    Pos2::new(text_x, card_rect.center().y + 7.0),
+                                                    Align2::LEFT_CENTER,
+                                                    &app.category,
+                                                    FontId::proportional(8.8),
+                                                    pal.muted,
+                                                );
+                                                let pin_r = Rect::from_center_size(
+                                                    Pos2::new(card_rect.right() - 14.0, card_rect.center().y),
+                                                    Vec2::splat(20.0),
+                                                );
+                                                let pin_resp = ui
+                                                    .interact(
+                                                        pin_r,
+                                                        ui.scope_id().with(("bento_pin", app_idx)),
+                                                        Sense::click(),
+                                                    )
+                                                    .on_hover_cursor(CursorIcon::PointingHand)
+                                                    .on_hover_text(if is_pinned {
+                                                        "Unpin from Dock"
+                                                    } else {
+                                                        "Pin to Dock"
+                                                    });
+                                                if pin_resp.hovered() {
+                                                    ui.painter().circle_filled(pin_r.center(), 9.0, tint(24));
+                                                }
+                                                paint_icon(
+                                                    ui.painter(),
+                                                    pin_r.shrink(5.0),
+                                                    IconKind::Star,
+                                                    if is_pinned { pal.accent } else { pal.muted },
+                                                );
+                                                if pin_resp.clicked() {
+                                                    pin_toggle = Some(DockPinnedApp {
+                                                        name: app.name.clone(),
+                                                        exec: app.exec.clone(),
+                                                        icon_name: app.icon_name.clone(),
+                                                        wm_class: app.wm_class.clone(),
+                                                    });
+                                                } else if card_resp.clicked() {
+                                                    action.launch_exec = Some(app.exec.clone());
+                                                    action.toggle_all_apps = true;
+                                                } else if card_resp.secondary_clicked() {
+                                                    let pos = ui
+                                                        .input(|i| i.pointer.interact_pos())
+                                                        .unwrap_or(card_rect.center());
+                                                    new_ctx_menu = Some(AllAppsContextMenu {
+                                                        app: app.clone(),
+                                                        pos,
+                                                    });
+                                                }
+                                            }
+                                            if (idx + 1) % cols == 0 {
+                                                ui.end_row();
+                                            }
+                                        }
+                                    });
+                            }
+                            DockAllAppsLayout::GroupedList => {
+                                for &app_idx in group {
+                                    let app = &apps_slice[app_idx];
+                                    let is_pinned = config.dock_pinned_apps.iter().any(|p| {
+                                        p.name.eq_ignore_ascii_case(&app.name)
+                                            || (!p.wm_class.is_empty()
+                                                && p.wm_class.eq_ignore_ascii_case(&app.wm_class))
+                                    });
+                                    ui.horizontal(|ui| {
+                                        let row_w = (ui.available_width() - 96.0).max(140.0);
+                                        let (row_rect, row_resp) = ui.allocate_exact_size(
+                                            Vec2::new(row_w, 31.0),
                                             Sense::click(),
                                         );
-                                        if ui.is_rect_visible(cell_rect) {
-                                            let cell_resp =
-                                                cell_resp.on_hover_cursor(CursorIcon::PointingHand);
-                                            if cell_resp.hovered() {
+                                        if ui.is_rect_visible(row_rect) {
+                                            let row_resp = row_resp
+                                                .on_hover_cursor(CursorIcon::PointingHand)
+                                                .on_hover_text(format!("Launch {}", app.name));
+                                            if row_resp.hovered() {
                                                 ui.painter().rect_filled(
-                                                    cell_rect,
-                                                    CornerRadius::same(10),
-                                                    tint(24),
+                                                    row_rect,
+                                                    CornerRadius::same(9),
+                                                    tint(18),
                                                 );
                                             }
                                             let icon_rect = Rect::from_center_size(
-                                                Pos2::new(
-                                                    cell_rect.center().x,
-                                                    cell_rect.top() + 21.0,
-                                                ),
-                                                Vec2::splat(if cell_resp.hovered() {
-                                                    30.0
-                                                } else {
-                                                    27.0
-                                                }),
+                                                Pos2::new(row_rect.left() + 14.0, row_rect.center().y),
+                                                Vec2::splat(22.0),
                                             );
                                             let tex_id = load_icon_from_cache(
                                                 icon_cache,
@@ -3512,169 +3837,101 @@ pub fn render_all_apps_popup(
                                                 &app.name,
                                                 tex_id,
                                                 None,
-                                                cell_resp.hovered(),
+                                                row_resp.hovered(),
                                             );
-                                            let short: String = app.name.chars().take(12).collect();
                                             ui.painter().text(
-                                                Pos2::new(
-                                                    cell_rect.center().x,
-                                                    cell_rect.bottom() - 10.0,
-                                                ),
-                                                Align2::CENTER_CENTER,
-                                                short,
-                                                FontId::proportional(10.0),
+                                                Pos2::new(icon_rect.right() + 9.0, row_rect.center().y),
+                                                Align2::LEFT_CENTER,
+                                                &app.name,
+                                                FontId::proportional(11.6),
                                                 pal.text,
                                             );
-                                            if cell_resp.clicked() {
+                                            if row_resp.clicked() {
                                                 action.launch_exec = Some(app.exec.clone());
                                                 action.toggle_all_apps = true;
                                             }
-                                            if cell_resp.secondary_clicked() {
+                                            if row_resp.secondary_clicked() {
                                                 let pos = ui
                                                     .input(|i| i.pointer.interact_pos())
-                                                    .unwrap_or(cell_rect.center());
+                                                    .unwrap_or(row_rect.center());
                                                 new_ctx_menu = Some(AllAppsContextMenu {
                                                     app: app.clone(),
                                                     pos,
                                                 });
                                             }
                                         }
-                                        if (idx + 1) % cols == 0 {
-                                            ui.end_row();
-                                        }
-                                    }
-                                });
-                        }
-                        DockAllAppsLayout::GroupedList => {
-                            for &app_idx in group {
-                                let app = &apps_slice[app_idx];
-                                let is_pinned = config.dock_pinned_apps.iter().any(|p| {
-                                    p.name.eq_ignore_ascii_case(&app.name)
-                                        || (!p.wm_class.is_empty()
-                                            && p.wm_class.eq_ignore_ascii_case(&app.wm_class))
-                                });
-                                ui.horizontal(|ui| {
-                                    let row_w = (ui.available_width() - 56.0).max(120.0);
-                                    let (row_rect, row_resp) = ui.allocate_exact_size(
-                                        Vec2::new(row_w, 30.0),
-                                        Sense::click(),
-                                    );
-                                    if ui.is_rect_visible(row_rect) {
-                                        let row_resp =
-                                            row_resp.on_hover_cursor(CursorIcon::PointingHand);
-                                        if row_resp.hovered() {
-                                            ui.painter().rect_filled(
-                                                row_rect,
-                                                CornerRadius::same(8),
-                                                tint(22),
-                                            );
-                                        }
-                                        let icon_rect = Rect::from_center_size(
-                                            Pos2::new(row_rect.left() + 14.0, row_rect.center().y),
-                                            Vec2::splat(22.0),
-                                        );
-                                        let tex_id = load_icon_from_cache(
-                                            icon_cache,
-                                            &ctx_ref,
-                                            &app.icon_name,
-                                            &app.exec,
-                                            &app.wm_class,
-                                            &app.name,
-                                            &mut load_state,
-                                        );
-                                        paint_dock_app_tile(
-                                            ui.painter(),
-                                            icon_rect,
-                                            &app.name,
-                                            tex_id,
-                                            None,
-                                            row_resp.hovered(),
-                                        );
-                                        ui.painter().text(
-                                            Pos2::new(icon_rect.right() + 8.0, row_rect.center().y),
-                                            Align2::LEFT_CENTER,
-                                            &app.name,
-                                            FontId::proportional(11.8),
-                                            pal.text,
-                                        );
-                                        if row_resp.clicked() {
+
+                                        if ui
+                                            .add(
+                                                egui::Button::new(
+                                                    RichText::new("Open").size(9.8).color(pal.text),
+                                                )
+                                                .fill(tint(14))
+                                                .stroke(Stroke::NONE)
+                                                .corner_radius(CornerRadius::same(7))
+                                                .min_size(Vec2::new(44.0, 24.0)),
+                                            )
+                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                            .on_hover_text(format!("Launch {}", app.name))
+                                            .clicked()
+                                        {
                                             action.launch_exec = Some(app.exec.clone());
                                             action.toggle_all_apps = true;
                                         }
-                                        if row_resp.secondary_clicked() {
-                                            let pos = ui
-                                                .input(|i| i.pointer.interact_pos())
-                                                .unwrap_or(row_rect.center());
-                                            new_ctx_menu = Some(AllAppsContextMenu {
-                                                app: app.clone(),
-                                                pos,
+
+                                        let pin_lbl = if is_pinned { "Pinned" } else { "Pin" };
+                                        let pin_fill = if is_pinned {
+                                            Color32::from_rgba_unmultiplied(
+                                                pal.accent.r(),
+                                                pal.accent.g(),
+                                                pal.accent.b(),
+                                                42,
+                                            )
+                                        } else {
+                                            tint(12)
+                                        };
+                                        let pin_col = if is_pinned { pal.accent } else { pal.muted };
+                                        if ui
+                                            .add(
+                                                egui::Button::new(
+                                                    RichText::new(pin_lbl).size(9.8).color(pin_col),
+                                                )
+                                                .fill(pin_fill)
+                                                .stroke(Stroke::NONE)
+                                                .corner_radius(CornerRadius::same(7))
+                                                .min_size(Vec2::new(42.0, 24.0)),
+                                            )
+                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                            .on_hover_text(if is_pinned {
+                                                "Unpin from Dock"
+                                            } else {
+                                                "Pin to Dock"
+                                            })
+                                            .clicked()
+                                        {
+                                            pin_toggle = Some(DockPinnedApp {
+                                                name: app.name.clone(),
+                                                exec: app.exec.clone(),
+                                                icon_name: app.icon_name.clone(),
+                                                wm_class: app.wm_class.clone(),
                                             });
                                         }
-                                    }
-
-                                    if ui
-                                        .add(
-                                            egui::Button::new(
-                                                RichText::new("Open").size(10.0).color(pal.text),
-                                            )
-                                            .fill(tint(18))
-                                            .corner_radius(CornerRadius::same(7))
-                                            .min_size(Vec2::new(46.0, 24.0)),
-                                        )
-                                        .on_hover_cursor(CursorIcon::PointingHand)
-                                        .clicked()
-                                    {
-                                        action.launch_exec = Some(app.exec.clone());
-                                        action.toggle_all_apps = true;
-                                    }
-
-                                    let pin_lbl = if is_pinned { "Pinned" } else { "Pin" };
-                                    let pin_fill = if is_pinned {
-                                        Color32::from_rgba_unmultiplied(
-                                            pal.accent.r(),
-                                            pal.accent.g(),
-                                            pal.accent.b(),
-                                            44,
-                                        )
-                                    } else {
-                                        tint(16)
-                                    };
-                                    let pin_col = if is_pinned { pal.accent } else { pal.muted };
-                                    if ui
-                                        .add(
-                                            egui::Button::new(
-                                                RichText::new(pin_lbl).size(10.0).color(pin_col),
-                                            )
-                                            .fill(pin_fill)
-                                            .corner_radius(CornerRadius::same(6))
-                                            .min_size(Vec2::new(42.0, 24.0)),
-                                        )
-                                        .on_hover_cursor(CursorIcon::PointingHand)
-                                        .clicked()
-                                    {
-                                        pin_toggle = Some(DockPinnedApp {
-                                            name: app.name.clone(),
-                                            exec: app.exec.clone(),
-                                            icon_name: app.icon_name.clone(),
-                                            wm_class: app.wm_class.clone(),
-                                        });
-                                    }
-                                });
+                                    });
+                                }
                             }
                         }
                     }
-                }
-                if total_shown == 0 {
-                    ui.add_space(12.0);
-                    ui.vertical_centered(|ui| {
-                        ui.label(
-                            RichText::new("No matching apps")
-                                .size(11.5)
-                                .color(pal.muted),
-                        );
-                    });
-                }
-            });
+                    if total_shown == 0 {
+                        ui.add_space(16.0);
+                        ui.vertical_centered(|ui| {
+                            ui.label(
+                                RichText::new("No matching applications")
+                                    .size(11.5)
+                                    .color(pal.muted),
+                            );
+                        });
+                    }
+                });
         });
         if enter_launch
             && let Some((_, items)) = cached_groups.first()
@@ -3688,7 +3945,7 @@ pub fn render_all_apps_popup(
             *all_apps_ctx_menu = Some(menu);
         }
         if let Some(ctx_menu) = all_apps_ctx_menu.clone() {
-            let menu_w = 192.0;
+            let menu_w = 196.0;
             let menu_h = 118.0;
             let mx = ctx_menu.pos.x.clamp(inner.left() + 4.0, (inner.right() - menu_w - 4.0).max(inner.left() + 4.0));
             let my = ctx_menu.pos.y.clamp(inner.top() + 4.0, (inner.bottom() - menu_h - 4.0).max(inner.top() + 4.0));
@@ -3699,13 +3956,7 @@ pub fn render_all_apps_popup(
                 .fixed_pos(menu_rect.min)
                 .show(ui.ctx(), |ui| {
                     let frame_rect = Rect::from_min_size(menu_rect.min, Vec2::new(menu_w, menu_h));
-                    ui.painter().rect_filled(frame_rect, CornerRadius::same(12), pal.popup_fill);
-                    ui.painter().rect_stroke(
-                        frame_rect,
-                        CornerRadius::same(12),
-                        Stroke::new(1.0, pal.inner_border),
-                        egui::StrokeKind::Inside,
-                    );
+                    ui.painter().rect_filled(frame_rect, CornerRadius::same(13), pal.popup_fill);
                     let minner = frame_rect.shrink(6.0);
                     ui.scope_builder(egui::UiBuilder::new().max_rect(minner), |ui| {
                         ui.set_clip_rect(minner);
@@ -3767,15 +4018,11 @@ pub fn render_all_apps_popup(
             action.config_changed = true;
         }
 
-        // Fixed-position bottom Account + Power Footer (Y never shifts regardless of list/context menu)
+        // Fixed-position borderless bottom Account + Unified Power Footer (with tooltips)
         let footer_top = inner.bottom() - footer_reserved_h + 6.0;
         let footer_area = Rect::from_min_max(
             Pos2::new(inner.left(), footer_top),
             inner.right_bottom(),
-        );
-        ui.painter().line_segment(
-            [Pos2::new(inner.left(), footer_top - 4.0), Pos2::new(inner.right(), footer_top - 4.0)],
-            Stroke::new(1.0, tint(22)),
         );
         ui.scope_builder(egui::UiBuilder::new().max_rect(footer_area), |ui| {
             ui.set_clip_rect(footer_area);
@@ -3791,10 +4038,12 @@ pub fn render_all_apps_popup(
                         if ui
                             .add(
                                 egui::Button::new(RichText::new("Cancel").size(10.5).color(pal.muted))
-                                    .fill(tint(18))
-                                    .corner_radius(CornerRadius::same(6)),
+                                    .fill(tint(16))
+                                    .stroke(Stroke::NONE)
+                                    .corner_radius(CornerRadius::same(7)),
                             )
                             .on_hover_cursor(CursorIcon::PointingHand)
+                            .on_hover_text("Cancel power action")
                             .clicked()
                         {
                             state.confirm_power = None;
@@ -3810,12 +4059,14 @@ pub fn render_all_apps_popup(
                                     RichText::new("Confirm")
                                         .size(10.5)
                                         .strong()
-                                        .color(Color32::from_rgb(16, 18, 24)),
+                                        .color(fg_on_accent),
                                 )
                                 .fill(confirm_col)
-                                .corner_radius(CornerRadius::same(6)),
+                                .stroke(Stroke::NONE)
+                                .corner_radius(CornerRadius::same(7)),
                             )
                             .on_hover_cursor(CursorIcon::PointingHand)
+                            .on_hover_text(format!("Execute {}", pending.label()))
                             .clicked()
                         {
                             action.power_action = Some(pending);
@@ -3827,7 +4078,6 @@ pub fn render_all_apps_popup(
                 ui.add_space(4.0);
             }
 
-            // Windows 11-style Account + Unified Power Menu Button
             ui.horizontal(|ui| {
                 let username = current_os_username();
                 let initial = username
@@ -3835,7 +4085,8 @@ pub fn render_all_apps_popup(
                     .next()
                     .map(|c| c.to_ascii_uppercase().to_string())
                     .unwrap_or_else(|| "U".to_owned());
-                let (acc_rect, _) = ui.allocate_exact_size(Vec2::new(190.0, 32.0), Sense::hover());
+                let (acc_rect, acc_resp) = ui.allocate_exact_size(Vec2::new(220.0, 32.0), Sense::hover());
+                let _ = acc_resp.on_hover_text(format!("{username} · {} installed applications", apps_slice.len()));
                 let av_center = Pos2::new(acc_rect.left() + 14.0, acc_rect.center().y);
                 ui.painter().circle_filled(av_center, 12.0, pal.accent);
                 ui.painter().text(
@@ -3843,21 +4094,17 @@ pub fn render_all_apps_popup(
                     Align2::CENTER_CENTER,
                     initial,
                     FontId::proportional(11.0),
-                    if pal.is_light {
-                        Color32::WHITE
-                    } else {
-                        Color32::from_rgb(16, 18, 24)
-                    },
+                    fg_on_accent,
                 );
                 ui.painter().text(
-                    Pos2::new(acc_rect.left() + 32.0, acc_rect.center().y - 5.5),
+                    Pos2::new(acc_rect.left() + 34.0, acc_rect.center().y - 5.5),
                     Align2::LEFT_CENTER,
                     username,
                     FontId::proportional(11.5),
                     pal.text,
                 );
                 ui.painter().text(
-                    Pos2::new(acc_rect.left() + 32.0, acc_rect.center().y + 6.5),
+                    Pos2::new(acc_rect.left() + 34.0, acc_rect.center().y + 6.5),
                     Align2::LEFT_CENTER,
                     format!("Local Account · {} apps", apps_slice.len()),
                     FontId::proportional(9.0),
@@ -3870,17 +4117,17 @@ pub fn render_all_apps_popup(
                     power_btn_rect = rect;
                     let resp = resp
                         .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text("Power & System Menu");
+                        .on_hover_text("Power, System & Quick Admin Menu");
                     let press_s = if resp.is_pointer_button_down_on() { 0.90 } else { 1.0 };
                     let drect = Rect::from_center_size(rect.center(), rect.size() * press_s);
                     let bg = if state.power_menu_open {
                         Color32::from_rgba_unmultiplied(pal.accent.r(), pal.accent.g(), pal.accent.b(), 48)
                     } else if resp.hovered() {
-                        tint(26)
+                        tint(24)
                     } else {
-                        tint(14)
+                        tint(12)
                     };
-                    ui.painter().rect_filled(drect, CornerRadius::same(8), bg);
+                    ui.painter().rect_filled(drect, CornerRadius::same(9), bg);
                     paint_icon(
                         ui.painter(),
                         Rect::from_center_size(drect.center(), Vec2::splat(14.0)),
@@ -3893,7 +4140,7 @@ pub fn render_all_apps_popup(
                 });
 
                 if state.power_menu_open {
-                    let menu_w = 204.0;
+                    let menu_w = 208.0;
                     let menu_h = 286.0;
                     let mx = (power_btn_rect.right() - menu_w)
                         .clamp(inner.left(), (inner.right() - menu_w).max(inner.left()));
@@ -3905,13 +4152,12 @@ pub fn render_all_apps_popup(
                         .fixed_pos(pmenu_rect.min)
                         .show(ui.ctx(), |ui| {
                             let fr = Rect::from_min_size(pmenu_rect.min, Vec2::new(menu_w, menu_h));
-                            ui.painter().rect_filled(fr, CornerRadius::same(12), pal.popup_fill);
-                            ui.painter().rect_stroke(
-                                fr,
-                                CornerRadius::same(12),
-                                Stroke::new(1.0, pal.inner_border),
-                                egui::StrokeKind::Inside,
+                            ui.painter().rect_filled(
+                                fr.translate(Vec2::new(0.0, 2.0)),
+                                CornerRadius::same(13),
+                                Color32::from_rgba_unmultiplied(0, 0, 0, 72),
                             );
+                            ui.painter().rect_filled(fr, CornerRadius::same(13), pal.popup_fill);
                             let pinner = fr.shrink(6.0);
                             ui.scope_builder(egui::UiBuilder::new().max_rect(pinner), |ui| {
                                 ui.set_clip_rect(pinner);
@@ -3952,6 +4198,16 @@ pub fn render_all_apps_popup(
             });
         });
     });
+
+    if trigger_refresh {
+        state.installed_apps = None;
+        state.cached_groups_key = None;
+        state.ensure_installed_loaded();
+    }
+    if trigger_show_desktop {
+        show_desktop();
+        action.toggle_all_apps = true;
+    }
 
     action
 }

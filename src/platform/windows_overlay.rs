@@ -1526,6 +1526,7 @@ struct DesktopClockCfgSig {
     layout: crate::config::DesktopClockLayout,
     date_style: crate::config::WidgetDateStyle,
     widget_theme: crate::config::WidgetTheme,
+    color_source: crate::config::WidgetColorSource,
     remove_border: bool,
     blur_enabled: bool,
     blur_strength_pct: u32,
@@ -1534,9 +1535,13 @@ struct DesktopClockCfgSig {
     calendar_show_all_dates: bool,
     controls_layout: crate::config::WidgetControlsLayout,
     lyric_layout: crate::config::WidgetLyricLayout,
+    lyric_align: crate::config::WidgetTextAlign,
     scale_pct: u32,
     show_date: bool,
     show_seconds: bool,
+    clock_24h: bool,
+    romaji: bool,
+    translate: bool,
     show_background: bool,
     locked: bool,
     bg_color: [u8; 4],
@@ -1630,6 +1635,7 @@ impl DesktopClockLayeredWindow {
             layout: config.desktop_clock_layout,
             date_style: config.desktop_clock_date_style,
             widget_theme: config.widget_theme,
+            color_source: config.widget_color_source,
             remove_border: config.widget_remove_border,
             blur_enabled: config.widget_blur_enabled,
             blur_strength_pct: (config.widget_blur_strength * 100.0).round() as u32,
@@ -1638,10 +1644,14 @@ impl DesktopClockLayeredWindow {
             calendar_show_all_dates: config.widget_calendar_show_all_dates,
             controls_layout: config.widget_controls_layout,
             lyric_layout: config.widget_lyric_layout,
-            scale_pct: (config.desktop_clock_scale * 100.0).round() as u32,
+            lyric_align: config.widget_lyric_text_align,
+            scale_pct: (kind.scale(config) * 100.0).round() as u32,
             show_date: config.desktop_clock_show_date,
             show_seconds: config.desktop_clock_show_seconds,
-            show_background: config.desktop_clock_show_background,
+            clock_24h: config.clock_24h,
+            romaji: config.romaji_lyrics,
+            translate: config.translate_lyrics,
+            show_background: kind.show_background(config),
             locked: config.desktop_clock_locked,
             bg_color: config.bg_color,
             accent_color: config.accent_color,
@@ -1663,8 +1673,9 @@ impl DesktopClockLayeredWindow {
                 }
             }
         }
-        let cadence = if wnd.drag_press_started.is_some() {
-            Duration::from_millis(30)
+        let ctx_menu_open = crate::ui::desktop_clock::is_widget_context_menu_open(kind);
+        let cadence = if wnd.drag_press_started.is_some() || ctx_menu_open {
+            Duration::from_millis(33)
         } else if matches!(
             kind,
             DesktopWidgetKind::Visualizer | DesktopWidgetKind::Lyric
@@ -1699,6 +1710,7 @@ impl DesktopClockLayeredWindow {
             return;
         };
         let mut out = crate::ui::desktop_clock::DesktopClockOutput::default();
+        let was_ctx_open = crate::ui::desktop_clock::is_widget_context_menu_open(kind);
         present_aux_layered(
             hwnd,
             dib,
@@ -1716,13 +1728,20 @@ impl DesktopClockLayeredWindow {
                 out = render_single_widget_ui(ui, config, kind);
             },
         );
+        let now_ctx_open = crate::ui::desktop_clock::is_widget_context_menu_open(kind);
+        if was_ctx_open != now_ctx_open {
+            wnd.urgent_redraw = true;
+        }
         if let Some(ctx_act) = out.context_action
             && crate::ui::desktop_clock::apply_widget_context_action(ctx_act, config)
         {
             let _ = config.save();
+            wnd.urgent_redraw = true;
+            self.last_cfg_sig = None;
+        } else {
+            self.last_cfg_sig = Some(sig);
         }
         self.last_draw = Some(Instant::now());
-        self.last_cfg_sig = Some(sig);
     }
 }
 
@@ -1750,6 +1769,7 @@ struct DockCfgSig {
     grouping: crate::config::DockAllAppsGrouping,
     popup_pos: crate::config::DockPopupPosition,
     all_apps_layout: crate::config::DockAllAppsLayout,
+    color_source: crate::config::WidgetColorSource,
     pinned_count: usize,
     bg_color: [u8; 4],
     accent_color: [u8; 3],
@@ -1782,6 +1802,7 @@ impl DockCfgSig {
             grouping: config.dock_all_apps_grouping,
             popup_pos: config.dock_popup_position,
             all_apps_layout: config.dock_all_apps_layout,
+            color_source: config.dock_color_source,
             pinned_count: config.dock_pinned_apps.len(),
             bg_color: config.bg_color,
             accent_color: config.accent_color,

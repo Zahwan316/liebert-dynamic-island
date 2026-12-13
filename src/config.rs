@@ -637,6 +637,26 @@ pub enum DockAllAppsLayout {
     #[default]
     GroupedGrid,
     GroupedList,
+    CompactGrid,
+    MinimalBento,
+}
+
+impl DockAllAppsLayout {
+    pub const ALL: [Self; 4] = [
+        Self::GroupedGrid,
+        Self::GroupedList,
+        Self::CompactGrid,
+        Self::MinimalBento,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::GroupedGrid => "Grid",
+            Self::GroupedList => "List",
+            Self::CompactGrid => "Compact",
+            Self::MinimalBento => "Bento",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1022,6 +1042,7 @@ pub struct Config {
     pub dock_popup_position: DockPopupPosition,
     pub dock_sync_windows_taskbar: bool,
     pub dock_all_apps_layout: DockAllAppsLayout,
+    pub dock_color_source: WidgetColorSource,
     pub dock_pinned_apps: Vec<DockPinnedApp>,
     pub clock_timezone: String,
     pub clock_24h: bool,
@@ -1210,6 +1231,7 @@ impl Default for Config {
             dock_popup_position: DockPopupPosition::AboveDock,
             dock_sync_windows_taskbar: true,
             dock_all_apps_layout: DockAllAppsLayout::GroupedGrid,
+            dock_color_source: WidgetColorSource::Settings,
             dock_pinned_apps: Vec::new(),
             clock_timezone: "Local".to_owned(),
             clock_24h: true,
@@ -2135,6 +2157,8 @@ mod tests {
         assert_eq!(cfg.lyric_translate_lang, "id");
         assert_eq!(cfg.lyric_offset_ms, 0);
         assert_eq!(cfg.widget_lyric_text_align, WidgetTextAlign::Center);
+        assert_eq!(cfg.dock_color_source, WidgetColorSource::Settings);
+        assert_eq!(DockAllAppsLayout::ALL.len(), 4);
     }
 
     #[test]
@@ -2265,5 +2289,23 @@ mod tests {
         let parsed = Config::from_toml_str(&raw);
         assert_eq!(parsed.custom_themes, cfg.custom_themes);
         assert_eq!(parsed.karaoke_animation, KaraokeAnimation::Rainbow);
+    }
+
+    #[test]
+    fn dock_color_source_and_all_apps_layouts_persist_round_trip() {
+        assert_eq!(DockAllAppsLayout::ALL.len(), 4);
+        assert_eq!(WidgetColorSource::ALL.len(), 3);
+        let mut cfg = Config {
+            dock_color_source: WidgetColorSource::Wallpaper,
+            dock_all_apps_layout: DockAllAppsLayout::MinimalBento,
+            ..Config::default()
+        };
+        let raw = toml::to_string_pretty(&cfg).expect("serialize dock prefs");
+        let parsed = Config::from_toml_str(&raw);
+        assert_eq!(parsed.dock_color_source, WidgetColorSource::Wallpaper);
+        assert_eq!(parsed.dock_all_apps_layout, DockAllAppsLayout::MinimalBento);
+        cfg.dock_all_apps_layout = DockAllAppsLayout::CompactGrid;
+        let parsed2 = Config::from_toml_str(&toml::to_string_pretty(&cfg).unwrap());
+        assert_eq!(parsed2.dock_all_apps_layout, DockAllAppsLayout::CompactGrid);
     }
 }

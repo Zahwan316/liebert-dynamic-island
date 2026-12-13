@@ -10,6 +10,22 @@ tags:
 
 ## 2026-12-13
 
+### Added (v0.6.3)
+- `src/config.rs`, `src/ui/dock.rs`, `src/ui/settings.rs`: Menambahkan opsi **`Dock color source`** (`NEW`, `WidgetColorSource`: **Settings**, **Wallpaper**, **Media Player**) untuk mengambil warna aksen dan latar belakang Dock + popup secara dinamis melalui `derive_tinted_surface_rgb`, terkait [[01 - Arsitektur & Spesifikasi]].
+- `src/config.rs`, `src/ui/dock.rs`, `src/ui/settings.rs`: Meredesain modal **All Application** bergaya macOS borderless dengan 4 layout (`GroupedGrid`, `GroupedList`, `CompactGrid`, `MinimalBento`), bilah pencarian Spotlight, filter kategori cepat, 5 tombol shortcut utilitas OS, footer terpadu Power Menu (11 aksi), serta tooltip deskriptif pada setiap tombol, ikon, dan tile di Dock maupun All Applications.
+- `src/ui/icons.rs`, `src/ui/settings.rs`, `src/ui/mod.rs`: Memecah sidebar & tab **Settings** menjadi 4 grup kategori ber-border (`ISLAND`, `MODULES`, `WORKSPACE`, `SYSTEM`) serta tab modular terpisah (`General`, `Theme & Fonts`, `Pill Mode`, `Expanded & Home`, `Notifications`, `Lyrics`, `Widgets`, `Dock`, `Discord`, `Tasks`, `Calendar`, `System Monitor`, `Battery`, `Updates`, `About`) dengan border `1px` yang jelas antar grup kategori.
+
+### Changed (v0.6.3)
+- `src/ui/desktop_clock.rs`: Meredesain widget Clock, Visualizer, Calendar, Controls, dan Lyric bergaya minimalis serta mengubah context menu klik kanan widget menjadi layout **Bento Grid** borderless di layer `Order::Foreground` lengkap dengan tooltip setiap aksi.
+- `src/ui/settings.rs`: Mematikan seluruh badge `NEW` versi `0.6.2` sesuai aturan [[AGENTS.md]] §9 sehingga badge `NEW` kini hanya aktif pada opsi baru `v0.6.3` (`Dock color source`).
+
+### Fixed (v0.6.3)
+- `src/ui/desktop_clock.rs`, `src/platform/windows_overlay.rs`, `src/platform/wayland_layer.rs`, `src/ui/settings.rs`: Memperbaiki penyimpanan pengaturan dari context menu klik kanan widget (merender menu di `Order::Foreground` agar tidak tertutup kontrol widget lain, menyinkronkan seluruh field `DesktopClockCfgSig` di Windows + cadence redraw instan saat menu terbuka, menambahkan `send_config_to_daemon` & `needs_redraw` di Wayland, serta polling mtime `config.toml` pada `StandaloneSettingsApp` agar Settings tidak menimpa perubahan eksternal).
+- `src/ui/desktop_clock.rs`: Memperbaiki deteksi warna **Wallpaper** pada Windows (`ImageReader::with_guessed_format` untuk `TranscodedWallpaper` tanpa ekstensi) dan Linux compositor non-GNOME (`awww`/`swww`/`hyprpaper`/`xfconf-query`/`fehbg`/KDE diprioritaskan sebelum `gsettings` agar tidak berhenti di berkas `.jxl` GNOME yang tidak aktif), serta memblending tint wallpaper langsung pada permukaan card widget (`derive_tinted_surface_rgb`).
+
+### Notes (RAM Budget v0.6.3)
+- Pengukuran live `--demo` `--release` di Linux (`WAYLAND_DISPLAY=wayland-1`) menunjukkan `VmRSS = 24,568 kB` (~24.0 MB) dengan `RssAnon = 6,628 kB`, `RssFile = 14,172 kB`, `RssShmem = 3,768 kB` (turun ~2.9 MB dari v0.6.2 `27,476 kB`). Target `< 10 MB` ([[AGENTS.md]] §7) belum tercapai karena shared memory Wayland/EGL, asset font Poppins, dan buffer `SoftCanvas`; dicatat sebagai utang teknis berkelanjutan.
+
 ### Added (v0.6.2)
 - `src/config.rs`, `src/ui/desktop_clock.rs`, `src/ui/settings.rs`: Menambahkan opsi perataan teks lirik 3 mode (**Left**, **Center**, **Right** via `WidgetTextAlign` / `Lyric text align` `NEW`) pada Widget Lyric (Windows & Linux), terkait [[01 - Arsitektur & Spesifikasi]].
 - `src/dock.rs`, `src/ui/dock.rs`: Menambahkan pill filter kategori (`All`, `Web`, `Dev`, `Media`, `Sys`), quick shortcuts, jumlah aplikasi, aksi `PowerAction::Logout`, serta Power Menu foreground 11 opsi (`Shutdown`, `Restart`, `Sleep`, `Logout`, `Lock`, `Settings`, `Device Manager`, `Task Manager`, `File Explorer`, `Command Prompt`, `PowerShell`) di modal All Application.

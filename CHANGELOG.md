@@ -5,6 +5,21 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.6.3] - 2026-12-13
+
+### Added
+- **Dock Color Source (`src/config.rs`, `src/ui/dock.rs`, `src/ui/settings.rs`):** Added `Dock color source` (`NEW`) supporting **Settings**, **Desktop Wallpaper**, and **Media Player** accent/surface tinting on the Dock bar and popups via `derive_tinted_surface_rgb`.
+- **Additional Minimalist All Applications Layouts & Complete Tooltips (`src/config.rs`, `src/ui/dock.rs`, `src/ui/settings.rs`):** Added `CompactGrid` and `MinimalBento` layouts to All Applications (alongside `GroupedGrid` and `GroupedList`), redesigned the All Applications launcher as a borderless macOS-style sheet with Spotlight search capsule, category filter pills, quick OS action shortcuts, unified 11-item Power Menu, and hover tooltips on every icon and control.
+- **Modular Settings Sidebar & Category Cards (`src/ui/icons.rs`, `src/ui/settings.rs`, `src/ui/mod.rs`):** Separated Settings into dedicated bordered sidebar groups (`ISLAND`, `MODULES`, `WORKSPACE`, `SYSTEM`) and granular tabs (`General`, `Theme & Fonts`, `Pill Mode`, `Expanded & Home`, `Notifications`, `Lyrics`, `Widgets`, `Dock`, `Discord`, `Tasks`, `Calendar`, `System Monitor`, `Battery`, `Updates`, `About`) with crisp bordered category cards.
+
+### Changed
+- **Minimalist Desktop Widgets & Bento Grid Right-Click Menu (`src/ui/desktop_clock.rs`):** Redesigned the right-click widget context menu as a borderless Bento Grid rendered in `Order::Foreground` with tooltips on every action, and refined Clock, Visualizer, Media/Lyric, Calendar, and Controls widgets with consistent spacing and tooltips.
+- **Settings `NEW` Badge Lifecycle (`src/ui/settings.rs`):** Removed `v0.6.2` `NEW` badges per `AGENTS.md §9` so only the `v0.6.3` `Dock color source` control carries the `NEW` badge.
+
+### Fixed
+- **Widget Right-Click Settings Persistence Across Windows, Wayland & Settings (`src/ui/desktop_clock.rs`, `src/platform/windows_overlay.rs`, `src/platform/wayland_layer.rs`, `src/ui/settings.rs`):** Fixed right-click menu action persistence and live redraw (`Foreground` layer hit-testing, `DesktopClockCfgSig` completeness, immediate Windows HWND cadence on menu open, Wayland `send_config_to_daemon` + `needs_redraw` sync, and external `config.toml` mtime reload in `StandaloneSettingsApp`).
+- **Wallpaper Color Detection on Windows & Linux Compositors (`src/ui/desktop_clock.rs`):** Fixed extensionless Windows `TranscodedWallpaper` decoding (`ImageReader::with_guessed_format`) and prioritized `awww`/`swww`/`hyprpaper`/`xfconf`/`fehbg`/KDE wallpaper queries over `gsettings` on non-GNOME desktops so Hyprland/Wayland wallpapers are detected accurately and visibly tint widget surfaces.
+
 ## [0.6.2] - 2026-12-13
 
 ### Added

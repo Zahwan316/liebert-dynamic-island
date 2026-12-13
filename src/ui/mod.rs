@@ -6021,7 +6021,7 @@ impl IslandApp {
             });
 
             if open_settings_clicked {
-                self.open_settings(SettingsTab::Features, ctx);
+                self.open_settings(SettingsTab::Notifications, ctx);
             }
             if install_update_clicked {
                 self.trigger_update_install(ctx);
@@ -9858,7 +9858,7 @@ impl IslandApp {
                             .on_hover_cursor(CursorIcon::PointingHand)
                             .clicked()
                         {
-                            self.open_settings(SettingsTab::Features, ctx);
+                            self.open_settings(SettingsTab::Expanded, ctx);
                         }
                     });
                 });
@@ -10118,7 +10118,7 @@ impl IslandApp {
                             .clicked()
                         {
                             if open_cfg {
-                                self.open_settings(SettingsTab::Features, ctx);
+                                self.open_settings(SettingsTab::Discord, ctx);
                             } else if let Some(tx) = &dtx {
                                 let cmd = if !snap.authenticated {
                                     crate::discord::DiscordCommand::LoginWithDiscord

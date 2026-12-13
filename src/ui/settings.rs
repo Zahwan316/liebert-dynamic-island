@@ -604,6 +604,7 @@ fn settings_section(
     ui.add_space(SP_1);
     let frame = egui::Frame::new()
         .fill(pal.card_bg)
+        .stroke(Stroke::new(1.0, pal.tint(28)))
         .corner_radius(CornerRadius::same(12))
         .inner_margin(egui::Margin::symmetric(SP_4 as i8, SP_3 as i8));
     frame.show(ui, |ui| {
@@ -788,7 +789,7 @@ fn setting_slider_row<Num: egui::emath::Numeric>(
     setting_slider_row_inner(ui, value, range, step, format_val, title, hint, None)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(dead_code, clippy::too_many_arguments)]
 fn setting_slider_row_new<Num: egui::emath::Numeric>(
     ui: &mut egui::Ui,
     value: &mut Num,
@@ -1064,9 +1065,15 @@ fn render_settings_page_header(ui: &mut egui::Ui, st: &mut SettingsBodyState<'_>
             );
             ui.label(RichText::new(st.tab.subtitle()).size(11.5).color(pal.muted));
         });
-        if matches!(*st.tab, SettingsTab::Appearance | SettingsTab::Features) {
+        if matches!(
+            *st.tab,
+            SettingsTab::Appearance | SettingsTab::Notifications | SettingsTab::Features | SettingsTab::Pill
+        ) {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if settings_button(ui, "Preview alert", false, st.config.accent_color).clicked() {
+                if settings_button(ui, "Preview alert", false, st.config.accent_color)
+                    .on_hover_text("Send a preview notification toast to the Dynamic Island")
+                    .clicked()
+                {
                     *st.test_notification_requested = true;
                 }
             });
@@ -1078,6 +1085,7 @@ fn render_active_settings_tab_scroll(ui: &mut egui::Ui, st: &mut SettingsBodySta
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| match *st.tab {
+            SettingsTab::General => render_general_tab(ui, st.config, st.config_dirty),
             SettingsTab::Appearance => render_display_tab(
                 ui,
                 st.config,
@@ -1085,20 +1093,20 @@ fn render_active_settings_tab_scroll(ui: &mut egui::Ui, st: &mut SettingsBodySta
                 st.installed_fonts,
                 st.font_search,
             ),
-            SettingsTab::Dock => render_dock_tab(ui, st.config, st.config_dirty),
-            SettingsTab::Widgets => render_widgets_tab(ui, st.config, st.config_dirty),
-            SettingsTab::Lyrics => {
-                render_lyrics_tab(ui, st.config, st.config_dirty);
-            }
-            SettingsTab::Features => render_features_tab(
+            SettingsTab::Pill => render_pill_tab(ui, st.config, st.config_dirty),
+            SettingsTab::Expanded => render_expanded_tab(ui, st.config, st.config_dirty),
+            SettingsTab::Notifications | SettingsTab::Features => render_notifications_tab(
                 ui,
                 st.config,
                 st.config_dirty,
                 st.test_notification_requested,
                 st.excluded_app_input,
                 st.running_apps,
-                st.discord_oauth,
             ),
+            SettingsTab::Dock => render_dock_tab(ui, st.config, st.config_dirty),
+            SettingsTab::Widgets => render_widgets_tab(ui, st.config, st.config_dirty),
+            SettingsTab::Lyrics => render_lyrics_tab(ui, st.config, st.config_dirty),
+            SettingsTab::Discord => render_discord_tab(ui, st.config, st.config_dirty, st.discord_oauth),
             SettingsTab::Updates => render_updates_tab(
                 ui,
                 st.config,
@@ -1107,12 +1115,8 @@ fn render_active_settings_tab_scroll(ui: &mut egui::Ui, st: &mut SettingsBodySta
                 st.install_update_requested,
                 st.update_ui,
             ),
-            SettingsTab::System => {
-                render_system_tab(ui, st.config, st.config_dirty);
-            }
-            SettingsTab::Battery => {
-                render_battery_tab(ui, st.config, st.config_dirty);
-            }
+            SettingsTab::System => render_system_tab(ui, st.config, st.config_dirty),
+            SettingsTab::Battery => render_battery_tab(ui, st.config, st.config_dirty),
             SettingsTab::Todo => {
                 *st.todos_dirty |=
                     render_todo_tab(ui, st.config.accent_color, st.todos, st.new_todo_input);
@@ -1235,55 +1239,76 @@ pub(crate) fn render_settings_tabs_body(ui: &mut egui::Ui, st: &mut SettingsBody
                         );
                     });
 
-                    ui.add_space(SP_3);
+                    ui.add_space(SP_2);
                     let row_w = sidebar_w - SP_6;
                     egui::ScrollArea::vertical()
                         .id_salt("settings_sidebar_scroll")
-                        .max_height((total_h - 108.0).max(80.0))
+                        .max_height((total_h - 102.0).max(80.0))
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            ui.spacing_mut().item_spacing.y = SP_1;
-                            for tab in SettingsTab::all() {
-                                let selected = *st.tab == tab;
-                                let (rect, resp) =
-                                    ui.allocate_exact_size(Vec2::new(row_w, 32.0), Sense::click());
-                                let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-                                let fill = if selected {
-                                    pal.widget_inactive
-                                } else if resp.hovered() {
-                                    pal.tint(12)
-                                } else {
-                                    Color32::TRANSPARENT
-                                };
-                                ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
-                                if selected {
-                                    let pill = Rect::from_min_size(
-                                        Pos2::new(rect.left() + 4.0, rect.center().y - 7.0),
-                                        Vec2::new(2.5, 14.0),
+                            ui.spacing_mut().item_spacing.y = 6.0;
+                            for (group_title, tabs) in SettingsTab::groups() {
+                                let group_frame = egui::Frame::new()
+                                    .fill(pal.tint(8))
+                                    .stroke(Stroke::new(1.0, pal.tint(24)))
+                                    .corner_radius(CornerRadius::same(10))
+                                    .inner_margin(egui::Margin::symmetric(6, 6));
+                                group_frame.show(ui, |ui| {
+                                    ui.set_min_width((row_w - 14.0).max(110.0));
+                                    ui.spacing_mut().item_spacing.y = 2.0;
+                                    ui.label(
+                                        RichText::new(group_title)
+                                            .size(9.0)
+                                            .strong()
+                                            .color(pal.subtle),
                                     );
-                                    ui.painter().rect_filled(
-                                        pill,
-                                        CornerRadius::same(2),
-                                        accent_col,
-                                    );
-                                }
-                                let icon_col = if selected { accent_col } else { pal.muted };
-                                let icon_rect = Rect::from_center_size(
-                                    Pos2::new(rect.left() + 18.0, rect.center().y),
-                                    Vec2::splat(14.0),
-                                );
-                                paint_icon(ui.painter(), icon_rect, tab.icon(), icon_col);
-                                let text_col = if selected { pal.text_strong } else { pal.muted };
-                                ui.painter().text(
-                                    Pos2::new(rect.left() + 34.0, rect.center().y),
-                                    egui::Align2::LEFT_CENTER,
-                                    tab.label(),
-                                    FontId::proportional(12.0),
-                                    text_col,
-                                );
-                                if resp.clicked() {
-                                    *st.tab = tab;
-                                }
+                                    for &tab in tabs {
+                                        let selected = *st.tab == tab;
+                                        let (rect, resp) = ui.allocate_exact_size(
+                                            Vec2::new((row_w - 14.0).max(110.0), 28.0),
+                                            Sense::click(),
+                                        );
+                                        let resp = resp
+                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                            .on_hover_text(tab.subtitle());
+                                        let fill = if selected {
+                                            pal.widget_inactive
+                                        } else if resp.hovered() {
+                                            pal.tint(14)
+                                        } else {
+                                            Color32::TRANSPARENT
+                                        };
+                                        ui.painter().rect_filled(rect, CornerRadius::same(7), fill);
+                                        if selected {
+                                            let pill = Rect::from_min_size(
+                                                Pos2::new(rect.left() + 4.0, rect.center().y - 6.0),
+                                                Vec2::new(2.5, 12.0),
+                                            );
+                                            ui.painter().rect_filled(
+                                                pill,
+                                                CornerRadius::same(2),
+                                                accent_col,
+                                            );
+                                        }
+                                        let icon_col = if selected { accent_col } else { pal.muted };
+                                        let icon_rect = Rect::from_center_size(
+                                            Pos2::new(rect.left() + 16.0, rect.center().y),
+                                            Vec2::splat(13.0),
+                                        );
+                                        paint_icon(ui.painter(), icon_rect, tab.icon(), icon_col);
+                                        let text_col = if selected { pal.text_strong } else { pal.muted };
+                                        ui.painter().text(
+                                            Pos2::new(rect.left() + 30.0, rect.center().y),
+                                            egui::Align2::LEFT_CENTER,
+                                            tab.label(),
+                                            FontId::proportional(11.4),
+                                            text_col,
+                                        );
+                                        if resp.clicked() {
+                                            *st.tab = tab;
+                                        }
+                                    }
+                                });
                             }
                         });
 
@@ -1574,6 +1599,14 @@ pub struct StandaloneSettingsApp {
     discord_oauth: OAuthBrowserState,
     google_oauth: OAuthBrowserState,
     pending_quit_for_update: bool,
+    config_mtime: Option<std::time::SystemTime>,
+    last_mtime_poll: std::time::Instant,
+}
+
+fn config_file_mtime() -> Option<std::time::SystemTime> {
+    Config::path()
+        .and_then(|p| std::fs::metadata(p).ok())
+        .and_then(|m| m.modified().ok())
 }
 
 impl StandaloneSettingsApp {
@@ -1583,7 +1616,7 @@ impl StandaloneSettingsApp {
         let applied_font_name = config.font_name.clone();
         let todos = TodoStore::load();
         Self {
-            tab: SettingsTab::Appearance,
+            tab: SettingsTab::General,
             config,
             todos,
             new_todo_input: String::new(),
@@ -1599,6 +1632,8 @@ impl StandaloneSettingsApp {
             discord_oauth: OAuthBrowserState::default(),
             google_oauth: OAuthBrowserState::default(),
             pending_quit_for_update: false,
+            config_mtime: config_file_mtime(),
+            last_mtime_poll: std::time::Instant::now(),
         }
     }
 
@@ -1631,6 +1666,15 @@ impl StandaloneSettingsApp {
     }
 
     pub fn render_ui(&mut self, ui: &mut egui::Ui) {
+        if self.last_mtime_poll.elapsed() >= std::time::Duration::from_millis(450) {
+            self.last_mtime_poll = std::time::Instant::now();
+            let disk_mtime = config_file_mtime();
+            if disk_mtime.is_some() && disk_mtime != self.config_mtime {
+                self.config_mtime = disk_mtime;
+                self.config = Config::load();
+                self.calendar_url_input = self.config.google_calendar_ics_url.clone();
+            }
+        }
         apply_settings_theme(
             ui,
             self.config.accent_color,
@@ -1725,6 +1769,7 @@ impl StandaloneSettingsApp {
             if let Err(err) = self.config.save_preserving_widget_positions() {
                 eprintln!("Failed to save config: {err}");
             } else {
+                self.config_mtime = config_file_mtime();
                 if let Err(err) = platform_light::set_autostart(self.config.start_with_os) {
                     eprintln!("Failed to apply autostart setting: {err}");
                 }
@@ -1783,85 +1828,42 @@ fn paint_swatch_row(ui: &mut egui::Ui, colors: [Color32; 3]) {
     }
 }
 
-fn render_display_tab(
-    ui: &mut egui::Ui,
-    config: &mut Config,
-    config_dirty: &mut bool,
-    installed_fonts: &mut Option<Vec<InstalledFont>>,
-    font_search: &mut String,
-) {
+fn render_general_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bool) {
     let mut changed = false;
-    let pal = SettingsPalette::of(ui);
     let accent = config.accent_color;
-    let accent_col = pal.readable_accent(accent);
 
-    settings_section(ui, "Placement & geometry", None, |ui| {
-        setting_row(
+    settings_section(ui, "Startup & idle behavior", None, |ui| {
+        changed |= setting_toggle_row(
             ui,
-            "Island placement",
-            Some("Flush with top edge or floating below"),
-            |ui| {
-                changed |= segmented_bar(
-                    ui,
-                    &[(true, "Top Notch"), (false, "Floating")],
-                    &mut config.notch_dock_mode,
-                    accent,
-                );
-            },
-        );
-        ui.add_enabled_ui(!config.notch_dock_mode, |ui| {
-            changed |= setting_slider_row(
-                ui,
-                &mut config.top_offset_px,
-                0.0..=60.0,
-                None,
-                |v| format!("{v:.0} px"),
-                "Top margin",
-                None,
-            );
-        });
-        changed |= setting_slider_row(
-            ui,
-            &mut config.scale,
-            0.75..=1.5,
-            None,
-            |v| format!("{v:.2}x"),
-            "UI scale",
-            None,
+            &mut config.start_with_os,
+            "Launch automatically at login",
+            Some("User-level startup entry without administrator privileges"),
+            accent,
         );
         changed |= setting_toggle_row(
             ui,
-            &mut config.auto_width,
-            "Automatic pill width",
-            Some("Adapts idle width to lyric line length"),
+            &mut config.auto_hide_when_idle,
+            "Auto-hide when idle",
+            Some("Move cursor to top edge to wake pill"),
             accent,
         );
-        changed |= setting_slider_row(
+        ui.add_enabled_ui(config.auto_hide_when_idle, |ui| {
+            changed |= setting_slider_row(
+                ui,
+                &mut config.auto_hide_delay_secs,
+                0..=60,
+                None,
+                |v| format!("{v} s"),
+                "Hide delay",
+                None,
+            );
+        });
+        changed |= setting_toggle_row(
             ui,
-            &mut config.idle_width,
-            110.0..=240.0,
-            None,
-            |v| format!("{v:.0} px"),
-            "Idle width",
-            None,
-        );
-        changed |= setting_slider_row(
-            ui,
-            &mut config.expanded_width,
-            320.0..=520.0,
-            None,
-            |v| format!("{v:.0} px"),
-            "Expanded width",
-            None,
-        );
-        changed |= setting_slider_row(
-            ui,
-            &mut config.corner_radius,
-            8..=28,
-            None,
-            |v| format!("{v} px"),
-            "Corner radius",
-            None,
+            &mut config.reduced_motion,
+            "Reduced motion mode",
+            Some("Use fast 120 ms cross-fade instead of spring scaling and bounce animations"),
+            accent,
         );
     });
 
@@ -1898,6 +1900,43 @@ fn render_display_tab(
     });
 
     ui.add_space(SP_3);
+
+    settings_section(ui, "Configuration reset", None, |ui| {
+        setting_row(
+            ui,
+            "Restore default preferences",
+            Some("Preserves your Calendar URL and custom saved themes"),
+            |ui| {
+                if settings_button(ui, "Reset defaults", false, accent).clicked() {
+                    let keep_url = config.google_calendar_ics_url.clone();
+                    let keep_custom = config.custom_themes.clone();
+                    *config = Config {
+                        google_calendar_ics_url: keep_url,
+                        custom_themes: keep_custom,
+                        ..Config::default()
+                    };
+                    changed = true;
+                }
+            },
+        );
+    });
+
+    if changed {
+        *config_dirty = true;
+    }
+}
+
+fn render_display_tab(
+    ui: &mut egui::Ui,
+    config: &mut Config,
+    config_dirty: &mut bool,
+    installed_fonts: &mut Option<Vec<InstalledFont>>,
+    font_search: &mut String,
+) {
+    let mut changed = false;
+    let pal = SettingsPalette::of(ui);
+    let accent = config.accent_color;
+    let accent_col = pal.readable_accent(accent);
 
     settings_section(ui, "Theme & surface", None, |ui| {
         setting_row(ui, "Appearance", None, |ui| {
@@ -2025,7 +2064,7 @@ fn render_display_tab(
                     changed = true;
                 }
             });
-            changed |= setting_slider_row_new(
+            changed |= setting_slider_row(
                 ui,
                 &mut config.custom_card_bg_color[3],
                 60..=255,
@@ -2033,7 +2072,6 @@ fn render_display_tab(
                 |v| format!("{:.0}%", (f32::from(v) / 255.0) * 100.0),
                 "Card backdrop opacity",
                 None,
-                accent,
             );
         }
 
@@ -2129,8 +2167,182 @@ fn render_display_tab(
 
     ui.add_space(SP_3);
 
-    settings_section(ui, "Idle & clock", None, |ui| {
-        let control_w = (ui.available_width() * 0.40).clamp(124.0, 196.0);
+    settings_section(ui, "Typography & slider style", None, |ui| {
+        setting_row(
+            ui,
+            "Text alignment",
+            Some("Applies to multi-line text and synced lyrics"),
+            |ui| {
+                changed |= segmented_bar(
+                    ui,
+                    &[
+                        (TextAlign::Left, TextAlign::Left.label()),
+                        (TextAlign::Center, TextAlign::Center.label()),
+                        (TextAlign::Right, TextAlign::Right.label()),
+                    ],
+                    &mut config.text_align,
+                    accent,
+                );
+            },
+        );
+        setting_row(ui, "Search fonts", None, |ui| {
+            ui.add(
+                egui::TextEdit::singleline(font_search)
+                    .hint_text("Type font family")
+                    .desired_width(196.0),
+            );
+            if !font_search.trim().is_empty() && installed_fonts.is_none() {
+                *installed_fonts = Some(platform_light::list_installed_fonts());
+            }
+        });
+        setting_row(ui, "Interface font", None, |ui| {
+            let selected_font = if config.font_name.is_empty() {
+                "System Default"
+            } else {
+                config.font_name.as_str()
+            };
+            let query = font_search.trim().to_ascii_lowercase();
+            egui::ComboBox::from_id_salt("device_font_selector")
+                .selected_text(selected_font)
+                .width(196.0)
+                .show_ui(ui, |ui| {
+                    let fonts =
+                        installed_fonts.get_or_insert_with(platform_light::list_installed_fonts);
+                    if ui
+                        .selectable_label(config.font_name.is_empty(), "System Default")
+                        .clicked()
+                        && !config.font_name.is_empty()
+                    {
+                        config.font_name.clear();
+                        changed = true;
+                    }
+                    for f in fonts.iter().filter(|f| {
+                        query.is_empty() || f.name.to_ascii_lowercase().contains(&query)
+                    }) {
+                        let is_sel = config.font_name.eq_ignore_ascii_case(&f.name);
+                        if ui.selectable_label(is_sel, &f.name).clicked() && !is_sel {
+                            config.font_name = f.name.clone();
+                            changed = true;
+                        }
+                    }
+                });
+        });
+
+        setting_field_header(ui, "Media progress bar shape", "");
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(SP_2, SP_2);
+            for shape in SliderShape::ALL {
+                let selected = config.slider_shape == shape;
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(82.0, 26.0), Sense::click());
+                let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+                let fill = if selected {
+                    accent_col
+                } else if resp.hovered() {
+                    pal.widget_hovered
+                } else {
+                    pal.subcard_bg
+                };
+                let fg = if selected {
+                    pal.contrast_on(accent_col)
+                } else {
+                    pal.muted
+                };
+                ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
+                let preview = Rect::from_center_size(
+                    Pos2::new(rect.left() + 14.0, rect.center().y),
+                    Vec2::splat(13.0),
+                );
+                paint_slider_shape(ui.painter(), preview, shape, fg);
+                ui.painter().text(
+                    Pos2::new(rect.left() + 26.0, rect.center().y),
+                    Align2::LEFT_CENTER,
+                    shape.label(),
+                    FontId::proportional(10.5),
+                    fg,
+                );
+                if resp.clicked() && !selected {
+                    config.slider_shape = shape;
+                    changed = true;
+                }
+            }
+        });
+    });
+
+    if changed {
+        *config_dirty = true;
+    }
+}
+
+fn render_pill_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bool) {
+    let mut changed = false;
+    let pal = SettingsPalette::of(ui);
+    let accent = config.accent_color;
+    let control_w = (ui.available_width() * 0.40).clamp(124.0, 196.0);
+
+    settings_section(ui, "Placement & idle geometry", None, |ui| {
+        setting_row(
+            ui,
+            "Island placement",
+            Some("Flush with top edge or floating below"),
+            |ui| {
+                changed |= segmented_bar(
+                    ui,
+                    &[(true, "Top Notch"), (false, "Floating")],
+                    &mut config.notch_dock_mode,
+                    accent,
+                );
+            },
+        );
+        ui.add_enabled_ui(!config.notch_dock_mode, |ui| {
+            changed |= setting_slider_row(
+                ui,
+                &mut config.top_offset_px,
+                0.0..=60.0,
+                None,
+                |v| format!("{v:.0} px"),
+                "Top margin",
+                None,
+            );
+        });
+        changed |= setting_slider_row(
+            ui,
+            &mut config.scale,
+            0.75..=1.5,
+            None,
+            |v| format!("{v:.2}x"),
+            "UI scale",
+            None,
+        );
+        changed |= setting_toggle_row(
+            ui,
+            &mut config.auto_width,
+            "Automatic pill width",
+            Some("Adapts idle width to lyric line length"),
+            accent,
+        );
+        changed |= setting_slider_row(
+            ui,
+            &mut config.idle_width,
+            110.0..=240.0,
+            None,
+            |v| format!("{v:.0} px"),
+            "Idle width",
+            None,
+        );
+        changed |= setting_slider_row(
+            ui,
+            &mut config.corner_radius,
+            8..=28,
+            None,
+            |v| format!("{v} px"),
+            "Corner radius",
+            None,
+        );
+    });
+
+    ui.add_space(SP_3);
+
+    settings_section(ui, "Idle pill & clock", None, |ui| {
         setting_row(ui, "Idle pill mode", None, |ui| {
             egui::ComboBox::from_id_salt("idle_display_mode")
                 .width(control_w)
@@ -2159,19 +2371,12 @@ fn render_display_tab(
             ui,
             "Pill Mic & Camera Indicators",
             "Show floating circular Mic & Camera badges next to the pill when active",
-            );
+        );
         changed |= setting_toggle_row(
             ui,
             &mut config.pill_show_privacy_indicators,
             "Show floating Mic & Camera indicators",
             Some("Floating circular indicators when microphone or camera is in use"),
-            accent,
-        );
-        changed |= setting_toggle_row(
-            ui,
-            &mut config.reduced_motion,
-            "Reduced motion mode",
-            Some("Use fast 120 ms cross-fade instead of spring scaling and bounce animations"),
             accent,
         );
         if config.idle_display == IdleDisplayMode::Custom {
@@ -2352,7 +2557,7 @@ fn render_display_tab(
             Some("Eyes track cursor and tilt during media playback"),
             accent,
         );
-        changed |= setting_slider_row_new(
+        changed |= setting_slider_row(
             ui,
             &mut config.idle_mascot_gap,
             0.0..=24.0,
@@ -2360,7 +2565,6 @@ fn render_display_tab(
             |v| format!("{v:.0}px"),
             "Mascot spacing",
             Some("Gap between mascot and clock/label"),
-            accent,
         );
         changed |= setting_toggle_row(
             ui,
@@ -2426,106 +2630,68 @@ fn render_display_tab(
         );
     });
 
+    if changed {
+        *config_dirty = true;
+    }
+}
+
+fn render_expanded_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bool) {
+    let mut changed = false;
+    let accent = config.accent_color;
+
+    settings_section(ui, "Expanded panel & home tabs", None, |ui| {
+        changed |= setting_slider_row(
+            ui,
+            &mut config.expanded_width,
+            320.0..=520.0,
+            None,
+            |v| format!("{v:.0} px"),
+            "Expanded width",
+            Some("Width of the expanded Dynamic Island panel"),
+        );
+        changed |= setting_toggle_row(ui, &mut config.show_todo, "Tasks tab", None, accent);
+        changed |= setting_toggle_row(ui, &mut config.show_calendar, "Calendar tab", None, accent);
+        changed |= setting_toggle_row(ui, &mut config.show_pomodoro, "Timer tab", None, accent);
+        changed |= setting_toggle_row(
+            ui,
+            &mut config.show_game_guide,
+            "Game Guide tab",
+            Some("Genshin Impact interactive map & Valorant lineup search"),
+            accent,
+        );
+    });
+
     ui.add_space(SP_3);
 
-    settings_section(ui, "Typography & slider style", None, |ui| {
-        setting_row(
-            ui,
-            "Text alignment",
-            Some("Applies to multi-line text and synced lyrics"),
-            |ui| {
-                changed |= segmented_bar(
-                    ui,
-                    &[
-                        (TextAlign::Left, TextAlign::Left.label()),
-                        (TextAlign::Center, TextAlign::Center.label()),
-                        (TextAlign::Right, TextAlign::Right.label()),
-                    ],
-                    &mut config.text_align,
-                    accent,
-                );
-            },
-        );
-        setting_row(ui, "Search fonts", None, |ui| {
-            ui.add(
-                egui::TextEdit::singleline(font_search)
-                    .hint_text("Type font family")
-                    .desired_width(196.0),
+    settings_section(ui, "Pomodoro intervals", None, |ui| {
+        ui.add_enabled_ui(config.show_pomodoro, |ui| {
+            changed |= setting_slider_row(
+                ui,
+                &mut config.pomodoro_focus_mins,
+                1..=120,
+                None,
+                |v| format!("{v} min"),
+                "Focus duration",
+                None,
             );
-            if !font_search.trim().is_empty() && installed_fonts.is_none() {
-                *installed_fonts = Some(platform_light::list_installed_fonts());
-            }
-        });
-        setting_row(ui, "Interface font", None, |ui| {
-            let selected_font = if config.font_name.is_empty() {
-                "System Default"
-            } else {
-                config.font_name.as_str()
-            };
-            let query = font_search.trim().to_ascii_lowercase();
-            egui::ComboBox::from_id_salt("device_font_selector")
-                .selected_text(selected_font)
-                .width(196.0)
-                .show_ui(ui, |ui| {
-                    let fonts =
-                        installed_fonts.get_or_insert_with(platform_light::list_installed_fonts);
-                    if ui
-                        .selectable_label(config.font_name.is_empty(), "System Default")
-                        .clicked()
-                        && !config.font_name.is_empty()
-                    {
-                        config.font_name.clear();
-                        changed = true;
-                    }
-                    for f in fonts.iter().filter(|f| {
-                        query.is_empty() || f.name.to_ascii_lowercase().contains(&query)
-                    }) {
-                        let is_sel = config.font_name.eq_ignore_ascii_case(&f.name);
-                        if ui.selectable_label(is_sel, &f.name).clicked() && !is_sel {
-                            config.font_name = f.name.clone();
-                            changed = true;
-                        }
-                    }
-                });
-        });
-
-        setting_field_header(ui, "Media progress bar shape", "");
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(SP_2, SP_2);
-            for shape in SliderShape::ALL {
-                let selected = config.slider_shape == shape;
-                let (rect, resp) = ui.allocate_exact_size(Vec2::new(82.0, 26.0), Sense::click());
-                let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-                let fill = if selected {
-                    accent_col
-                } else if resp.hovered() {
-                    pal.widget_hovered
-                } else {
-                    pal.subcard_bg
-                };
-                let fg = if selected {
-                    pal.contrast_on(accent_col)
-                } else {
-                    pal.muted
-                };
-                ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
-                let preview = Rect::from_center_size(
-                    Pos2::new(rect.left() + 14.0, rect.center().y),
-                    Vec2::splat(13.0),
-                );
-                paint_slider_shape(ui.painter(), preview, shape, fg);
-                ui.painter().text(
-                    Pos2::new(rect.left() + 26.0, rect.center().y),
-                    Align2::LEFT_CENTER,
-                    shape.label(),
-                    FontId::proportional(10.5),
-                    fg,
-                );
-                if resp.clicked() && !selected {
-                    config.slider_shape = shape;
-                    changed = true;
-                }
-            }
+            changed |= setting_slider_row(
+                ui,
+                &mut config.pomodoro_short_break_mins,
+                1..=60,
+                None,
+                |v| format!("{v} min"),
+                "Short break",
+                None,
+            );
+            changed |= setting_slider_row(
+                ui,
+                &mut config.pomodoro_long_break_mins,
+                1..=90,
+                None,
+                |v| format!("{v} min"),
+                "Long break",
+                None,
+            );
         });
     });
 
@@ -2835,7 +3001,7 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                 } else {
                     "Side margin (X)"
                 };
-                changed |= setting_slider_row_new(
+                changed |= setting_slider_row(
                     ui,
                     &mut config.dock_edge_margin,
                     0.0..=64.0,
@@ -2843,7 +3009,31 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                     |v| format!("{v:.0} px"),
                     margin_lbl,
                     Some("Distance from screen edge (Y for Bottom, X for Left/Right)"),
+                );
+                setting_row_new(
+                    ui,
+                    "Dock color source",
+                    Some("Tint the dock & popups from Settings, Desktop Wallpaper, or Media Player"),
                     accent,
+                    |ui| {
+                        egui::ComboBox::from_id_salt("dock_color_source")
+                            .width(control_w)
+                            .selected_text(config.dock_color_source.label())
+                            .show_ui(ui, |ui| {
+                                for src in crate::config::WidgetColorSource::ALL {
+                                    if ui
+                                        .selectable_value(
+                                            &mut config.dock_color_source,
+                                            src,
+                                            src.label(),
+                                        )
+                                        .changed()
+                                    {
+                                        changed = true;
+                                    }
+                                }
+                            });
+                    },
                 );
                 changed |= setting_toggle_row(
                     ui,
@@ -2853,7 +3043,7 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                     accent,
                 );
                 if config.dock_blur_enabled {
-                    changed |= setting_slider_row_new(
+                    changed |= setting_slider_row(
                         ui,
                         &mut config.dock_blur_strength,
                         0.0..=1.0,
@@ -2861,7 +3051,6 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                         |v| format!("{:.0}%", v * 100.0),
                         "Blur intensity",
                         None,
-                        accent,
                     );
                 }
                 changed |= setting_toggle_row(
@@ -2872,7 +3061,7 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                     accent,
                 );
                 if config.dock_animation_enabled {
-                    changed |= setting_slider_row_new(
+                    changed |= setting_slider_row(
                         ui,
                         &mut config.dock_magnification,
                         1.0..=1.5,
@@ -2880,7 +3069,6 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                         |v| format!("{v:.2}x"),
                         "Magnification scale",
                         None,
-                        accent,
                     );
                 }
                 changed |= setting_toggle_row(
@@ -2898,7 +3086,7 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                     accent,
                 );
                 if config.dock_auto_hide {
-                    changed |= setting_slider_row_new(
+                    changed |= setting_slider_row(
                         ui,
                         &mut config.dock_auto_hide_delay_ms,
                         0..=3000,
@@ -2906,7 +3094,6 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                         |v| format!("{v} ms"),
                         "Auto-hide delay",
                         Some("Delay before dock slides down after pointer leaves"),
-                        accent,
                     );
                 }
                 changed |= setting_toggle_row(
@@ -2936,7 +3123,7 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
 
     ui.add_enabled_ui(config.dock_enabled, |ui| {
         settings_section(ui, "Sizing, spacing & launcher", None, |ui| {
-            changed |= setting_slider_row_new(
+            changed |= setting_slider_row(
                 ui,
                 &mut config.dock_icon_size,
                 26.0..=52.0,
@@ -2944,9 +3131,8 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                 |v| format!("{v:.0} px"),
                 "Icon size",
                 None,
-                accent,
             );
-            changed |= setting_slider_row_new(
+            changed |= setting_slider_row(
                 ui,
                 &mut config.dock_corner_radius,
                 6.0..=28.0,
@@ -2954,9 +3140,8 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                 |v| format!("{v:.0} px"),
                 "Dock rounded radius",
                 Some("Corner roundness of the dock capsule"),
-                accent,
             );
-            changed |= setting_slider_row_new(
+            changed |= setting_slider_row(
                 ui,
                 &mut config.dock_padding,
                 6.0..=24.0,
@@ -2964,9 +3149,8 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                 |v| format!("{v:.0} px"),
                 "Dock padding",
                 Some("Inner horizontal padding around dock edges"),
-                accent,
             );
-            changed |= setting_slider_row_new(
+            changed |= setting_slider_row(
                 ui,
                 &mut config.dock_item_margin,
                 2.0..=18.0,
@@ -2974,7 +3158,6 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                 |v| format!("{v:.0} px"),
                 "App margin / gap",
                 Some("Spacing between dock application icons"),
-                accent,
             );
             setting_row(
                 ui,
@@ -3045,13 +3228,15 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
             setting_row(
                 ui,
                 "All Apps modal layout",
-                Some("Grid or List view when opening All Applications"),
+                Some("Grid, List, Compact Grid, or Minimal Bento view in All Applications"),
                 |ui| {
                     changed |= segmented_bar(
                         ui,
                         &[
                             (DockAllAppsLayout::GroupedGrid, "Grid"),
                             (DockAllAppsLayout::GroupedList, "List"),
+                            (DockAllAppsLayout::CompactGrid, "Compact"),
+                            (DockAllAppsLayout::MinimalBento, "Bento"),
                         ],
                         &mut config.dock_all_apps_layout,
                         accent,
@@ -3218,7 +3403,7 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 accent,
             );
             if config.widget_blur_enabled {
-                changed |= setting_slider_row_new(
+                changed |= setting_slider_row(
                     ui,
                     &mut config.widget_blur_strength,
                     0.0..=1.0,
@@ -3226,7 +3411,6 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                     |v| format!("{:.0}%", v * 100.0),
                     "Blur intensity",
                     None,
-                    accent,
                 );
             }
             changed |= setting_toggle_row(
@@ -3250,7 +3434,7 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 "Custom Clock background color",
                 accent,
             );
-            changed |= setting_slider_row_new(
+            changed |= setting_slider_row(
                 ui,
                 &mut config.desktop_clock_scale,
                 0.7..=1.8,
@@ -3258,7 +3442,6 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 |v| format!("{v:.2}x"),
                 "Widget scale",
                 None,
-                accent,
             );
             changed |= setting_toggle_row(
                 ui,
@@ -3267,7 +3450,7 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 Some("Place enabled widgets side-by-side instead of stacked"),
                 accent,
             );
-            changed |= setting_slider_row_new(
+            changed |= setting_slider_row(
                 ui,
                 &mut config.widget_gap,
                 4.0..=24.0,
@@ -3275,7 +3458,6 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 |v| format!("{v:.0} px"),
                 "Widget spacing",
                 None,
-                accent,
             );
             changed |= setting_toggle_row(
                 ui,
@@ -3471,7 +3653,7 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 "Visualizer size",
                 "Independent scale for the Visualizer widget",
             );
-            changed |= setting_slider_row_new(
+            changed |= setting_slider_row(
                 ui,
                 &mut config.widget_visualizer_scale,
                 0.65..=1.8,
@@ -3479,7 +3661,6 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 |v| format!("{:.0}%", v * 100.0),
                 "Scale",
                 None,
-                accent,
             );
             setting_field_header(
                 ui,
@@ -3551,7 +3732,7 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 "Calendar size",
                 "Independent scale for the Calendar widget",
             );
-            changed |= setting_slider_row_new(
+            changed |= setting_slider_row(
                 ui,
                 &mut config.widget_calendar_scale,
                 0.65..=1.8,
@@ -3559,7 +3740,6 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 |v| format!("{:.0}%", v * 100.0),
                 "Scale",
                 None,
-                accent,
             );
             setting_field_header(
                 ui,
@@ -3618,11 +3798,10 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                         });
                 },
             );
-            setting_row_new(
+            setting_row(
                 ui,
                 "Lyric text align",
                 Some("Choose Left, Center, or Right text alignment for desktop lyric widgets"),
-                accent,
                 |ui| {
                     egui::ComboBox::from_id_salt("widget_lyric_text_align")
                         .width(control_w)
@@ -3649,7 +3828,7 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 "Lyric widget size",
                 "Independent scale for the Lyric widget",
             );
-            changed |= setting_slider_row_new(
+            changed |= setting_slider_row(
                 ui,
                 &mut config.widget_lyric_scale,
                 0.65..=1.8,
@@ -3657,7 +3836,6 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 |v| format!("{:.0}%", v * 100.0),
                 "Scale",
                 None,
-                accent,
             );
             setting_field_header(
                 ui,
@@ -3722,7 +3900,7 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 "Controls widget size",
                 "Independent scale for the Controls widget",
             );
-            changed |= setting_slider_row_new(
+            changed |= setting_slider_row(
                 ui,
                 &mut config.widget_controls_scale,
                 0.65..=1.8,
@@ -3730,7 +3908,6 @@ fn render_widgets_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut
                 |v| format!("{:.0}%", v * 100.0),
                 "Scale",
                 None,
-                accent,
             );
             setting_field_header(
                 ui,
@@ -4049,39 +4226,38 @@ fn render_lyrics_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
     }
 }
 
-fn render_features_tab(
+fn render_notifications_tab(
     ui: &mut egui::Ui,
     config: &mut Config,
     config_dirty: &mut bool,
     test_notification_requested: &mut bool,
     excluded_app_input: &mut String,
     running_apps: &mut Option<Vec<String>>,
-    discord_oauth: &mut OAuthBrowserState,
 ) {
     let mut changed = false;
     let accent = config.accent_color;
     let pal = SettingsPalette::of(ui);
     let accent_col = pal.readable_accent(accent);
 
-    settings_section(ui, "Visibility & fullscreen", None, |ui| {
+    settings_section(ui, "Notification popups", None, |ui| {
+        setting_row(ui, "OS notification popups", None, |ui| {
+            changed |= settings_switch(ui, &mut config.show_notifications, accent);
+            if settings_button(ui, "Test", false, accent).clicked() {
+                *test_notification_requested = true;
+            }
+        });
         changed |= setting_toggle_row(
             ui,
-            &mut config.auto_hide_when_idle,
-            "Auto-hide when idle",
-            Some("Move cursor to top edge to wake pill"),
+            &mut config.notification_sound,
+            "Notification sound",
+            None,
             accent,
         );
-        ui.add_enabled_ui(config.auto_hide_when_idle, |ui| {
-            changed |= setting_slider_row(
-                ui,
-                &mut config.auto_hide_delay_secs,
-                0..=60,
-                None,
-                |v| format!("{v} s"),
-                "Hide delay",
-                None,
-            );
-        });
+    });
+
+    ui.add_space(SP_3);
+
+    settings_section(ui, "Fullscreen & app exclusions", None, |ui| {
         changed |= setting_toggle_row(
             ui,
             &mut config.hide_in_fullscreen,
@@ -4116,7 +4292,7 @@ fn render_features_tab(
                 ui,
                 "Excluded fullscreen apps",
                 &format!("{} excluded", config.fullscreen_excluded_apps.len()),
-                );
+            );
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = SP_2;
                 let resp = ui.add(
@@ -4230,35 +4406,21 @@ fn render_features_tab(
         }
     });
 
-    ui.add_space(SP_3);
+    if changed {
+        *config_dirty = true;
+    }
+}
 
-    settings_section(ui, "Notifications & tabs", None, |ui| {
-        setting_row(ui, "OS notification popups", None, |ui| {
-            changed |= settings_switch(ui, &mut config.show_notifications, accent);
-            if settings_button(ui, "Test", false, accent).clicked() {
-                *test_notification_requested = true;
-            }
-        });
-        changed |= setting_toggle_row(
-            ui,
-            &mut config.notification_sound,
-            "Notification sound",
-            None,
-            accent,
-        );
-        changed |= setting_toggle_row(ui, &mut config.show_todo, "Tasks tab", None, accent);
-        changed |= setting_toggle_row(ui, &mut config.show_calendar, "Calendar tab", None, accent);
-        changed |= setting_toggle_row(ui, &mut config.show_pomodoro, "Timer tab", None, accent);
-        changed |= setting_toggle_row(
-            ui,
-            &mut config.show_game_guide,
-            "Game Guide tab",
-            Some("Genshin Impact interactive map & Valorant lineup search"),
-            accent,
-        );
-    });
-
-    ui.add_space(SP_3);
+fn render_discord_tab(
+    ui: &mut egui::Ui,
+    config: &mut Config,
+    config_dirty: &mut bool,
+    discord_oauth: &mut OAuthBrowserState,
+) {
+    let mut changed = false;
+    let accent = config.accent_color;
+    let pal = SettingsPalette::of(ui);
+    let accent_col = pal.readable_accent(accent);
 
     let discord_badge = if !config.discord_access_token.trim().is_empty() {
         if config.discord_username.is_empty() {
@@ -4399,62 +4561,6 @@ fn render_features_tab(
             });
         },
     );
-
-    ui.add_space(SP_3);
-
-    settings_section(ui, "Pomodoro intervals", None, |ui| {
-        ui.add_enabled_ui(config.show_pomodoro, |ui| {
-            changed |= setting_slider_row(
-                ui,
-                &mut config.pomodoro_focus_mins,
-                1..=120,
-                None,
-                |v| format!("{v} min"),
-                "Focus duration",
-                None,
-            );
-            changed |= setting_slider_row(
-                ui,
-                &mut config.pomodoro_short_break_mins,
-                1..=60,
-                None,
-                |v| format!("{v} min"),
-                "Short break",
-                None,
-            );
-            changed |= setting_slider_row(
-                ui,
-                &mut config.pomodoro_long_break_mins,
-                1..=90,
-                None,
-                |v| format!("{v} min"),
-                "Long break",
-                None,
-            );
-        });
-    });
-
-    ui.add_space(SP_3);
-
-    settings_section(ui, "Configuration reset", None, |ui| {
-        setting_row(
-            ui,
-            "Restore default preferences",
-            Some("Preserves your Calendar URL and custom saved themes"),
-            |ui| {
-                if settings_button(ui, "Reset defaults", false, accent).clicked() {
-                    let keep_url = config.google_calendar_ics_url.clone();
-                    let keep_custom = config.custom_themes.clone();
-                    *config = Config {
-                        google_calendar_ics_url: keep_url,
-                        custom_themes: keep_custom,
-                        ..Config::default()
-                    };
-                    changed = true;
-                }
-            },
-        );
-    });
 
     if changed {
         *config_dirty = true;
@@ -4946,20 +5052,6 @@ fn render_system_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
     let battery = read_battery();
     let accent = config.accent_color;
     let pal = SettingsPalette::of(ui);
-
-    settings_section(ui, "Startup", None, |ui| {
-        if setting_toggle_row(
-            ui,
-            &mut config.start_with_os,
-            "Launch automatically at login",
-            Some("User-level startup entry without administrator privileges"),
-            accent,
-        ) {
-            *config_dirty = true;
-        }
-    });
-
-    ui.add_space(SP_3);
 
     settings_section(
         ui,
