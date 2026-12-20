@@ -11,6 +11,7 @@ Aturan induk untuk seluruh referensi desain HTML (`code.html`) di dalam `assets/
 - File `code.html` adalah **referensi visual** — implementasi runtime tetap native Rust tanpa WebView/Electron.
 - Target performa: RAM `< 10 MB` (standing budget), CPU idle `< 0.5%`, animasi `>= 60 FPS`, repaint event-driven (`request_repaint_after`).
 - **Semua Tombol Wajib Berfungsi (Windows & Linux):** Setiap tombol, ikon aksi, toggle, dropdown, slider, tab navigasi, dan chip pada overlay Dynamic Island, widget desktop, dock, launcher, notifications center, toast, context menu, dan jendela Settings wajib terhubung ke handler/aksi nyata di **Windows dan Linux**. Tidak boleh ada *dead button*.
+- **Render Nyata `box-shadow`, Border & Depth per Gaya di `SoftCanvas` / `src/ui/` (Wajib Tiap Rilis):** Efek `box-shadow` (soft drop shadow, hard offset shadow `neo_brutalism`, dual highlight/shade `neumorphism`, inner bevel + tinted shadow `claymorphism`, ambient glow `anime`/`cyberpunk_2077`, top sheen + translucency `glassmorphism`, zero-shadow `flat`), ketebalan/warna border (`1px` hairline, `2px` solid hitam, `0px` borderless), radius, serta level depth (`L0–L4`) **tidak boleh hanya berupa dokumentasi** — semuanya wajib dirender secara nyata di `SoftCanvas` / `src/ui/` (Windows & Linux) pada setiap rilis tema/UI, menggunakan font default **`Poppins`**.
 
 ## 3. Struktur Folder & Tautan Aturan
 | Folder | Fokus UI | Aturan Spesifik | Tema Langsung | Varian Layout |
