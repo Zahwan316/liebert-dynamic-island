@@ -927,7 +927,7 @@ pub fn estimate_single_widget_size(config: &Config, kind: DesktopWidgetKind) -> 
         DesktopWidgetKind::Lyric => lyric_card_size(config),
     };
     if open_widget_ctx() == Some(kind) {
-        Vec2::new(base.x.max(336.0), base.y.max(332.0))
+        Vec2::new(base.x.max(348.0), base.y.max(316.0))
     } else {
         base
     }
@@ -1190,10 +1190,14 @@ pub fn render_single_widget_ui(
             ctx_st.spring = 1.0;
         }
         let sp = ctx_st.spring;
-        let target_w = 324.0_f32.min((full_rect.width() - 6.0).max(248.0));
-        let target_h = 316.0_f32.min((full_rect.height() - 6.0).max(240.0));
-        let menu_w = target_w * (0.88 + 0.12 * sp);
-        let menu_h = target_h * (0.86 + 0.14 * sp);
+        let avail_w = (full_rect.width() - 6.0).max(200.0);
+        let avail_h = (full_rect.height() - 6.0).max(160.0);
+        let target_w = 340.0_f32.min(avail_w);
+        let is_narrow = target_w < 284.0;
+        let natural_h: f32 = if is_narrow { 392.0 } else { 296.0 };
+        let target_h = natural_h.min(avail_h);
+        let menu_w = target_w * (0.90 + 0.10 * sp);
+        let menu_h = target_h * (0.88 + 0.12 * sp);
         let mx = ctx_st.anchor.x.clamp(
             full_rect.left() + 3.0,
             (full_rect.right() - menu_w - 3.0).max(full_rect.left() + 3.0),
@@ -1228,24 +1232,24 @@ pub fn render_single_widget_ui(
             DesktopWidgetKind::Lyric => config.widget_lyric_layout.label(),
         };
         let cell_bg = if pal.is_light {
-            Color32::from_rgba_unmultiplied(20, 24, 34, 12)
+            Color32::from_rgba_unmultiplied(20, 24, 34, 14)
         } else {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 11)
+            Color32::from_rgba_unmultiplied(255, 255, 255, 13)
         };
         let cell_hi = if pal.is_light {
-            Color32::from_rgba_unmultiplied(20, 24, 34, 22)
+            Color32::from_rgba_unmultiplied(20, 24, 34, 24)
         } else {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 22)
+            Color32::from_rgba_unmultiplied(255, 255, 255, 24)
         };
-        let menu_bg = if pal.is_light {
-            Color32::from_rgba_unmultiplied(248, 249, 252, 252)
-        } else {
-            Color32::from_rgba_unmultiplied(11, 12, 16, 252)
-        };
-        let fg_chip = if pal.is_light {
-            Color32::WHITE
-        } else {
+        // Match the active theme surface so context menus visually belong to every theme.
+        let menu_bg = Color32::from_rgba_unmultiplied(pal.bg.r(), pal.bg.g(), pal.bg.b(), 250);
+        let accent_luma = 0.299 * f32::from(pal.accent.r())
+            + 0.587 * f32::from(pal.accent.g())
+            + 0.114 * f32::from(pal.accent.b());
+        let fg_chip = if accent_luma > 155.0 {
             Color32::from_rgb(12, 14, 18)
+        } else {
+            Color32::WHITE
         };
 
         // Foreground Order ensures right-click Bento Grid controls always beat background/widget hitboxes.
@@ -1263,13 +1267,19 @@ pub fn render_single_widget_ui(
                     Color32::from_rgba_unmultiplied(0, 0, 0, 96),
                 );
                 p.rect_filled(full, CornerRadius::same(15), menu_bg);
+                p.rect_stroke(
+                    full,
+                    CornerRadius::same(15),
+                    Stroke::new(1.0, pal.border),
+                    egui::StrokeKind::Inside,
+                );
 
                 let inner = full.shrink(10.0);
                 ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
                     ui.set_clip_rect(inner);
                     ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
 
-                    // Header strip
+                    // Header strip (fixed above scroll area so close button is always reachable)
                     ui.horizontal(|ui| {
                         let (badge_r, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
                         ui.painter().rect_filled(
@@ -1291,8 +1301,13 @@ pub fn render_single_widget_ui(
                                     .strong()
                                     .color(pal.text),
                             );
+                            let sub_lbl = if let Some(preset) = config.matching_preset() {
+                                preset.name
+                            } else {
+                                config.widget_theme.label()
+                            };
                             ui.label(
-                                egui::RichText::new(format!("{} · Quick Bento", config.widget_theme.label()))
+                                egui::RichText::new(format!("{sub_lbl} · Quick Bento"))
                                     .size(8.2)
                                     .color(pal.muted),
                             );
@@ -1312,339 +1327,386 @@ pub fn render_single_widget_ui(
                         });
                     });
 
-                    let row_w = inner.width();
-                    let col_gap = 6.0;
-                    let half_w = ((row_w - col_gap) * 0.5).max(100.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt(("widget_ctx_scroll", kind.id_salt()))
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            let row_w = ui.available_width().max(160.0);
+                            let col_gap = 6.0;
+                            let stacked = row_w < 256.0;
+                            let card_w = if stacked {
+                                row_w
+                            } else {
+                                ((row_w - col_gap) * 0.5).max(100.0)
+                            };
 
-                    // Bento Row 1: [Layout Card] + [Scale & Surface Card]
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = col_gap;
-                        let (l_card, _) = ui.allocate_exact_size(Vec2::new(half_w, 54.0), Sense::hover());
-                        ui.painter().rect_filled(l_card, CornerRadius::same(11), cell_bg);
-                        ui.scope_builder(egui::UiBuilder::new().max_rect(l_card.shrink(8.0)), |ui| {
-                            ui.spacing_mut().item_spacing.y = 4.0;
-                            ui.label(egui::RichText::new("LAYOUT").size(7.8).strong().color(pal.muted));
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        egui::RichText::new(format!("{layout_lbl}  ↻"))
-                                            .size(9.4)
-                                            .strong()
-                                            .color(pal.text),
-                                    )
-                                    .fill(cell_hi)
-                                    .stroke(Stroke::NONE)
-                                    .corner_radius(CornerRadius::same(7))
-                                    .min_size(Vec2::new(half_w - 16.0, 22.0)),
-                                )
-                                .on_hover_cursor(CursorIcon::PointingHand)
-                                .on_hover_text("Switch widget layout preset")
-                                .clicked()
-                            {
-                                context_action = Some(WidgetContextAction::CycleLayout(kind));
-                            }
-                        });
-
-                        let (r_card, _) = ui.allocate_exact_size(Vec2::new(half_w, 54.0), Sense::hover());
-                        ui.painter().rect_filled(r_card, CornerRadius::same(11), cell_bg);
-                        ui.scope_builder(egui::UiBuilder::new().max_rect(r_card.shrink(8.0)), |ui| {
-                            ui.spacing_mut().item_spacing.y = 4.0;
-                            ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new("SIZE").size(7.8).strong().color(pal.muted));
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    let bg_on = kind.show_background(config);
-                                    if ui
-                                        .add(
-                                            egui::Button::new(
-                                                egui::RichText::new(if bg_on { "Bg" } else { "No Bg" })
-                                                    .size(7.8)
-                                                    .color(if bg_on { pal.accent } else { pal.muted }),
-                                            )
-                                            .fill(if bg_on { cell_hi } else { Color32::TRANSPARENT })
-                                            .stroke(Stroke::NONE)
-                                            .corner_radius(CornerRadius::same(5))
-                                            .min_size(Vec2::new(34.0, 14.0)),
-                                        )
-                                        .on_hover_cursor(CursorIcon::PointingHand)
-                                        .on_hover_text("Toggle card background")
-                                        .clicked()
-                                    {
-                                        context_action = Some(WidgetContextAction::ToggleBackground(kind));
-                                    }
-                                });
-                            });
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 4.0;
-                                if ui
-                                    .add(
-                                        egui::Button::new(egui::RichText::new("−").size(10.0).color(pal.text))
-                                            .fill(cell_hi)
-                                            .stroke(Stroke::NONE)
-                                            .corner_radius(CornerRadius::same(6))
-                                            .min_size(Vec2::new(26.0, 20.0)),
-                                    )
-                                    .on_hover_cursor(CursorIcon::PointingHand)
-                                    .on_hover_text("Decrease widget scale (-10%)")
-                                    .clicked()
-                                {
-                                    context_action = Some(WidgetContextAction::ScaleDelta(kind, -0.10));
-                                }
-                                ui.label(
-                                    egui::RichText::new(format!("{:.0}%", kind.scale(config) * 100.0))
-                                        .size(9.5)
-                                        .strong()
-                                        .color(pal.text),
-                                );
-                                if ui
-                                    .add(
-                                        egui::Button::new(egui::RichText::new("+").size(10.0).color(pal.text))
-                                            .fill(cell_hi)
-                                            .stroke(Stroke::NONE)
-                                            .corner_radius(CornerRadius::same(6))
-                                            .min_size(Vec2::new(26.0, 20.0)),
-                                    )
-                                    .on_hover_cursor(CursorIcon::PointingHand)
-                                    .on_hover_text("Increase widget scale (+10%)")
-                                    .clicked()
-                                {
-                                    context_action = Some(WidgetContextAction::ScaleDelta(kind, 0.10));
-                                }
-                            });
-                        });
-                    });
-
-                    // Bento Row 2: [Color Source Cell] + [Widget Options Cell]
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = col_gap;
-                        let (c_card, _) = ui.allocate_exact_size(Vec2::new(half_w, 56.0), Sense::hover());
-                        ui.painter().rect_filled(c_card, CornerRadius::same(11), cell_bg);
-                        ui.scope_builder(egui::UiBuilder::new().max_rect(c_card.shrink(8.0)), |ui| {
-                            ui.spacing_mut().item_spacing.y = 4.0;
-                            ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new("COLOR SOURCE").size(7.8).strong().color(pal.muted));
-                                let dot_pos = Pos2::new(ui.available_rect_before_wrap().right() - 5.0, ui.available_rect_before_wrap().center().y);
-                                ui.painter().circle_filled(dot_pos, 3.5, pal.accent);
-                            });
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 3.0;
-                                let pill_w = ((half_w - 22.0) / 3.0).max(36.0);
-                                for (src, lbl, tip) in [
-                                    (WidgetColorSource::Settings, "App", "Use Settings accent & surface"),
-                                    (WidgetColorSource::Wallpaper, "Wall", "Match OS wallpaper color"),
-                                    (WidgetColorSource::MediaPlayer, "Song", "Match playing album color"),
-                                ] {
-                                    let on = config.widget_color_source == src;
-                                    if ui
-                                        .add(
-                                            egui::Button::new(
-                                                egui::RichText::new(lbl)
-                                                    .size(8.4)
-                                                    .color(if on { fg_chip } else { pal.muted }),
-                                            )
-                                            .fill(if on { pal.accent } else { cell_hi })
-                                            .stroke(Stroke::NONE)
-                                            .corner_radius(CornerRadius::same(6))
-                                            .min_size(Vec2::new(pill_w, 20.0)),
-                                        )
-                                        .on_hover_cursor(CursorIcon::PointingHand)
-                                        .on_hover_text(tip)
-                                        .clicked()
-                                    {
-                                        context_action = Some(WidgetContextAction::SetColorSource(src));
-                                    }
-                                }
-                            });
-                        });
-
-                        let (o_card, _) = ui.allocate_exact_size(Vec2::new(half_w, 56.0), Sense::hover());
-                        ui.painter().rect_filled(o_card, CornerRadius::same(11), cell_bg);
-                        ui.scope_builder(egui::UiBuilder::new().max_rect(o_card.shrink(8.0)), |ui| {
-                            ui.spacing_mut().item_spacing.y = 4.0;
-                            ui.label(egui::RichText::new("OPTIONS").size(7.8).strong().color(pal.muted));
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 3.0;
-                                match kind {
-                                    DesktopWidgetKind::Clock => {
-                                        let pill_w = ((half_w - 22.0) / 3.0).max(36.0);
-                                        for (lbl, active, act, tip) in [
-                                            (if config.clock_24h { "24h" } else { "12h" }, true, WidgetContextAction::ToggleClock24h, "Toggle 24-hour / 12-hour format"),
-                                            ("Date", config.desktop_clock_show_date, WidgetContextAction::ToggleClockDate, "Show/hide date line"),
-                                            ("Sec", config.desktop_clock_show_seconds, WidgetContextAction::ToggleClockSeconds, "Show/hide seconds"),
-                                        ] {
-                                            if ui
-                                                .add(
-                                                    egui::Button::new(egui::RichText::new(lbl).size(8.4).color(if active { fg_chip } else { pal.muted }))
-                                                        .fill(if active { pal.accent } else { cell_hi })
-                                                        .stroke(Stroke::NONE)
-                                                        .corner_radius(CornerRadius::same(6))
-                                                        .min_size(Vec2::new(pill_w, 20.0)),
-                                                )
-                                                .on_hover_cursor(CursorIcon::PointingHand)
-                                                .on_hover_text(tip)
-                                                .clicked()
-                                            {
-                                                context_action = Some(act);
-                                            }
-                                        }
-                                    }
-                                    DesktopWidgetKind::Lyric => {
-                                        let pill_w = ((half_w - 22.0) / 3.0).max(36.0);
-                                        let al = match config.widget_lyric_text_align {
-                                            WidgetTextAlign::Left => "L",
-                                            WidgetTextAlign::Center => "C",
-                                            WidgetTextAlign::Right => "R",
-                                        };
-                                        if ui
-                                            .add(
-                                                egui::Button::new(egui::RichText::new(format!("Al:{al}")).size(8.4).color(fg_chip))
-                                                    .fill(pal.accent)
-                                                    .stroke(Stroke::NONE)
-                                                    .corner_radius(CornerRadius::same(6))
-                                                    .min_size(Vec2::new(pill_w, 20.0)),
-                                            )
-                                            .on_hover_cursor(CursorIcon::PointingHand)
-                                            .on_hover_text("Cycle text alignment (Left / Center / Right)")
-                                            .clicked()
-                                        {
-                                            context_action = Some(WidgetContextAction::CycleLyricAlign);
-                                        }
-                                        for (lbl, active, act, tip) in [
-                                            ("Rom", config.romaji_lyrics, WidgetContextAction::ToggleLyricRomaji, "Toggle Romaji subtitle"),
-                                            ("Tr", config.translate_lyrics, WidgetContextAction::ToggleLyricTranslate, "Toggle translated subtitle"),
-                                        ] {
-                                            if ui
-                                                .add(
-                                                    egui::Button::new(egui::RichText::new(lbl).size(8.4).color(if active { fg_chip } else { pal.muted }))
-                                                        .fill(if active { pal.accent } else { cell_hi })
-                                                        .stroke(Stroke::NONE)
-                                                        .corner_radius(CornerRadius::same(6))
-                                                        .min_size(Vec2::new(pill_w, 20.0)),
-                                                )
-                                                .on_hover_cursor(CursorIcon::PointingHand)
-                                                .on_hover_text(tip)
-                                                .clicked()
-                                            {
-                                                context_action = Some(act);
-                                            }
-                                        }
-                                    }
-                                    DesktopWidgetKind::Calendar => {
-                                        let all_on = config.widget_calendar_show_all_dates;
+                            let draw_layout_card =
+                                |ui: &mut egui::Ui, cw: f32, act: &mut Option<WidgetContextAction>| {
+                                    let (l_card, _) = ui.allocate_exact_size(Vec2::new(cw, 54.0), Sense::hover());
+                                    ui.painter().rect_filled(l_card, CornerRadius::same(11), cell_bg);
+                                    ui.scope_builder(egui::UiBuilder::new().max_rect(l_card.shrink(8.0)), |ui| {
+                                        ui.spacing_mut().item_spacing.y = 4.0;
+                                        ui.label(egui::RichText::new("LAYOUT").size(7.8).strong().color(pal.muted));
+                                        let bw = (cw - 16.0).max(60.0);
                                         if ui
                                             .add(
                                                 egui::Button::new(
-                                                    egui::RichText::new(if all_on { "Adjacent Days: On" } else { "Month Only" })
-                                                        .size(8.6)
-                                                        .color(if all_on { fg_chip } else { pal.text }),
+                                                    egui::RichText::new(format!("{layout_lbl}  ↻"))
+                                                        .size(9.2)
+                                                        .strong()
+                                                        .color(pal.text),
                                                 )
-                                                .fill(if all_on { pal.accent } else { cell_hi })
+                                                .truncate()
+                                                .fill(cell_hi)
                                                 .stroke(Stroke::NONE)
-                                                .corner_radius(CornerRadius::same(6))
-                                                .min_size(Vec2::new(half_w - 16.0, 20.0)),
+                                                .corner_radius(CornerRadius::same(7))
+                                                .min_size(Vec2::new(bw, 22.0)),
                                             )
                                             .on_hover_cursor(CursorIcon::PointingHand)
-                                            .on_hover_text("Show or hide adjacent month day numbers")
+                                            .on_hover_text("Switch widget layout preset")
                                             .clicked()
                                         {
-                                            context_action = Some(WidgetContextAction::ToggleCalendarAllDates);
+                                            *act = Some(WidgetContextAction::CycleLayout(kind));
+                                        }
+                                    });
+                                };
+
+                            let draw_size_card =
+                                |ui: &mut egui::Ui, cw: f32, act: &mut Option<WidgetContextAction>| {
+                                    let (r_card, _) = ui.allocate_exact_size(Vec2::new(cw, 54.0), Sense::hover());
+                                    ui.painter().rect_filled(r_card, CornerRadius::same(11), cell_bg);
+                                    ui.scope_builder(egui::UiBuilder::new().max_rect(r_card.shrink(8.0)), |ui| {
+                                        ui.spacing_mut().item_spacing.y = 4.0;
+                                        ui.horizontal(|ui| {
+                                            ui.label(egui::RichText::new("SIZE").size(7.8).strong().color(pal.muted));
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                let bg_on = kind.show_background(config);
+                                                if ui
+                                                    .add(
+                                                        egui::Button::new(
+                                                            egui::RichText::new(if bg_on { "Bg" } else { "No Bg" })
+                                                                .size(7.8)
+                                                                .color(if bg_on { pal.accent } else { pal.muted }),
+                                                        )
+                                                        .fill(if bg_on { cell_hi } else { Color32::TRANSPARENT })
+                                                        .stroke(Stroke::NONE)
+                                                        .corner_radius(CornerRadius::same(5))
+                                                        .min_size(Vec2::new(32.0, 14.0)),
+                                                    )
+                                                    .on_hover_cursor(CursorIcon::PointingHand)
+                                                    .on_hover_text("Toggle card background")
+                                                    .clicked()
+                                                {
+                                                    *act = Some(WidgetContextAction::ToggleBackground(kind));
+                                                }
+                                            });
+                                        });
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 4.0;
+                                            let btn_w = (((cw - 16.0) - 44.0) * 0.5).clamp(22.0, 36.0);
+                                            if ui
+                                                .add(
+                                                    egui::Button::new(egui::RichText::new("−").size(10.0).color(pal.text))
+                                                        .fill(cell_hi)
+                                                        .stroke(Stroke::NONE)
+                                                        .corner_radius(CornerRadius::same(6))
+                                                        .min_size(Vec2::new(btn_w, 20.0)),
+                                                )
+                                                .on_hover_cursor(CursorIcon::PointingHand)
+                                                .on_hover_text("Decrease widget scale (-10%)")
+                                                .clicked()
+                                            {
+                                                *act = Some(WidgetContextAction::ScaleDelta(kind, -0.10));
+                                            }
+                                            ui.label(
+                                                egui::RichText::new(format!("{:.0}%", kind.scale(config) * 100.0))
+                                                    .size(9.3)
+                                                    .strong()
+                                                    .color(pal.text),
+                                            );
+                                            if ui
+                                                .add(
+                                                    egui::Button::new(egui::RichText::new("+").size(10.0).color(pal.text))
+                                                        .fill(cell_hi)
+                                                        .stroke(Stroke::NONE)
+                                                        .corner_radius(CornerRadius::same(6))
+                                                        .min_size(Vec2::new(btn_w, 20.0)),
+                                                )
+                                                .on_hover_cursor(CursorIcon::PointingHand)
+                                                .on_hover_text("Increase widget scale (+10%)")
+                                                .clicked()
+                                            {
+                                                *act = Some(WidgetContextAction::ScaleDelta(kind, 0.10));
+                                            }
+                                        });
+                                    });
+                                };
+
+                            let draw_color_card =
+                                |ui: &mut egui::Ui, cw: f32, act: &mut Option<WidgetContextAction>| {
+                                    let (c_card, _) = ui.allocate_exact_size(Vec2::new(cw, 56.0), Sense::hover());
+                                    ui.painter().rect_filled(c_card, CornerRadius::same(11), cell_bg);
+                                    ui.scope_builder(egui::UiBuilder::new().max_rect(c_card.shrink(8.0)), |ui| {
+                                        ui.spacing_mut().item_spacing.y = 4.0;
+                                        ui.horizontal(|ui| {
+                                            ui.label(egui::RichText::new("COLOR SOURCE").size(7.8).strong().color(pal.muted));
+                                            let dot_pos = Pos2::new(ui.available_rect_before_wrap().right() - 5.0, ui.available_rect_before_wrap().center().y);
+                                            ui.painter().circle_filled(dot_pos, 3.5, pal.accent);
+                                        });
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 3.0;
+                                            let pill_w = ((cw - 16.0 - 6.0) / 3.0).max(24.0);
+                                            for (src, lbl, tip) in [
+                                                (WidgetColorSource::Settings, "App", "Use Settings accent & surface"),
+                                                (WidgetColorSource::Wallpaper, "Wall", "Match OS wallpaper color"),
+                                                (WidgetColorSource::MediaPlayer, "Song", "Match playing album color"),
+                                            ] {
+                                                let on = config.widget_color_source == src;
+                                                if ui
+                                                    .add(
+                                                        egui::Button::new(
+                                                            egui::RichText::new(lbl)
+                                                                .size(8.4)
+                                                                .color(if on { fg_chip } else { pal.muted }),
+                                                        )
+                                                        .fill(if on { pal.accent } else { cell_hi })
+                                                        .stroke(Stroke::NONE)
+                                                        .corner_radius(CornerRadius::same(6))
+                                                        .min_size(Vec2::new(pill_w, 20.0)),
+                                                    )
+                                                    .on_hover_cursor(CursorIcon::PointingHand)
+                                                    .on_hover_text(tip)
+                                                    .clicked()
+                                                {
+                                                    *act = Some(WidgetContextAction::SetColorSource(src));
+                                                }
+                                            }
+                                        });
+                                    });
+                                };
+
+                            let draw_opts_card =
+                                |ui: &mut egui::Ui, cw: f32, act: &mut Option<WidgetContextAction>| {
+                                    let (o_card, _) = ui.allocate_exact_size(Vec2::new(cw, 56.0), Sense::hover());
+                                    ui.painter().rect_filled(o_card, CornerRadius::same(11), cell_bg);
+                                    ui.scope_builder(egui::UiBuilder::new().max_rect(o_card.shrink(8.0)), |ui| {
+                                        ui.spacing_mut().item_spacing.y = 4.0;
+                                        ui.label(egui::RichText::new("OPTIONS").size(7.8).strong().color(pal.muted));
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 3.0;
+                                            let pill_w = ((cw - 16.0 - 6.0) / 3.0).max(24.0);
+                                            match kind {
+                                                DesktopWidgetKind::Clock => {
+                                                    for (lbl, active, a, tip) in [
+                                                        (if config.clock_24h { "24h" } else { "12h" }, true, WidgetContextAction::ToggleClock24h, "Toggle 24-hour / 12-hour format"),
+                                                        ("Date", config.desktop_clock_show_date, WidgetContextAction::ToggleClockDate, "Show/hide date line"),
+                                                        ("Sec", config.desktop_clock_show_seconds, WidgetContextAction::ToggleClockSeconds, "Show/hide seconds"),
+                                                    ] {
+                                                        if ui
+                                                            .add(
+                                                                egui::Button::new(egui::RichText::new(lbl).size(8.4).color(if active { fg_chip } else { pal.muted }))
+                                                                    .fill(if active { pal.accent } else { cell_hi })
+                                                                    .stroke(Stroke::NONE)
+                                                                    .corner_radius(CornerRadius::same(6))
+                                                                    .min_size(Vec2::new(pill_w, 20.0)),
+                                                            )
+                                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                                            .on_hover_text(tip)
+                                                            .clicked()
+                                                        {
+                                                            *act = Some(a);
+                                                        }
+                                                    }
+                                                }
+                                                DesktopWidgetKind::Lyric => {
+                                                    let al = match config.widget_lyric_text_align {
+                                                        WidgetTextAlign::Left => "L",
+                                                        WidgetTextAlign::Center => "C",
+                                                        WidgetTextAlign::Right => "R",
+                                                    };
+                                                    if ui
+                                                        .add(
+                                                            egui::Button::new(egui::RichText::new(format!("Al:{al}")).size(8.2).color(fg_chip))
+                                                                .fill(pal.accent)
+                                                                .stroke(Stroke::NONE)
+                                                                .corner_radius(CornerRadius::same(6))
+                                                                .min_size(Vec2::new(pill_w, 20.0)),
+                                                        )
+                                                        .on_hover_cursor(CursorIcon::PointingHand)
+                                                        .on_hover_text("Cycle text alignment (Left / Center / Right)")
+                                                        .clicked()
+                                                    {
+                                                        *act = Some(WidgetContextAction::CycleLyricAlign);
+                                                    }
+                                                    for (lbl, active, a, tip) in [
+                                                        ("Rom", config.romaji_lyrics, WidgetContextAction::ToggleLyricRomaji, "Toggle Romaji subtitle"),
+                                                        ("Tr", config.translate_lyrics, WidgetContextAction::ToggleLyricTranslate, "Toggle translated subtitle"),
+                                                    ] {
+                                                        if ui
+                                                            .add(
+                                                                egui::Button::new(egui::RichText::new(lbl).size(8.4).color(if active { fg_chip } else { pal.muted }))
+                                                                    .fill(if active { pal.accent } else { cell_hi })
+                                                                    .stroke(Stroke::NONE)
+                                                                    .corner_radius(CornerRadius::same(6))
+                                                                    .min_size(Vec2::new(pill_w, 20.0)),
+                                                            )
+                                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                                            .on_hover_text(tip)
+                                                            .clicked()
+                                                        {
+                                                            *act = Some(a);
+                                                        }
+                                                    }
+                                                }
+                                                DesktopWidgetKind::Calendar => {
+                                                    let all_on = config.widget_calendar_show_all_dates;
+                                                    if ui
+                                                        .add(
+                                                            egui::Button::new(
+                                                                egui::RichText::new(if all_on { "Adjacent Days: On" } else { "Month Only" })
+                                                                    .size(8.4)
+                                                                    .color(if all_on { fg_chip } else { pal.text }),
+                                                            )
+                                                            .truncate()
+                                                            .fill(if all_on { pal.accent } else { cell_hi })
+                                                            .stroke(Stroke::NONE)
+                                                            .corner_radius(CornerRadius::same(6))
+                                                            .min_size(Vec2::new((cw - 16.0).max(60.0), 20.0)),
+                                                        )
+                                                        .on_hover_cursor(CursorIcon::PointingHand)
+                                                        .on_hover_text("Show or hide adjacent month day numbers")
+                                                        .clicked()
+                                                    {
+                                                        *act = Some(WidgetContextAction::ToggleCalendarAllDates);
+                                                    }
+                                                }
+                                                _ => {
+                                                    let blur_lbl = if config.widget_blur_enabled {
+                                                        "Blur Active"
+                                                    } else {
+                                                        "Solid Surface"
+                                                    };
+                                                    ui.label(egui::RichText::new(blur_lbl).size(8.8).color(pal.muted));
+                                                }
+                                            }
+                                        });
+                                    });
+                                };
+
+                            if stacked {
+                                draw_layout_card(ui, card_w, &mut context_action);
+                                draw_size_card(ui, card_w, &mut context_action);
+                                draw_color_card(ui, card_w, &mut context_action);
+                                draw_opts_card(ui, card_w, &mut context_action);
+                            } else {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = col_gap;
+                                    draw_layout_card(ui, card_w, &mut context_action);
+                                    draw_size_card(ui, card_w, &mut context_action);
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = col_gap;
+                                    draw_color_card(ui, card_w, &mut context_action);
+                                    draw_opts_card(ui, card_w, &mut context_action);
+                                });
+                            }
+
+                            // Bento Row 3: Active Widgets Bar (responsive proportional 5 chips)
+                            let (w_card, _) = ui.allocate_exact_size(Vec2::new(row_w, 52.0), Sense::hover());
+                            ui.painter().rect_filled(w_card, CornerRadius::same(11), cell_bg);
+                            ui.scope_builder(egui::UiBuilder::new().max_rect(w_card.shrink(8.0)), |ui| {
+                                ui.spacing_mut().item_spacing.y = 4.0;
+                                ui.label(egui::RichText::new("DESKTOP WIDGETS").size(7.8).strong().color(pal.muted));
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 3.0;
+                                    let chip_w = ((row_w - 16.0 - 12.0) / 5.0).max(26.0);
+                                    for (k, short, tip) in [
+                                        (DesktopWidgetKind::Clock, "Clock", "Show/hide Clock widget"),
+                                        (DesktopWidgetKind::Visualizer, "Vis", "Show/hide Audio Visualizer widget"),
+                                        (DesktopWidgetKind::Calendar, "Cal", "Show/hide Calendar widget"),
+                                        (DesktopWidgetKind::Controls, "Ctrl", "Show/hide System Controls widget"),
+                                        (DesktopWidgetKind::Lyric, "Lyric", "Show/hide Lyric widget"),
+                                    ] {
+                                        let on = k.is_enabled(config);
+                                        if ui
+                                            .add(
+                                                egui::Button::new(
+                                                    egui::RichText::new(short)
+                                                        .size(8.4)
+                                                        .color(if on { fg_chip } else { pal.muted }),
+                                                )
+                                                .fill(if on { pal.accent } else { cell_hi })
+                                                .stroke(Stroke::NONE)
+                                                .corner_radius(CornerRadius::same(6))
+                                                .min_size(Vec2::new(chip_w, 19.0)),
+                                            )
+                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                            .on_hover_text(tip)
+                                            .clicked()
+                                        {
+                                            context_action = Some(WidgetContextAction::ToggleWidget(k));
                                         }
                                     }
-                                    _ => {
-                                        let blur_lbl = if config.widget_blur_enabled {
-                                            "Blur Active"
-                                        } else {
-                                            "Solid Surface"
-                                        };
-                                        ui.label(egui::RichText::new(blur_lbl).size(8.8).color(pal.muted));
-                                    }
-                                }
+                                });
                             });
-                        });
-                    });
 
-                    // Bento Row 3: Active Widgets Bar (5 Bento chips)
-                    let (w_card, _) = ui.allocate_exact_size(Vec2::new(row_w, 52.0), Sense::hover());
-                    ui.painter().rect_filled(w_card, CornerRadius::same(11), cell_bg);
-                    ui.scope_builder(egui::UiBuilder::new().max_rect(w_card.shrink(8.0)), |ui| {
-                        ui.spacing_mut().item_spacing.y = 4.0;
-                        ui.label(egui::RichText::new("DESKTOP WIDGETS (TOGGLE ADD / HIDE)").size(7.8).strong().color(pal.muted));
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            let chip_w = ((row_w - 16.0 - 16.0) / 5.0).max(46.0);
-                            for (k, short, tip) in [
-                                (DesktopWidgetKind::Clock, "Clock", "Show/hide Clock widget"),
-                                (DesktopWidgetKind::Visualizer, "Visual", "Show/hide Audio Visualizer widget"),
-                                (DesktopWidgetKind::Calendar, "Cal", "Show/hide Calendar widget"),
-                                (DesktopWidgetKind::Controls, "Ctrl", "Show/hide System Controls widget"),
-                                (DesktopWidgetKind::Lyric, "Lyric", "Show/hide Lyric widget"),
-                            ] {
-                                let on = k.is_enabled(config);
+                            // Footer Action Split: [Lock Position] + [Remove Widget]
+                            let lock_lbl = if config.desktop_clock_locked {
+                                "Unlock Position"
+                            } else {
+                                "Lock Position"
+                            };
+                            let act_w = if stacked {
+                                row_w
+                            } else {
+                                ((row_w - col_gap) * 0.5).max(80.0)
+                            };
+                            let draw_footer = |ui: &mut egui::Ui, act: &mut Option<WidgetContextAction>, close: &mut bool| {
+                                if ui
+                                    .add(
+                                        egui::Button::new(egui::RichText::new(lock_lbl).size(9.2).strong().color(pal.text))
+                                            .fill(cell_bg)
+                                            .stroke(Stroke::NONE)
+                                            .corner_radius(CornerRadius::same(9))
+                                            .min_size(Vec2::new(act_w, 26.0)),
+                                    )
+                                    .on_hover_cursor(CursorIcon::PointingHand)
+                                    .on_hover_text("Toggle dragging lock across desktop widgets")
+                                    .clicked()
+                                {
+                                    *act = Some(WidgetContextAction::ToggleLock);
+                                    *close = true;
+                                }
                                 if ui
                                     .add(
                                         egui::Button::new(
-                                            egui::RichText::new(short)
-                                                .size(8.6)
-                                                .color(if on { fg_chip } else { pal.muted }),
+                                            egui::RichText::new("Remove Widget")
+                                                .size(9.2)
+                                                .strong()
+                                                .color(Color32::from_rgb(245, 108, 114)),
                                         )
-                                        .fill(if on { pal.accent } else { cell_hi })
+                                        .fill(Color32::from_rgba_unmultiplied(245, 108, 114, 24))
                                         .stroke(Stroke::NONE)
-                                        .corner_radius(CornerRadius::same(6))
-                                        .min_size(Vec2::new(chip_w, 19.0)),
+                                        .corner_radius(CornerRadius::same(9))
+                                        .min_size(Vec2::new(act_w, 26.0)),
                                     )
                                     .on_hover_cursor(CursorIcon::PointingHand)
-                                    .on_hover_text(tip)
+                                    .on_hover_text("Hide this widget from the desktop")
                                     .clicked()
                                 {
-                                    context_action = Some(WidgetContextAction::ToggleWidget(k));
+                                    *act = Some(WidgetContextAction::RemoveWidget(kind));
+                                    *close = true;
                                 }
+                            };
+                            if stacked {
+                                draw_footer(ui, &mut context_action, &mut close_menu);
+                            } else {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = col_gap;
+                                    draw_footer(ui, &mut context_action, &mut close_menu);
+                                });
                             }
                         });
-                    });
-
-                    // Footer Action Split: [Lock Position] + [Remove Widget]
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = col_gap;
-                        let lock_lbl = if config.desktop_clock_locked {
-                            "Unlock Position"
-                        } else {
-                            "Lock Position"
-                        };
-                        if ui
-                            .add(
-                                egui::Button::new(egui::RichText::new(lock_lbl).size(9.4).strong().color(pal.text))
-                                    .fill(cell_bg)
-                                    .stroke(Stroke::NONE)
-                                    .corner_radius(CornerRadius::same(9))
-                                    .min_size(Vec2::new(half_w, 26.0)),
-                            )
-                            .on_hover_cursor(CursorIcon::PointingHand)
-                            .on_hover_text("Toggle dragging lock across desktop widgets")
-                            .clicked()
-                        {
-                            context_action = Some(WidgetContextAction::ToggleLock);
-                            close_menu = true;
-                        }
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    egui::RichText::new("Remove Widget")
-                                        .size(9.4)
-                                        .strong()
-                                        .color(Color32::from_rgb(245, 108, 114)),
-                                )
-                                .fill(Color32::from_rgba_unmultiplied(245, 108, 114, 24))
-                                .stroke(Stroke::NONE)
-                                .corner_radius(CornerRadius::same(9))
-                                .min_size(Vec2::new(half_w, 26.0)),
-                            )
-                            .on_hover_cursor(CursorIcon::PointingHand)
-                            .on_hover_text("Hide this widget from the desktop")
-                            .clicked()
-                        {
-                            context_action = Some(WidgetContextAction::RemoveWidget(kind));
-                            close_menu = true;
-                        }
-                    });
                 });
             });
 
@@ -3469,21 +3531,43 @@ fn render_lyric_widget(
                 let active_pos = prog * n;
                 let active_idx = (active_pos.floor() as usize).min(words.len() - 1);
                 let word_t = (active_pos - active_idx as f32).clamp(0.0, 1.0);
-                // Pop-in curve: overshoot to 1.20x at t=0.25, settle to 1.04x
-                let pop_scale = if !media.playing {
-                    1.0
-                } else if word_t < 0.28 {
-                    let u = word_t / 0.28;
-                    0.82 + 0.38 * (1.0 - (1.0 - u).powi(2))
+                let reduced = config.reduced_motion;
+                if media.playing && !reduced {
+                    ui.ctx().request_repaint_after(Duration::from_millis(16));
+                }
+                // Explosive elastic overshoot pop curve ("lebih menggelegar"):
+                // burst 0.58x -> 1.44x peak -> 0.95x rebound -> 1.08x settle.
+                let (pop_scale, bounce_y, impact_glow) = if !media.playing || reduced {
+                    (1.0, 0.0, 0.0)
+                } else if word_t < 0.20 {
+                    let u = word_t / 0.20;
+                    let ease = 1.0 - (1.0 - u).powi(3);
+                    (0.58 + 0.86 * ease, -7.5 * s * ease, ease)
+                } else if word_t < 0.44 {
+                    let u = (word_t - 0.20) / 0.24;
+                    let ease = u * u * (3.0 - 2.0 * u);
+                    (1.44 - 0.49 * ease, -7.5 * s * (1.0 - ease) + 1.8 * s * ease, 1.0 - 0.35 * ease)
                 } else {
-                    let u = (word_t - 0.28) / 0.72;
-                    1.20 - 0.16 * (u * u * (3.0 - 2.0 * u))
+                    let u = (word_t - 0.44) / 0.56;
+                    let ease = 1.0 - (1.0 - u).powi(2);
+                    (0.95 + 0.13 * ease, 1.8 * s * (1.0 - ease), (0.65 * (1.0 - ease)).max(0.0))
                 };
+                let lerp_u8 = |a: u8, b: u8, t: f32| -> u8 {
+                    (f32::from(a) + (f32::from(b) - f32::from(a)) * t.clamp(0.0, 1.0))
+                        .round()
+                        .clamp(0.0, 255.0) as u8
+                };
+                let flash_core = if pal.is_light { pal.text } else { Color32::WHITE };
+                let active_color = Color32::from_rgb(
+                    lerp_u8(accent.r(), flash_core.r(), impact_glow * 0.72),
+                    lerp_u8(accent.g(), flash_core.g(), impact_glow * 0.72),
+                    lerp_u8(accent.b(), flash_core.b(), impact_glow * 0.72),
+                );
 
                 // Lay out revealed words cleanly aligned (Left / Center / Right) with word-wrapping
-                let space_w = 5.5 * s;
-                let max_line_w = (inner.width() - 8.0 * s).max(120.0);
-                let mut rows: Vec<Vec<(usize, egui::Galley, bool)>> = vec![Vec::new()];
+                let space_w = 6.0 * s;
+                let max_line_w = (inner.width() - 10.0 * s).max(120.0);
+                let mut rows: Vec<Vec<(egui::Galley, bool, f32)>> = vec![Vec::new()];
                 let mut cur_row_w = 0.0_f32;
                 for (wi, word) in words.iter().enumerate() {
                     if media.playing && wi > active_idx {
@@ -3491,14 +3575,14 @@ fn render_lyric_widget(
                     }
                     let is_active = wi == active_idx && media.playing;
                     let f_sz = if is_active {
-                        14.5 * s * pop_scale
+                        15.0 * s * pop_scale
                     } else {
                         12.5 * s
                     };
                     let col = if is_active {
-                        accent
+                        active_color
                     } else {
-                        Color32::from_rgba_unmultiplied(pal.text.r(), pal.text.g(), pal.text.b(), 220)
+                        Color32::from_rgba_unmultiplied(pal.text.r(), pal.text.g(), pal.text.b(), 218)
                     };
                     let g = p.layout_no_wrap(
                         (*word).to_owned(),
@@ -3514,16 +3598,17 @@ fn render_lyric_widget(
                         cur_row_w += space_w;
                     }
                     cur_row_w += gw;
+                    let y_shift = if is_active { bounce_y } else { 0.0 };
                     if let Some(last) = rows.last_mut() {
-                        last.push((wi, std::sync::Arc::unwrap_or_clone(g), is_active));
+                        last.push((std::sync::Arc::unwrap_or_clone(g), is_active, y_shift));
                     }
                 }
 
-                let row_h = 20.0 * s;
+                let row_h = 22.0 * s;
                 let total_h = (rows.len() as f32) * row_h;
                 let start_y = cy - total_h * 0.5 + row_h * 0.5;
                 for (ri, row) in rows.into_iter().enumerate() {
-                    let row_w: f32 = row.iter().map(|(_, g, _)| g.size().x).sum::<f32>()
+                    let row_w: f32 = row.iter().map(|(g, _, _)| g.size().x).sum::<f32>()
                         + (row.len().saturating_sub(1) as f32) * space_w;
                     let mut wx = match text_align {
                         WidgetTextAlign::Left => inner.left(),
@@ -3531,12 +3616,90 @@ fn render_lyric_widget(
                         WidgetTextAlign::Right => inner.right() - row_w,
                     };
                     let wy = start_y + (ri as f32) * row_h;
-                    for (_, g, _) in row {
+                    for (g, is_active, y_shift) in row {
                         let gw = g.size().x;
-                        let origin = Pos2::new(wx - g.rect.left(), wy - g.rect.center().y);
+                        let gh = g.size().y;
+                        let word_center = Pos2::new(wx + gw * 0.5, wy + y_shift);
+                        if is_active && !reduced {
+                            // Expanding radiant halo + shockwave ring behind the popped word
+                            let burst_t = (word_t / 0.72).clamp(0.0, 1.0);
+                            let ring_fade = (1.0 - burst_t).powi(2);
+                            if ring_fade > 0.01 {
+                                let glow_rect = Rect::from_center_size(
+                                    word_center,
+                                    Vec2::new(gw + (14.0 + 18.0 * burst_t) * s, gh + (6.0 + 10.0 * burst_t) * s),
+                                );
+                                p.rect_filled(
+                                    glow_rect,
+                                    CornerRadius::same(10),
+                                    Color32::from_rgba_unmultiplied(
+                                        accent.r(),
+                                        accent.g(),
+                                        accent.b(),
+                                        (58.0 * ring_fade).round() as u8,
+                                    ),
+                                );
+                                p.rect_stroke(
+                                    glow_rect.expand(3.5 * burst_t * s),
+                                    CornerRadius::same(12),
+                                    Stroke::new(
+                                        (2.2 * ring_fade).max(0.5),
+                                        Color32::from_rgba_unmultiplied(
+                                            accent.r(),
+                                            accent.g(),
+                                            accent.b(),
+                                            (180.0 * ring_fade).round() as u8,
+                                        ),
+                                    ),
+                                    egui::StrokeKind::Outside,
+                                );
+                            }
+                            // Micro burst sparks radiating out at impact
+                            let spark_t = (word_t / 0.56).clamp(0.0, 1.0);
+                            let spark_a = ((1.0 - spark_t).powi(2) * 230.0).round() as u8;
+                            if spark_a > 6 {
+                                let sp_col = Color32::from_rgba_unmultiplied(
+                                    active_color.r(),
+                                    active_color.g(),
+                                    active_color.b(),
+                                    spark_a,
+                                );
+                                let rx = gw * 0.5 + (5.0 + 16.0 * spark_t) * s;
+                                let ry = gh * 0.45 + (3.0 + 11.0 * spark_t) * s;
+                                for (dx, dy) in [(-1.0_f32, -0.8_f32), (1.0, -0.8), (-0.95, 0.75), (0.95, 0.75)] {
+                                    let pos = word_center + Vec2::new(dx * rx, dy * ry);
+                                    p.circle_filled(pos, (2.6 * (1.0 - spark_t * 0.55) * s).max(1.0), sp_col);
+                                }
+                            }
+                            // Expanding kinetic underline flash
+                            let bar_half = (gw * 0.54) * (0.35 + 0.65 * (word_t / 0.28).min(1.0));
+                            let bar_y = word_center.y + gh * 0.5 + 1.5 * s;
+                            p.line_segment(
+                                [Pos2::new(word_center.x - bar_half, bar_y), Pos2::new(word_center.x + bar_half, bar_y)],
+                                Stroke::new(
+                                    (2.8 * (0.45 + 0.55 * impact_glow) * s).max(1.0),
+                                    Color32::from_rgba_unmultiplied(
+                                        accent.r(),
+                                        accent.g(),
+                                        accent.b(),
+                                        (165.0 + 85.0 * impact_glow).round().clamp(0.0, 255.0) as u8,
+                                    ),
+                                ),
+                            );
+                        }
+                        let origin = Pos2::new(wx - g.rect.left(), (wy + y_shift) - g.rect.center().y);
+                        let g_arc = std::sync::Arc::new(g);
+                        if is_active {
+                            // Subtle depth shadow behind popped word for strong contrast on every theme
+                            p.galley(
+                                origin + Vec2::new(0.0, 2.2 * s),
+                                g_arc.clone(),
+                                Color32::from_rgba_unmultiplied(0, 0, 0, if pal.is_light { 54 } else { 150 }),
+                            );
+                        }
                         p.galley(
                             origin,
-                            std::sync::Arc::new(g),
+                            g_arc,
                             Color32::TRANSPARENT,
                         );
                         wx += gw + space_w;

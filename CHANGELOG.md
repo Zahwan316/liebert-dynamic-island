@@ -5,6 +5,21 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.6.4] - 2026-12-20
+
+### Added
+- **16 Asset Themes + `Liebert` Legacy Collection (`src/config.rs`, `src/ui/settings.rs`, `assets/theme/*/RULES.md`):** Extracted all 16 theme palettes from `assets/theme/` (`Minimalism Dark`, `Minimalism`, `Flat`, `Glassmorphism`, `Claymorphism`, `Neo Brutalism`, `Neumorphism`, `Cozy`, `Anime`, `Cyberpunk 2077 (Asset)`, `macOS Style`, `Windows 11 Fluent`, `Google Material 3`, `Hyprland Caelestia`, `Hyprland end-4`, `Hyprland Noctalia`), set **`Minimalism Dark`** as the new default theme, grouped all 49 prior built-in presets under the **`Liebert`** collection (`ThemeCollection`), and automatically synchronized `widget_theme` and `dock_theme` (`Auto`) with every selected preset.
+- **Better Lyrics, Unison, BiniLyrics (`lrc.red`) & QQMusic Lyric Sources with Auto-Fallback (`src/config.rs`, `src/lyrics.rs`, `src/daemon.rs`, `src/ui/mod.rs`, `src/ui/settings.rs`):** Added `LyricSource` (`Auto`, `BetterLyrics`, `Unison`, `BiniLyrics`, `LrcLib`, `QQMusic`) with a pure-Rust TTML parser (word-level `<span begin="...">` timings & XML entity decoding), pure-Rust base64 decoder for QQMusic LRC, and automatic cross-source fallback on failure across Windows and Linux.
+- **Theme Rules (`assets/theme/RULES.md`, `assets/theme/*/RULES.md`):** Added `RULES.md` to the `assets/theme/` root and all 7 UI categories including the standing rule that every button/control must function properly on Windows and Linux.
+
+### Changed
+- **Explosive Word-by-Word Pop Lyric Animation (`src/ui/desktop_clock.rs`):** Upgraded `WidgetLyricLayout::WordByWordPop` with an elastic `0.58x -> 1.44x -> 0.95x -> 1.08x` overshoot curve, vertical bounce kick, radiant glow & expanding shockwave border, micro-burst impact sparks, expanding kinetic underline flash, white-hot/ink impact color blend, subtle depth shadow, `16 ms` active frame scheduling, and `reduced_motion` support on Windows and Linux.
+- **Settings `NEW` Badge Lifecycle (`src/ui/settings.rs`):** Cleared the `v0.6.3` `NEW` badge from `Dock color source` per `AGENTS.md §9` and added `NEW` badges to the grouped **`Preset`** selector and **`Lyric source`** selector.
+- **Lyric Cache RAM Tightening (`src/lyrics.rs`):** Reduced `MAX_RAW_LYRICS_CACHE` and `MAX_ENRICHED_LYRICS_CACHE` from `8` to `6` and called `shrink_to_fit()` on TTML-parsed word vectors/text strings.
+
+### Fixed
+- **Responsive Widget & Dock Right-Click Context Menus (`src/ui/desktop_clock.rs`, `src/ui/dock.rs`):** Fixed clipping and overflow on right-click context menus across all desktop widgets (adaptive 2-column Bento vs 1-column stacked layout below `256 px`, proportional chip/button widths, `ScrollArea::vertical()`, theme-matched surface colors, luminance-aware chip text contrast, expanded `estimate_single_widget_size` room) and added viewport clamping + `ScrollArea::vertical()` + `Escape` handling to Dock and All Applications context menus on Windows and Linux.
+
 ## [0.6.3] - 2026-12-13
 
 ### Added

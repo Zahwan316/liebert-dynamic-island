@@ -1966,47 +1966,83 @@ fn render_display_tab(
             );
         });
 
-        let active_mode = config.theme_mode;
         let current_preset = config.matching_preset();
-        let selected_label = current_preset.map_or("Custom", |p| p.name);
+        let selected_label = current_preset.map_or_else(
+            || "Custom".to_owned(),
+            |p| {
+                if p.collection == crate::config::ThemeCollection::Liebert {
+                    format!("Liebert · {}", p.name)
+                } else {
+                    p.name.to_owned()
+                }
+            },
+        );
         let selected_accent = current_preset.map_or(config.accent_color, |p| p.accent_color);
         let sel_sw = pal.readable_accent(selected_accent);
-        setting_row(ui, "Preset", None, |ui| {
-            let mut clicked_preset: Option<&'static str> = None;
-            egui::ComboBox::from_id_salt("theme_preset_select")
-                .width(196.0)
-                .selected_text(RichText::new(selected_label).color(sel_sw))
-                .show_ui(ui, |ui| {
-                    for preset in crate::config::THEME_PRESETS
-                        .iter()
-                        .filter(|p| p.mode == active_mode)
-                    {
-                        let is_sel = current_preset.is_some_and(|p| p.id == preset.id);
-                        let sw = Color32::from_rgb(
-                            preset.accent_color[0],
-                            preset.accent_color[1],
-                            preset.accent_color[2],
-                        );
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = SP_2;
-                            let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
-                            ui.painter().circle_filled(r.center(), 4.5, sw);
-                            let label = if is_sel {
-                                RichText::new(preset.name).strong().color(pal.text_strong)
-                            } else {
-                                RichText::new(preset.name).color(pal.text)
-                            };
-                            if ui.selectable_label(is_sel, label).clicked() {
-                                clicked_preset = Some(preset.id);
+        setting_row_new(
+            ui,
+            "Preset",
+            Some("16 Asset Themes (default: Minimalism Dark) + Liebert legacy collection; auto-syncs widgets & dock"),
+            accent,
+            |ui| {
+                let mut clicked_preset: Option<&'static str> = None;
+                egui::ComboBox::from_id_salt("theme_preset_select")
+                    .width(210.0)
+                    .selected_text(RichText::new(selected_label).color(sel_sw))
+                    .show_ui(ui, |ui| {
+                        for col in [
+                            crate::config::ThemeCollection::Assets,
+                            crate::config::ThemeCollection::Liebert,
+                        ] {
+                            ui.add_space(SP_1);
+                            ui.label(
+                                RichText::new(col.label().to_uppercase())
+                                    .size(9.5)
+                                    .strong()
+                                    .color(pal.muted),
+                            );
+                            for preset in crate::config::THEME_PRESETS
+                                .iter()
+                                .filter(|p| p.collection == col)
+                            {
+                                let is_sel = current_preset.is_some_and(|p| p.id == preset.id);
+                                let sw = Color32::from_rgb(
+                                    preset.accent_color[0],
+                                    preset.accent_color[1],
+                                    preset.accent_color[2],
+                                );
+                                let mode_tag = if preset.mode == ThemeMode::Light {
+                                    "Light"
+                                } else {
+                                    "Dark"
+                                };
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = SP_2;
+                                    let (r, _) =
+                                        ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                                    ui.painter().circle_filled(r.center(), 4.5, sw);
+                                    let display = format!("{} · {mode_tag}", preset.name);
+                                    let label = if is_sel {
+                                        RichText::new(display).strong().color(pal.text_strong)
+                                    } else {
+                                        RichText::new(display).color(pal.text)
+                                    };
+                                    if ui.selectable_label(is_sel, label).clicked() {
+                                        clicked_preset = Some(preset.id);
+                                    }
+                                });
                             }
-                        });
-                    }
-                });
-            if let Some(id) = clicked_preset {
-                config.apply_preset(id);
-                changed = true;
-            }
-        });
+                            if col == crate::config::ThemeCollection::Assets {
+                                ui.separator();
+                            }
+                        }
+                    });
+                if let Some(id) = clicked_preset {
+                    config.apply_preset(id);
+                    changed = true;
+                }
+            },
+        );
 
         setting_row(ui, "Palette overrides", None, |ui| {
             // Inside right_to_left: emit rightmost group first so screen reads BG [x] Accent [x] Text [x].
@@ -3010,11 +3046,10 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                     margin_lbl,
                     Some("Distance from screen edge (Y for Bottom, X for Left/Right)"),
                 );
-                setting_row_new(
+                setting_row(
                     ui,
                     "Dock color source",
                     Some("Tint the dock & popups from Settings, Desktop Wallpaper, or Media Player"),
-                    accent,
                     |ui| {
                         egui::ComboBox::from_id_salt("dock_color_source")
                             .width(control_w)
@@ -4157,6 +4192,27 @@ fn render_lyrics_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
 
         ui.add_space(SP_3);
         settings_section(ui, "Translation & timing", None, |ui| {
+            setting_row_new(
+                ui,
+                "Lyric source",
+                Some("Preferred provider; automatically falls back to other sources if fetching fails"),
+                accent,
+                |ui| {
+                    egui::ComboBox::from_id_salt("lyric_source")
+                        .width(190.0)
+                        .selected_text(config.lyric_source.label())
+                        .show_ui(ui, |ui| {
+                            for src in crate::config::LyricSource::ALL {
+                                if ui
+                                    .selectable_value(&mut config.lyric_source, src, src.label())
+                                    .changed()
+                                {
+                                    changed = true;
+                                }
+                            }
+                        });
+                },
+            );
             changed |= setting_toggle_row(
                 ui,
                 &mut config.romaji_lyrics,

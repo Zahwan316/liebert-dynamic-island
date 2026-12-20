@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    body { font-family: 'Poppins', sans-serif; margin: 0; background: transparent; }
+    .material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 20; font-size: 18px; line-height: 1; }
+  </style>
+</head>
+<body>
+  <div class="w-[760px] flex flex-col gap-3">
+    <!-- Top Row: Window Preview Popover (Anchored above Discord in Left Dock) -->
+    <div class="pl-[44px]">
+      <div class="w-[256px] bg-[#161618] text-[#F5F5F7] border border-[#2E2E32] rounded-[18px] p-3 flex flex-col gap-2.5 shadow-[0_18px_40px_rgba(0,0,0,0.55)]">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[12px] font-medium truncate">(29286) Discord | @sKyL</span>
+          <div class="flex items-center gap-1 shrink-0 text-[#98989D]">
+            <button type="button" aria-label="Minimize window" class="w-5 h-5 rounded-full flex items-center justify-center hover:bg-[#2C2C30] hover:text-white transition-colors">
+              <span class="material-symbols-outlined text-[14px]">minimize</span>
+            </button>
+            <button type="button" aria-label="Windowed mode" class="w-5 h-5 rounded-full flex items-center justify-center hover:bg-[#2C2C30] hover:text-white transition-colors">
+              <span class="material-symbols-outlined text-[13px]">crop_square</span>
+            </button>
+            <button type="button" aria-label="Close window" class="w-5 h-5 rounded-full flex items-center justify-center hover:bg-[#FF453A]/20 hover:text-[#FF453A] transition-colors">
+              <span class="material-symbols-outlined text-[14px]">close</span>
+            </button>
+          </div>
+        </div>
+        <div class="h-[88px] rounded-xl border border-[#2E2E32] bg-[#1F1F23] flex flex-col items-center justify-center gap-1.5">
+          <span class="material-symbols-outlined text-[#0A84FF] text-[22px]">forum</span>
+          <span class="text-[11px] text-[#98989D]">Click to Restore</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom Row: Dock on Left + Utility Capsule on Right (Equal 64px Height) -->
+    <div class="w-full flex items-center justify-between gap-4">
+      <!-- Left: Pure macOS App Dock + Minimized Window Thumbnail -->
+      <div class="h-[64px] bg-[#161618]/95 text-[#F5F5F7] border border-[#2E2E32] rounded-[24px] px-3 flex items-center gap-2 shadow-[0_20px_44px_rgba(0,0,0,0.6)] shrink-0">
+        <div class="flex flex-col items-center gap-1 pt-0.5">
+          <div class="w-[40px] h-[40px] rounded-[12px] bg-gradient-to-b from-[#2C2C32] to-[#1E1E22] border border-[#3A3A40] flex items-center justify-center text-white">
+            <span class="material-symbols-outlined text-[20px]">apps</span>
+          </div>
+          <span class="w-1 h-1 rounded-full bg-white"></span>
+        </div>
+        <div class="flex flex-col items-center gap-1 pt-0.5">
+          <!-- Slight magnification lift on hovered/active Discord -->
+          <div class="w-[44px] h-[44px] -mt-1 rounded-[13px] bg-gradient-to-b from-[#1F3A5F] to-[#162740] border border-[#0A84FF]/50 flex items-center justify-center text-[#0A84FF] shadow-[0_8px_16px_rgba(10,132,255,0.22)]">
+            <span class="material-symbols-outlined text-[21px]">forum</span>
+          </div>
+          <span class="w-1 h-1 rounded-full bg-[#0A84FF]"></span>
+        </div>
+        <div class="flex flex-col items-center gap-1 pt-0.5">
+          <div class="w-[40px] h-[40px] rounded-[12px] bg-gradient-to-b from-[#2C2C32] to-[#1E1E22] border border-[#3A3A40] flex items-center justify-center text-[#E5E5EA]">
+            <span class="material-symbols-outlined text-[20px]">public</span>
+          </div>
+          <span class="w-1 h-1 rounded-full bg-transparent"></span>
+        </div>
+        <div class="flex flex-col items-center gap-1 pt-0.5">
+          <div class="w-[40px] h-[40px] rounded-[12px] bg-gradient-to-b from-[#2C2C32] to-[#1E1E22] border border-[#3A3A40] flex items-center justify-center text-[#E5E5EA]">
+            <span class="material-symbols-outlined text-[20px]">terminal</span>
+          </div>
+          <span class="w-1 h-1 rounded-full bg-transparent"></span>
+        </div>
+
+        <div class="h-8 w-px bg-[#2E2E32] mx-0.5"></div>
+
+        <!-- Minimized Window Genie Thumbnail + Show Desktop -->
+        <div class="flex flex-col items-center gap-1 pt-0.5">
+          <div class="w-[42px] h-[40px] rounded-[11px] bg-[#1F1F23] border border-[#3A3A40] flex flex-col items-center justify-center gap-0.5 text-[#98989D]">
+            <span class="material-symbols-outlined text-[15px] text-[#0A84FF]">forum</span>
+            <span class="text-[8px] tracking-tight">Discord</span>
+          </div>
+          <span class="w-1 h-1 rounded-full bg-transparent"></span>
+        </div>
+
+        <div class="flex flex-col items-center gap-1 pt-0.5">
+          <button type="button" aria-label="Show desktop" title="Show desktop" class="w-[40px] h-[40px] rounded-[12px] bg-[#1F1F23] border border-[#2E2E32] hover:bg-[#2C2C32] flex items-center justify-center text-[#E5E5EA] transition-colors">
+            <span class="material-symbols-outlined text-[19px]">desktop_windows</span>
+          </button>
+          <span class="w-1 h-1 rounded-full bg-transparent"></span>
+        </div>
+      </div>
+
+      <!-- Right: Utility & Now Playing Capsule (Equal 64px Height) -->
+      <div class="h-[64px] bg-[#161618]/95 text-[#F5F5F7] border border-[#2E2E32] rounded-full px-4 flex items-center gap-3 shadow-[0_20px_44px_rgba(0,0,0,0.55)] shrink-0">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-full bg-[#0A84FF]/20 border border-[#0A84FF]/40 flex items-center justify-center text-[#0A84FF] shrink-0">
+            <span class="material-symbols-outlined text-[18px]">album</span>
+          </div>
+          <div class="flex flex-col gap-1.5 min-w-[104px]">
+            <div class="flex items-baseline justify-between gap-2 leading-none">
+              <span class="text-[12px] font-semibold">Zoltraak</span>
+              <span class="text-[9.5px] text-[#98989D] tabular-nums">01:42</span>
+            </div>
+            <div class="w-full h-1 rounded-full bg-[#2E2E32] overflow-hidden">
+              <div class="h-full w-[58%] rounded-full bg-[#0A84FF]"></div>
+            </div>
+          </div>
+        </div>
+        <div class="flex items-center gap-1 text-[#98989D]">
+          <span class="material-symbols-outlined text-[17px]">skip_previous</span>
+          <div class="w-8 h-8 rounded-full bg-[#0A84FF] text-[#FFFFFF] flex items-center justify-center">
+            <span class="material-symbols-outlined text-[16px]" style="font-variation-settings:'FILL' 1,'wght' 500">pause</span>
+          </div>
+          <span class="material-symbols-outlined text-[17px]">skip_next</span>
+        </div>
+        <div class="h-6 w-px bg-[#2E2E32]"></div>
+        <div class="flex items-center gap-1.5 text-[#98989D]">
+          <span class="material-symbols-outlined text-[17px]">wifi</span>
+          <span class="material-symbols-outlined text-[17px]">volume_up</span>
+        </div>
+        <span style="font-family:'JetBrains Mono',monospace" class="text-[11.5px] font-medium tabular-nums">00:16</span>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

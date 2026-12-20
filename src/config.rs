@@ -141,8 +141,8 @@ impl DesktopClockLayout {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum WidgetTheme {
     #[default]
-    FrostedGlass,
     Auto,
+    FrostedGlass,
     ObsidianMatte,
     PorcelainLight,
     MidnightIndigo,
@@ -155,8 +155,8 @@ pub enum WidgetTheme {
 
 impl WidgetTheme {
     pub const ALL: [Self; 10] = [
-        Self::FrostedGlass,
         Self::Auto,
+        Self::FrostedGlass,
         Self::ObsidianMatte,
         Self::PorcelainLight,
         Self::MidnightIndigo,
@@ -306,10 +306,10 @@ impl WidgetControlsLayout {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum DockTheme {
     #[default]
+    Auto,
     MacOSGlass,
     Modernize,
     NotchPill,
-    Auto,
     MacOSSonoma,
     MinimalMatte,
     ObsidianSmoke,
@@ -322,10 +322,10 @@ pub enum DockTheme {
 
 impl DockTheme {
     pub const ALL: [Self; 12] = [
+        Self::Auto,
         Self::MacOSGlass,
         Self::Modernize,
         Self::NotchPill,
-        Self::Auto,
         Self::MacOSSonoma,
         Self::MinimalMatte,
         Self::ObsidianSmoke,
@@ -1077,6 +1077,7 @@ pub struct Config {
     pub karaoke_lyric_mode: KaraokeLyricMode,
     pub karaoke_animation: KaraokeAnimation,
     pub lyric_line_transition: LyricLineTransition,
+    pub lyric_source: LyricSource,
     pub romaji_lyrics: bool,
     pub translate_lyrics: bool,
     pub lyric_translate_lang: String,
@@ -1164,7 +1165,7 @@ impl Default for Config {
             desktop_clock_custom_text: String::new(),
             desktop_clock_custom_font: String::new(),
             desktop_clock_custom_color: [190, 204, 230],
-            widget_theme: WidgetTheme::FrostedGlass,
+            widget_theme: WidgetTheme::Auto,
             widget_remove_border: false,
             widget_blur_enabled: true,
             widget_blur_strength: 0.75,
@@ -1214,7 +1215,7 @@ impl Default for Config {
             dock_auto_hide_delay_ms: 400,
             dock_icon_size: 36.0,
             dock_corner_radius: 20.0,
-            dock_theme: DockTheme::MacOSGlass,
+            dock_theme: DockTheme::Auto,
             dock_layout_style: DockLayoutStyle::MacOsFloating,
             dock_color_mode: DockColorMode::Auto,
             dock_blur_enabled: true,
@@ -1236,12 +1237,12 @@ impl Default for Config {
             clock_timezone: "Local".to_owned(),
             clock_24h: true,
             clock_show_seconds: false,
-            bg_color: [16, 16, 20, 240],
+            bg_color: [20, 20, 22, 244],
             custom_card_bg_enabled: false,
-            custom_card_bg_color: [26, 28, 36, 224],
+            custom_card_bg_color: [30, 30, 34, 232],
             background_material: BackgroundMaterial::Solid,
-            accent_color: [110, 195, 255],
-            text_color: [245, 245, 248],
+            accent_color: [250, 250, 250],
+            text_color: [250, 250, 250],
             theme_mode: ThemeMode::Dark,
             custom_themes: Vec::new(),
             border_alpha: 36,
@@ -1277,6 +1278,7 @@ impl Default for Config {
             karaoke_lyric_mode: KaraokeLyricMode::Original,
             karaoke_animation: KaraokeAnimation::Classic,
             lyric_line_transition: LyricLineTransition::SlideUp,
+            lyric_source: LyricSource::Auto,
             romaji_lyrics: true,
             translate_lyrics: true,
             lyric_translate_lang: "id".to_owned(),
@@ -1465,10 +1467,101 @@ impl LyricLineTransition {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash, Default)]
+pub enum LyricSource {
+    #[default]
+    Auto,
+    BetterLyrics,
+    Unison,
+    BiniLyrics,
+    LrcLib,
+    QQMusic,
+}
+
+impl LyricSource {
+    pub const ALL: [Self; 6] = [
+        Self::Auto,
+        Self::BetterLyrics,
+        Self::Unison,
+        Self::BiniLyrics,
+        Self::LrcLib,
+        Self::QQMusic,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto (Word-Sync First)",
+            Self::BetterLyrics => "Better Lyrics",
+            Self::Unison => "Unison",
+            Self::BiniLyrics => "BiniLyrics (lrc.red)",
+            Self::LrcLib => "LRCLIB",
+            Self::QQMusic => "QQMusic",
+        }
+    }
+
+    /// Ordered provider fallback chain: tries the selected source first, then automatically
+    /// falls back across every remaining provider (Windows & Linux).
+    pub fn fallback_chain(self) -> [Self; 5] {
+        match self {
+            Self::Auto | Self::BetterLyrics => [
+                Self::BetterLyrics,
+                Self::BiniLyrics,
+                Self::Unison,
+                Self::LrcLib,
+                Self::QQMusic,
+            ],
+            Self::Unison => [
+                Self::Unison,
+                Self::BetterLyrics,
+                Self::BiniLyrics,
+                Self::LrcLib,
+                Self::QQMusic,
+            ],
+            Self::BiniLyrics => [
+                Self::BiniLyrics,
+                Self::BetterLyrics,
+                Self::Unison,
+                Self::LrcLib,
+                Self::QQMusic,
+            ],
+            Self::LrcLib => [
+                Self::LrcLib,
+                Self::BetterLyrics,
+                Self::BiniLyrics,
+                Self::Unison,
+                Self::QQMusic,
+            ],
+            Self::QQMusic => [
+                Self::QQMusic,
+                Self::LrcLib,
+                Self::BetterLyrics,
+                Self::BiniLyrics,
+                Self::Unison,
+            ],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThemeCollection {
+    Assets,
+    Liebert,
+}
+
+impl ThemeCollection {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Assets => "Asset Themes",
+            Self::Liebert => "Liebert",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ThemePreset {
     pub id: &'static str,
     pub name: &'static str,
+    pub collection: ThemeCollection,
     pub mode: ThemeMode,
     pub bg_color: [u8; 4],
     pub accent_color: [u8; 3],
@@ -1477,9 +1570,172 @@ pub struct ThemePreset {
 }
 
 pub const THEME_PRESETS: &[ThemePreset] = &[
+    // --- Asset Themes (extracted from assets/theme/*) ---
+    ThemePreset {
+        id: "minimalism_dark",
+        name: "Minimalism Dark",
+        collection: ThemeCollection::Assets,
+        mode: ThemeMode::Dark,
+        bg_color: [20, 20, 22, 244],
+        accent_color: [250, 250, 250],
+        text_color: [250, 250, 250],
+        border_alpha: 36,
+    },
+    ThemePreset {
+        id: "minimalism",
+        name: "Minimalism",
+        collection: ThemeCollection::Assets,
+        mode: ThemeMode::Light,
+        bg_color: [255, 255, 255, 248],
+        accent_color: [17, 17, 17],
+        text_color: [17, 17, 17],
+        border_alpha: 28,
+    },
+    ThemePreset {
+        id: "flat",
+        name: "Flat",
+        collection: ThemeCollection::Assets,
+        mode: ThemeMode::Dark,
+        bg_color: [30, 41, 59, 244],
+        accent_color: [56, 189, 248],
+        text_color: [248, 250, 252],
+        border_alpha: 32,
+    },
+    ThemePreset {
+        id: "glassmorphism",
+        name: "Glassmorphism",
+        collection: ThemeCollection::Assets,
+        mode: ThemeMode::Dark,
+        bg_color: [30, 27, 75, 212],
+        accent_color: [103, 232, 249],
+        text_color: [255, 255, 255],
+        border_alpha: 58,
+    },
+    ThemePreset {
+        id: "claymorphism",
+        name: "Claymorphism",
+        collection: ThemeCollection::Assets,
+        mode: ThemeMode::Light,
+        bg_color: [247, 245, 255, 248],
+        accent_color: [124, 93, 250],
+        text_color: [45, 38, 75],
+        border_alpha: 42,
+    },
+    ThemePreset {
+        id: "neo_brutalism",
+        name: "Neo Brutalism",
+        collection: ThemeCollection::Assets,
+        mode: ThemeMode::Light,
+        bg_color: [255, 229, 0, 250],
+        accent_color: [255, 90, 95],
+        text_color: [0, 0, 0],
+        border_alpha: 180,
+    },
+    ThemePreset {
+        id: "neumorphism",
+        name: "Neumorphism",
+        collection: ThemeCollection::Assets,
+        mode: ThemeMode::Light,
+        bg_color: [224, 229, 236, 248],
+        accent_color: [79, 70, 229],
+        text_color: [45, 55, 72],
+        border_alpha: 38,
+    },
+    ThemePreset {
+        id: "cozy",
+        name: "Cozy",
+        collection: ThemeCollection::Assets,
+        mode: ThemeMode::Light,
+        bg_color: [250, 244, 235, 248],
+        accent_color: [217, 119, 87],
+        text_color: [61, 47, 40],
+        border_alpha: 30,
+    },
+    ThemePreset {
+        id: "anime",
+        name: "Anime",
+        collection: ThemeCollection::Assets,
+        mode: ThemeMode::Dark,
+        bg_color: [26, 19, 40, 244],
+        accent_color: [255, 92, 141],
+        text_color: [255, 245, 250],
+        border_alpha: 44,
+    },
+    ThemePreset {
+        id: "cyberpunk_2077_theme",
+        name: "Cyberpunk 2077 (Asset)",
+        collection: ThemeCollection::Assets,
+        mode: ThemeMode::Dark,
+        bg_color: [11, 12, 18, 246],
+        accent_color: [252, 238, 10],
+        text_color: [244, 246, 255],
+        border_alpha: 42,
+    },
+    ThemePreset {
+        id: "macos_style",
+        name: "macOS Style",
+        collection: ThemeCollection::Assets,
+        mode: ThemeMode::Dark,
+        bg_color: [20, 20, 24, 236],
+        accent_color: [10, 132, 255],
+        text_color: [244, 244, 245],
+        border_alpha: 40,
+    },
+    ThemePreset {
+        id: "windows_11_fluent",
+        name: "Windows 11 Fluent",
+        collection: ThemeCollection::Assets,
+        mode: ThemeMode::Dark,
+        bg_color: [32, 32, 32, 238],
+        accent_color: [96, 205, 255],
+        text_color: [255, 255, 255],
+        border_alpha: 44,
+    },
+    ThemePreset {
+        id: "google_material_3",
+        name: "Google Material 3",
+        collection: ThemeCollection::Assets,
+        mode: ThemeMode::Dark,
+        bg_color: [20, 18, 24, 246],
+        accent_color: [208, 188, 255],
+        text_color: [230, 224, 233],
+        border_alpha: 38,
+    },
+    ThemePreset {
+        id: "hyprland_caelestia",
+        name: "Hyprland Caelestia",
+        collection: ThemeCollection::Assets,
+        mode: ThemeMode::Dark,
+        bg_color: [22, 19, 29, 244],
+        accent_color: [203, 166, 247],
+        text_color: [234, 228, 247],
+        border_alpha: 42,
+    },
+    ThemePreset {
+        id: "hyprland_end_4",
+        name: "Hyprland end-4",
+        collection: ThemeCollection::Assets,
+        mode: ThemeMode::Dark,
+        bg_color: [17, 19, 24, 244],
+        accent_color: [186, 200, 255],
+        text_color: [226, 226, 233],
+        border_alpha: 40,
+    },
+    ThemePreset {
+        id: "hyprland_noctalia",
+        name: "Hyprland Noctalia",
+        collection: ThemeCollection::Assets,
+        mode: ThemeMode::Dark,
+        bg_color: [13, 15, 20, 246],
+        accent_color: [122, 162, 247],
+        text_color: [192, 202, 245],
+        border_alpha: 38,
+    },
+    // --- Liebert (previous built-in theme collection) ---
     ThemePreset {
         id: "obsidian",
         name: "Obsidian",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [16, 16, 20, 240],
         accent_color: [110, 195, 255],
@@ -1489,6 +1745,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "crimson",
         name: "Crimson",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [30, 29, 28, 248],
         accent_color: [224, 92, 98],
@@ -1498,6 +1755,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "midnight",
         name: "Midnight",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [15, 23, 42, 235],
         accent_color: [96, 165, 250],
@@ -1507,6 +1765,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "amoled",
         name: "AMOLED",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [0, 0, 0, 252],
         accent_color: [52, 211, 153],
@@ -1516,6 +1775,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "slate",
         name: "Slate",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [36, 40, 48, 236],
         accent_color: [244, 162, 97],
@@ -1525,6 +1785,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "aurora",
         name: "Aurora Emerald",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [10, 24, 22, 238],
         accent_color: [45, 212, 191],
@@ -1534,6 +1795,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "sakura",
         name: "Sakura Dusk",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [26, 16, 24, 240],
         accent_color: [244, 114, 182],
@@ -1543,6 +1805,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "cyberpunk",
         name: "Cyberpunk Neon",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [14, 12, 28, 242],
         accent_color: [192, 132, 252],
@@ -1552,6 +1815,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "nord",
         name: "Nordic Frost",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [34, 40, 50, 238],
         accent_color: [136, 192, 208],
@@ -1561,6 +1825,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "sunset",
         name: "Sunset Amber",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [28, 18, 16, 242],
         accent_color: [251, 146, 60],
@@ -1570,6 +1835,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "lavender",
         name: "Lavender Mist",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [22, 20, 34, 238],
         accent_color: [165, 180, 252],
@@ -1579,6 +1845,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "matcha",
         name: "Matcha Zen",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [18, 24, 18, 240],
         accent_color: [134, 205, 120],
@@ -1588,6 +1855,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "cyberpunk2077",
         name: "Cyberpunk 2077",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [12, 10, 6, 244],
         accent_color: [252, 238, 33],
@@ -1597,6 +1865,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "witcher",
         name: "Witcher Steel",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [24, 20, 16, 242],
         accent_color: [193, 154, 107],
@@ -1606,6 +1875,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "zelda",
         name: "Zelda Hyrule",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [18, 32, 26, 240],
         accent_color: [212, 175, 55],
@@ -1615,6 +1885,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "genshin",
         name: "Genshin Gold",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [34, 28, 24, 242],
         accent_color: [236, 196, 120],
@@ -1624,6 +1895,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "valorant",
         name: "Valorant Red",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [16, 18, 24, 242],
         accent_color: [255, 70, 85],
@@ -1633,6 +1905,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "minecraft",
         name: "Minecraft Grass",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [30, 42, 30, 242],
         accent_color: [126, 200, 80],
@@ -1642,6 +1915,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "godofwar",
         name: "God of War",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [26, 18, 14, 244],
         accent_color: [190, 60, 45],
@@ -1651,6 +1925,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "hades",
         name: "Hades Inferno",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [20, 10, 14, 244],
         accent_color: [240, 80, 60],
@@ -1660,6 +1935,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "eldenring",
         name: "Elden Ring",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [22, 20, 14, 244],
         accent_color: [214, 178, 94],
@@ -1669,6 +1945,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "persona5",
         name: "Persona 5",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [18, 18, 22, 246],
         accent_color: [230, 30, 40],
@@ -1678,6 +1955,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "stardew",
         name: "Stardew Valley",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [40, 30, 22, 242],
         accent_color: [240, 170, 70],
@@ -1687,6 +1965,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "mintchoco",
         name: "Mint Choco",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [30, 40, 36, 240],
         accent_color: [130, 220, 180],
@@ -1696,6 +1975,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "oceandeep",
         name: "Ocean Deep",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [10, 30, 50, 240],
         accent_color: [64, 180, 220],
@@ -1705,6 +1985,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "berry",
         name: "Berry Punch",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [32, 16, 30, 242],
         accent_color: [230, 90, 150],
@@ -1714,6 +1995,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "coffee",
         name: "Coffee Roast",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [36, 28, 22, 244],
         accent_color: [190, 140, 90],
@@ -1723,6 +2005,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "forest",
         name: "Forest Canopy",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [20, 36, 26, 242],
         accent_color: [90, 180, 110],
@@ -1732,6 +2015,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "paperlight",
         name: "Paper Light",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Light,
         bg_color: [245, 244, 240, 245],
         accent_color: [37, 99, 235],
@@ -1741,6 +2025,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "cloudlight",
         name: "Cloud Light",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Light,
         bg_color: [235, 240, 247, 242],
         accent_color: [64, 120, 220],
@@ -1750,6 +2035,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "creamlight",
         name: "Cream Light",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Light,
         bg_color: [250, 245, 235, 245],
         accent_color: [200, 120, 60],
@@ -1759,6 +2045,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "mintlight",
         name: "Mint Light",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Light,
         bg_color: [232, 248, 240, 242],
         accent_color: [30, 160, 120],
@@ -1768,6 +2055,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "peachlight",
         name: "Peach Light",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Light,
         bg_color: [255, 240, 235, 245],
         accent_color: [255, 140, 120],
@@ -1777,6 +2065,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "coralreef",
         name: "Coral Reef",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Light,
         bg_color: [255, 246, 240, 245],
         accent_color: [255, 110, 90],
@@ -1786,6 +2075,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "lemonlight",
         name: "Lemon Zest",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Light,
         bg_color: [250, 250, 230, 245],
         accent_color: [220, 190, 40],
@@ -1795,6 +2085,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "animalcrossing",
         name: "Animal Crossing",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Light,
         bg_color: [235, 248, 235, 242],
         accent_color: [90, 190, 120],
@@ -1804,6 +2095,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "pokemon",
         name: "Pokemon Yellow",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Light,
         bg_color: [250, 244, 220, 245],
         accent_color: [235, 70, 50],
@@ -1813,6 +2105,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "hollowknight",
         name: "Hollow Knight",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [17, 22, 34, 244],
         accent_color: [168, 212, 240],
@@ -1822,6 +2115,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "portal_light",
         name: "Portal Aperture",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Light,
         bg_color: [242, 246, 250, 246],
         accent_color: [255, 132, 24],
@@ -1831,6 +2125,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "doom_eternal",
         name: "Doom Argent",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [20, 12, 12, 244],
         accent_color: [236, 62, 42],
@@ -1840,6 +2135,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "splatoon_light",
         name: "Splatoon Ink",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Light,
         bg_color: [247, 245, 255, 246],
         accent_color: [118, 66, 245],
@@ -1849,6 +2145,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "ch_sage_cream",
         name: "ColorHunt Sage",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Light,
         bg_color: [241, 240, 232, 246],
         accent_color: [120, 148, 122],
@@ -1858,6 +2155,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "ch_retro_latte",
         name: "ColorHunt Latte",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Light,
         bg_color: [248, 237, 227, 246],
         accent_color: [197, 112, 93],
@@ -1867,6 +2165,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "ch_pastel_lilac",
         name: "ColorHunt Lilac",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Light,
         bg_color: [244, 238, 255, 246],
         accent_color: [166, 177, 225],
@@ -1876,6 +2175,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "ch_teal_gold",
         name: "ColorHunt Deep Teal",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [24, 61, 61, 242],
         accent_color: [147, 177, 166],
@@ -1885,6 +2185,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "ch_terracotta",
         name: "ColorHunt Terracotta",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [44, 51, 51, 242],
         accent_color: [226, 112, 60],
@@ -1894,6 +2195,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "ch_navy_mint",
         name: "ColorHunt Navy Mint",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Dark,
         bg_color: [27, 38, 44, 244],
         accent_color: [50, 130, 184],
@@ -1903,6 +2205,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "ch_blush_sky",
         name: "ColorHunt Blush Sky",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Light,
         bg_color: [255, 242, 242, 246],
         accent_color: [120, 134, 199],
@@ -1912,6 +2215,7 @@ pub const THEME_PRESETS: &[ThemePreset] = &[
     ThemePreset {
         id: "ch_matcha_cream",
         name: "ColorHunt Matcha Cream",
+        collection: ThemeCollection::Liebert,
         mode: ThemeMode::Light,
         bg_color: [246, 244, 235, 246],
         accent_color: [116, 155, 194],
@@ -2048,6 +2352,9 @@ impl Config {
             self.text_color = preset.text_color;
             self.theme_mode = preset.mode;
             self.border_alpha = preset.border_alpha;
+            // Keep widgets and dock synchronized with the selected theme's palette.
+            self.widget_theme = WidgetTheme::Auto;
+            self.dock_theme = DockTheme::Auto;
         }
     }
 
@@ -2253,15 +2560,56 @@ mod tests {
 
     #[test]
     fn theme_presets_apply_and_match_round_trip() {
-        assert!(THEME_PRESETS.len() >= 10);
+        assert!(THEME_PRESETS.len() >= 16);
         let mut cfg = Config::default();
-        assert_eq!(cfg.matching_preset().map(|p| p.id), Some("obsidian"));
+        assert_eq!(cfg.matching_preset().map(|p| p.id), Some("minimalism_dark"));
+        assert_eq!(cfg.widget_theme, WidgetTheme::Auto);
+        assert_eq!(cfg.dock_theme, DockTheme::Auto);
+        let assets_count = THEME_PRESETS
+            .iter()
+            .filter(|p| p.collection == ThemeCollection::Assets)
+            .count();
+        let liebert_count = THEME_PRESETS
+            .iter()
+            .filter(|p| p.collection == ThemeCollection::Liebert)
+            .count();
+        assert_eq!(assets_count, 16);
+        assert!(liebert_count >= 40);
         for preset in THEME_PRESETS {
             cfg.apply_preset(preset.id);
             assert_eq!(cfg.matching_preset().map(|p| p.id), Some(preset.id));
+            assert_eq!(cfg.widget_theme, WidgetTheme::Auto);
+            assert_eq!(cfg.dock_theme, DockTheme::Auto);
         }
         cfg.accent_color = [12, 34, 56];
         assert!(cfg.matching_preset().is_none());
+    }
+
+    #[test]
+    fn lyric_source_fallback_contains_all_providers() {
+        assert_eq!(LyricSource::default(), LyricSource::Auto);
+        for src in LyricSource::ALL {
+            let chain = src.fallback_chain();
+            assert_eq!(chain.len(), 5);
+            if src != LyricSource::Auto {
+                assert_eq!(chain[0], src);
+            }
+            for provider in [
+                LyricSource::BetterLyrics,
+                LyricSource::Unison,
+                LyricSource::BiniLyrics,
+                LyricSource::LrcLib,
+                LyricSource::QQMusic,
+            ] {
+                assert!(chain.contains(&provider));
+            }
+        }
+        let cfg = Config {
+            lyric_source: LyricSource::QQMusic,
+            ..Config::default()
+        };
+        let raw = toml::to_string_pretty(&cfg).expect("serialize lyric source");
+        assert_eq!(Config::from_toml_str(&raw).lyric_source, LyricSource::QQMusic);
     }
 
     #[test]

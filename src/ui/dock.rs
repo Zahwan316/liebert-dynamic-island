@@ -2049,7 +2049,7 @@ pub fn render_dock_bar(
                 ((c.a() as f32) * ease).round().clamp(0.0, 255.0) as u8,
             )
         };
-        let menu_w = 198.0;
+        let menu_w = 198.0_f32.min((canvas.width() - 8.0).max(140.0));
         let mut item_count = 1usize; // Pin/Unpin
         if !menu.exec.is_empty() {
             item_count += 3; // Open, Run as Admin, Open File Location
@@ -2057,12 +2057,16 @@ pub fn render_dock_bar(
         if menu.running_id.is_some() {
             item_count += 3; // Focus, Close, Force Close
         }
-        let menu_h = 14.0 + (item_count as f32) * 26.0;
+        let natural_h = 14.0 + (item_count as f32) * 26.0;
+        let menu_h = natural_h.min((canvas.height() - 8.0).max(60.0));
         let mx = (menu.anchor_x - menu_w * 0.5).clamp(
             canvas.left() + 4.0,
             (canvas.right() - menu_w - 4.0).max(canvas.left() + 4.0),
         );
-        let my_base = (bar_rect.top() - menu_h - 6.0).max(canvas.top() + 2.0);
+        let my_base = (bar_rect.top() - menu_h - 6.0).clamp(
+            canvas.top() + 2.0,
+            (canvas.bottom() - menu_h - 2.0).max(canvas.top() + 2.0),
+        );
         let my = my_base + (1.0 - ease) * 8.0;
         let menu_rect = Rect::from_min_size(Pos2::new(mx, my), Vec2::new(menu_w, menu_h));
         if state.context_menu.is_some() {
@@ -2079,8 +2083,15 @@ pub fn render_dock_bar(
 
         let inner = menu_rect.shrink(6.0);
         if state.context_menu.is_some() {
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                close_menu = true;
+            }
             ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
                 ui.set_clip_rect(inner);
+                egui::ScrollArea::vertical()
+                    .id_salt("dock_ctx_menu_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 if !menu.exec.is_empty()
                     && dock_menu_item_with_icon(ui, IconKind::Play, "Open / Run", fade(pal.text), fade(pal.glass_sheen))
@@ -2146,6 +2157,7 @@ pub fn render_dock_bar(
                         close_menu = true;
                     }
                 }
+                });
             });
 
             if ui.input(|i| i.pointer.any_click())
@@ -3945,21 +3957,31 @@ pub fn render_all_apps_popup(
             *all_apps_ctx_menu = Some(menu);
         }
         if let Some(ctx_menu) = all_apps_ctx_menu.clone() {
-            let menu_w = 196.0;
-            let menu_h = 118.0;
+            let menu_w = 196.0_f32.min((inner.width() - 8.0).max(140.0));
+            let menu_h = 118.0_f32.min((inner.height() - 8.0).max(60.0));
             let mx = ctx_menu.pos.x.clamp(inner.left() + 4.0, (inner.right() - menu_w - 4.0).max(inner.left() + 4.0));
             let my = ctx_menu.pos.y.clamp(inner.top() + 4.0, (inner.bottom() - menu_h - 4.0).max(inner.top() + 4.0));
             let menu_rect = Rect::from_min_size(Pos2::new(mx, my), Vec2::new(menu_w, menu_h));
-            let mut close_ctx = false;
+            let mut close_ctx = ui.input(|i| i.key_pressed(egui::Key::Escape));
             egui::Area::new(ui.scope_id().with("dock_all_apps_ctx_area"))
                 .order(egui::Order::Foreground)
                 .fixed_pos(menu_rect.min)
                 .show(ui.ctx(), |ui| {
                     let frame_rect = Rect::from_min_size(menu_rect.min, Vec2::new(menu_w, menu_h));
                     ui.painter().rect_filled(frame_rect, CornerRadius::same(13), pal.popup_fill);
+                    ui.painter().rect_stroke(
+                        frame_rect,
+                        CornerRadius::same(13),
+                        Stroke::new(1.0, pal.inner_border),
+                        egui::StrokeKind::Inside,
+                    );
                     let minner = frame_rect.shrink(6.0);
                     ui.scope_builder(egui::UiBuilder::new().max_rect(minner), |ui| {
                         ui.set_clip_rect(minner);
+                        egui::ScrollArea::vertical()
+                            .id_salt("dock_all_apps_ctx_scroll")
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
                         if dock_menu_item_with_icon(ui, IconKind::Play, "Open / Run", pal.text, pal.glass_sheen) {
                             action.launch_exec = Some(ctx_menu.app.exec.clone());
@@ -3994,6 +4016,7 @@ pub fn render_all_apps_popup(
                             open_app_location(&ctx_menu.app.exec);
                             close_ctx = true;
                         }
+                        });
                     });
                 });
             if close_ctx

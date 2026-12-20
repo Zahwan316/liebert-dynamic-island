@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    body { font-family: 'Poppins', sans-serif; margin: 0; background: transparent; }
+    .material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 20; font-size: 18px; line-height: 1; }
+  </style>
+</head>
+<body>
+  <div class="w-[780px] flex flex-col items-center gap-3">
+    <!-- Window Preview Popover (Anchored above Center App Capsule) -->
+    <div class="w-[260px] bg-[#110E16] text-[#EDE7F6] border border-[#2A2336] rounded-[22px] p-3 flex flex-col gap-2.5 shadow-[0_16px_36px_rgba(0,0,0,0.55)]">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-1.5 min-w-0">
+          <span class="w-1.5 h-1.5 rounded-full bg-[#CBA6F7] shrink-0"></span>
+          <span class="text-[12px] font-medium truncate">(29286) Discord | @sKyL</span>
+        </div>
+        <div class="flex items-center gap-0.5 shrink-0 text-[#A89BB9]">
+          <button type="button" aria-label="Minimize window" class="w-5 h-5 rounded-full flex items-center justify-center hover:bg-[#231C30] hover:text-white transition-colors">
+            <span class="material-symbols-outlined text-[14px]">minimize</span>
+          </button>
+          <button type="button" aria-label="Windowed mode" class="w-5 h-5 rounded-full flex items-center justify-center hover:bg-[#231C30] hover:text-white transition-colors">
+            <span class="material-symbols-outlined text-[13px]">crop_square</span>
+          </button>
+          <button type="button" aria-label="Close window" class="w-5 h-5 rounded-full flex items-center justify-center hover:bg-[#3A2029] hover:text-[#F38BA8] transition-colors">
+            <span class="material-symbols-outlined text-[14px]">close</span>
+          </button>
+        </div>
+      </div>
+      <div class="h-[88px] rounded-[14px] border border-[#2A2336] bg-[#191522] flex flex-col items-center justify-center gap-1.5">
+        <span class="material-symbols-outlined text-[#CBA6F7] text-[22px]">forum</span>
+        <span class="text-[11px] text-[#A89BB9]">Click to Restore</span>
+      </div>
+    </div>
+
+    <!-- Layout 6: Center App Capsule + Symmetrical Side Utility Wings (Hyprland Caelestia Style) -->
+    <div class="w-full flex items-center justify-between gap-3">
+      <!-- Left Wing: Media Pill -->
+      <div class="w-[258px] bg-[#110E16] text-[#EDE7F6] border border-[#2A2336] rounded-full px-3 py-2 flex items-center gap-2.5 shadow-[0_12px_28px_rgba(0,0,0,0.48)]">
+        <div class="w-9 h-9 rounded-full bg-[#231C30] border border-[#3B3050] flex items-center justify-center text-[#CBA6F7] shrink-0">
+          <span class="material-symbols-outlined text-[17px]">album</span>
+        </div>
+        <div class="flex-1 min-w-0 flex flex-col gap-1">
+          <div class="flex items-baseline justify-between gap-1.5 leading-none">
+            <span class="text-[11.5px] font-semibold truncate">Zoltraak</span>
+            <span class="text-[9px] text-[#A89BB9] tabular-nums shrink-0">01:42</span>
+          </div>
+          <div class="w-full h-1 rounded-full bg-[#191522] overflow-hidden">
+            <div class="h-full w-[58%] rounded-full bg-[#CBA6F7]"></div>
+          </div>
+        </div>
+        <div class="flex items-center gap-0.5 text-[#A89BB9] shrink-0">
+          <span class="material-symbols-outlined text-[15px]">skip_previous</span>
+          <div class="w-7 h-7 rounded-full bg-[#CBA6F7] text-[#110E16] flex items-center justify-center">
+            <span class="material-symbols-outlined text-[15px]" style="font-variation-settings:'FILL' 1,'wght' 500">pause</span>
+          </div>
+          <span class="material-symbols-outlined text-[15px]">skip_next</span>
+        </div>
+      </div>
+
+      <!-- Center Capsule: App Launcher & Running Apps -->
+      <div class="bg-[#110E16] text-[#EDE7F6] border border-[#2A2336] rounded-full px-3.5 py-2 flex items-center gap-2.5 shadow-[0_14px_34px_rgba(0,0,0,0.52)]">
+        <div class="w-10 h-10 rounded-full bg-[#231C30] border border-[#CBA6F7]/50 flex items-center justify-center text-[#CBA6F7]">
+          <span class="material-symbols-outlined text-[20px]">apps</span>
+        </div>
+        <div class="relative w-10 h-10 rounded-full bg-[#191522] border border-[#3B3050] flex items-center justify-center text-[#EDE7F6]">
+          <span class="material-symbols-outlined text-[20px]">forum</span>
+          <span class="absolute -bottom-1 w-2 h-1 rounded-full bg-[#CBA6F7]"></span>
+        </div>
+        <div class="w-10 h-10 rounded-full bg-[#191522] border border-[#2A2336] flex items-center justify-center text-[#A89BB9]">
+          <span class="material-symbols-outlined text-[20px]">public</span>
+        </div>
+        <div class="w-10 h-10 rounded-full bg-[#191522] border border-[#2A2336] flex items-center justify-center text-[#A89BB9]">
+          <span class="material-symbols-outlined text-[20px]">terminal</span>
+        </div>
+      </div>
+
+      <!-- Right Wing: Tray + Clock + Show Desktop -->
+      <div class="w-[238px] bg-[#110E16] text-[#EDE7F6] border border-[#2A2336] rounded-full px-3 py-2 flex items-center justify-between gap-2 shadow-[0_12px_28px_rgba(0,0,0,0.48)]">
+        <div class="flex items-center gap-1.5 text-[#A89BB9] pl-1">
+          <span class="material-symbols-outlined text-[17px] text-[#CBA6F7]">wifi</span>
+          <span class="material-symbols-outlined text-[17px]">volume_up</span>
+        </div>
+        <div style="font-family:'JetBrains Mono',monospace" class="flex flex-col items-end leading-tight tabular-nums">
+          <span class="text-[12px] font-medium text-[#EDE7F6]">00:16</span>
+          <span class="text-[9px] text-[#A89BB9]">15 Dec 2026</span>
+        </div>
+        <button type="button" aria-label="Show desktop" title="Show desktop" class="w-9 h-9 rounded-full bg-[#191522] border border-[#2A2336] hover:bg-[#231C30] flex items-center justify-center text-[#EDE7F6] transition-colors shrink-0">
+          <span class="material-symbols-outlined text-[17px]">desktop_windows</span>
+        </button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

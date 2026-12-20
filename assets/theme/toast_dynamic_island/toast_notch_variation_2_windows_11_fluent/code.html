@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    body { font-family: 'Plus Jakarta Sans', sans-serif; margin: 0; background: transparent; }
+    .material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 20; font-size: 16px; line-height: 1; }
+  </style>
+</head>
+<body>
+  <div class="w-[540px] flex flex-col gap-5">
+    <!-- 1. COMPACT TOAST (Windows 11 Fluent — Layout Variation 1) -->
+    <div class="w-full rounded-2xl bg-gradient-to-b from-[#0C0D10] to-[#17191E] pb-5 flex flex-col items-center overflow-hidden">
+      <div class="w-full h-[3px] bg-[#1C1C1F]"></div>
+      <div class="relative w-[460px] flex flex-col items-center">
+        <svg class="absolute top-0 -left-[16px] w-[16px] h-[16px] pointer-events-none" viewBox="0 0 16 16"><path d="M0 0 H16 V16 A16 16 0 0 0 0 0 Z" fill="#1C1C1F"/></svg>
+        <svg class="absolute top-0 -right-[16px] w-[16px] h-[16px] pointer-events-none" viewBox="0 0 16 16"><path d="M0 0 H16 A16 16 0 0 0 0 16 Z" fill="#1C1C1F"/></svg>
+        <div class="w-full bg-[#1C1C1F] text-[#F3F4F6] rounded-b-[18px] px-4 pt-2.5 pb-3 flex flex-col gap-2.5 shadow-[0_14px_32px_rgba(0,0,0,0.48)]">
+          <div class="flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="relative w-10 h-10 rounded-[10px] bg-[#25262B] flex items-center justify-center shrink-0">
+                <span class="w-6 h-6 rounded-full bg-[#4CC2FF]/20 border border-[#4CC2FF]/40 text-[#4CC2FF] text-[12px] font-bold flex items-center justify-center">D</span>
+                <span class="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#4CC2FF] ring-2 ring-[#1C1C1F]"></span>
+              </div>
+              <div class="flex flex-col leading-snug min-w-0">
+                <div class="flex items-center gap-2">
+                  <span class="text-[13px] font-semibold text-[#F3F4F6] truncate">#general — Alex</span>
+                  <span class="text-[10px] px-2 py-0.5 rounded-[6px] bg-[#2B2C32] text-[#4CC2FF] font-medium">Discord</span>
+                </div>
+                <span class="text-[12px] text-[#D1D5DB] truncate">Deploy staging barusan sukses, cek log!</span>
+              </div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <span class="text-[11px] text-[#9CA3AF]">now</span>
+              <button type="button" aria-label="Dismiss" class="w-7 h-7 rounded-[8px] bg-[#2B2C32] hover:bg-[#35373F] flex items-center justify-center text-[#D1D5DB]">
+                <span class="material-symbols-outlined text-[15px]">close</span>
+              </button>
+            </div>
+          </div>
+          <div class="w-full h-[3px] rounded-full bg-[#2B2C32] overflow-hidden">
+            <div class="h-full w-[78%] rounded-full bg-[#4CC2FF]"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2. EXPANDED TOAST (Windows 11 Fluent — Layout Variation 1) -->
+    <div class="w-full rounded-2xl bg-gradient-to-b from-[#0C0D10] to-[#17191E] pb-5 flex flex-col items-center overflow-hidden">
+      <div class="w-full h-[3px] bg-[#1C1C1F]"></div>
+      <div class="relative w-[480px] flex flex-col items-center">
+        <svg class="absolute top-0 -left-[16px] w-[16px] h-[16px] pointer-events-none" viewBox="0 0 16 16"><path d="M0 0 H16 V16 A16 16 0 0 0 0 0 Z" fill="#1C1C1F"/></svg>
+        <svg class="absolute top-0 -right-[16px] w-[16px] h-[16px] pointer-events-none" viewBox="0 0 16 16"><path d="M0 0 H16 A16 16 0 0 0 0 16 Z" fill="#1C1C1F"/></svg>
+        <div class="w-full bg-[#1C1C1F] text-[#F3F4F6] rounded-b-[18px] px-4 pt-2.5 pb-3.5 flex flex-col gap-3 shadow-[0_18px_40px_rgba(0,0,0,0.52)]">
+          <!-- Top Bar -->
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <span class="px-2.5 py-0.5 rounded-[6px] bg-[#2B2C32] text-[#4CC2FF] text-[11px] font-semibold">Discord</span>
+              <span class="text-[11px] text-[#9CA3AF]">now</span>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button type="button" class="px-2.5 py-1 rounded-[8px] bg-[#25262B] hover:bg-[#2B2C32] text-[11px] font-medium text-[#F3F4F6]">Inbox</button>
+              <button type="button" aria-label="Settings" class="w-7 h-7 rounded-[8px] bg-[#25262B] hover:bg-[#2B2C32] flex items-center justify-center text-[#9CA3AF] hover:text-white">
+                <span class="material-symbols-outlined text-[15px]">settings</span>
+              </button>
+            </div>
+          </div>
+          <!-- Message Body -->
+          <div class="flex items-center gap-3 bg-[#25262B] rounded-[12px] p-3">
+            <div class="relative w-11 h-11 rounded-[10px] bg-[#2B2C32] flex items-center justify-center shrink-0">
+              <span class="w-7 h-7 rounded-full bg-[#4CC2FF]/20 border border-[#4CC2FF]/40 text-[#4CC2FF] text-[13px] font-bold flex items-center justify-center">D</span>
+              <span class="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#4CC2FF] ring-2 ring-[#25262B]"></span>
+            </div>
+            <div class="flex flex-col leading-snug min-w-0">
+              <span class="text-[14px] font-semibold text-[#F3F4F6] truncate">#general — Alex</span>
+              <span class="text-[12px] text-[#D1D5DB]">Deploy staging barusan sukses, cek log!</span>
+            </div>
+          </div>
+          <!-- Progress + Primary Dismiss -->
+          <div class="flex items-center gap-3">
+            <div class="flex-1 h-[3px] rounded-full bg-[#2B2C32] overflow-hidden">
+              <div class="h-full w-[78%] rounded-full bg-[#4CC2FF]"></div>
+            </div>
+            <button type="button" class="px-5 py-1.5 rounded-[8px] bg-[#4CC2FF] hover:bg-[#66CCFF] text-[#0F1419] text-[12px] font-semibold transition-colors">Dismiss</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

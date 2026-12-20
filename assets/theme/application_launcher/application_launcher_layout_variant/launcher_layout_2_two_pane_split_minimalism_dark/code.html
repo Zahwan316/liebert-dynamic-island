@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    body { font-family: 'Inter', sans-serif; margin: 0; background: transparent; }
+    .material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 20; font-size: 16px; line-height: 1; }
+  </style>
+</head>
+<body>
+  <!-- Launcher Layout 2 (Minimalism Dark): Two-Pane Master-Detail Split -->
+  <div class="w-[580px] bg-[#141416] text-[#FAFAFA] border border-[#27272A] rounded-[22px] overflow-hidden flex shadow-[0_22px_50px_rgba(0,0,0,0.68)]">
+    <!-- Left Category & Account Sidebar -->
+    <div class="w-[176px] bg-[#09090B] border-r border-[#27272A] p-3.5 flex flex-col justify-between gap-4 shrink-0">
+      <div class="flex flex-col gap-3">
+        <div class="flex items-center justify-between">
+          <span class="text-[14px] font-semibold">Applications</span>
+          <span class="text-[10px] px-1.5 py-0.5 rounded bg-[#27272A] text-[#FAFAFA]">91</span>
+        </div>
+
+        <div class="flex flex-col gap-1">
+          <span class="text-[10px] uppercase tracking-wider text-[#71717A] px-2 pb-0.5">Categories</span>
+          <div class="px-2.5 py-1.5 rounded-[10px] bg-[#27272A] text-[#FAFAFA] text-[12px] font-medium flex items-center justify-between">
+            <span>All</span><span class="w-1.5 h-1.5 rounded-full bg-[#FAFAFA]"></span>
+          </div>
+          <div class="px-2.5 py-1.5 rounded-[10px] text-[#A1A1AA] hover:bg-[#1E1E22] text-[12px]">Web</div>
+          <div class="px-2.5 py-1.5 rounded-[10px] text-[#A1A1AA] hover:bg-[#1E1E22] text-[12px]">Dev</div>
+          <div class="px-2.5 py-1.5 rounded-[10px] text-[#A1A1AA] hover:bg-[#1E1E22] text-[12px]">Media</div>
+          <div class="px-2.5 py-1.5 rounded-[10px] text-[#A1A1AA] hover:bg-[#1E1E22] text-[12px]">Games</div>
+          <div class="px-2.5 py-1.5 rounded-[10px] text-[#A1A1AA] hover:bg-[#1E1E22] text-[12px]">Sys</div>
+        </div>
+      </div>
+
+      <!-- User + Power at Bottom-Left -->
+      <div class="pt-3 border-t border-[#27272A] flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <div class="w-8 h-8 rounded-full bg-[#FAFAFA] text-[#09090B] font-bold text-[12px] flex items-center justify-center shrink-0">S</div>
+          <div class="flex flex-col leading-tight min-w-0">
+            <span class="text-[12px] font-medium truncate">skyl</span>
+            <span class="text-[10px] text-[#71717A] truncate">Local</span>
+          </div>
+        </div>
+        <button type="button" aria-label="Power" class="w-8 h-8 rounded-[10px] bg-[#1E1E22] hover:bg-[#27272A] flex items-center justify-center text-[#FAFAFA] shrink-0">
+          <span class="material-symbols-outlined text-[15px]">power_settings_new</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Right Main Search & Clean List -->
+    <div class="flex-1 p-3.5 flex flex-col gap-3 min-w-0">
+      <!-- Search + View Controls -->
+      <div class="flex items-center gap-2">
+        <div class="flex-1 bg-[#1E1E22] border border-[#27272A] rounded-[12px] px-3 py-2 flex items-center gap-2 min-w-0">
+          <span class="material-symbols-outlined text-[#FAFAFA] text-[16px] shrink-0">search</span>
+          <span class="text-[11px] text-[#71717A] truncate">Search applications, commands...</span>
+        </div>
+        <button type="button" aria-label="Refresh" class="w-8 h-8 rounded-[10px] bg-[#1E1E22] border border-[#27272A] flex items-center justify-center text-[#A1A1AA] shrink-0"><span class="material-symbols-outlined text-[15px]">refresh</span></button>
+        <button type="button" aria-label="Close" class="w-8 h-8 rounded-[10px] bg-[#1E1E22] border border-[#27272A] flex items-center justify-center text-[#A1A1AA] shrink-0"><span class="material-symbols-outlined text-[15px]">close</span></button>
+      </div>
+
+      <!-- Mode Chips -->
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-1 text-[10px]">
+          <span class="px-2 py-0.5 rounded-md bg-[#1E1E22] text-[#A1A1AA]">Grid</span>
+          <span class="px-2 py-0.5 rounded-md bg-[#FAFAFA] text-[#09090B] font-semibold">List</span>
+          <span class="px-2 py-0.5 rounded-md bg-[#1E1E22] text-[#A1A1AA]">Compact</span>
+          <span class="px-2 py-0.5 rounded-md bg-[#1E1E22] text-[#A1A1AA]">Bento</span>
+        </div>
+        <span style="font-family:'JetBrains Mono',monospace" class="text-[10px] text-[#71717A]">A - Z</span>
+      </div>
+
+      <!-- App List -->
+      <div class="flex flex-col gap-1.5">
+        <span class="text-[10px] font-medium text-[#71717A]">A · 2</span>
+        <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[10px] bg-[#1E1E22]">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-7 h-7 rounded-[8px] bg-[#E85D75] text-white font-bold text-[11px] flex items-center justify-center shrink-0">A</div>
+            <span class="text-[12px] font-medium truncate">Alacritty</span>
+          </div>
+          <div class="flex items-center gap-1 shrink-0">
+            <button type="button" class="px-2.5 py-1 rounded-[8px] bg-[#27272A] text-[10px] font-medium text-[#FAFAFA]">Open</button>
+            <button type="button" class="px-2 py-1 rounded-[8px] bg-[#27272A] text-[10px] text-[#A1A1AA]">Pin</button>
+          </div>
+        </div>
+        <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[10px] hover:bg-[#1E1E22]">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-7 h-7 rounded-[8px] bg-[#1D2D3E] text-[#8AB4F8] flex items-center justify-center shrink-0"><span class="material-symbols-outlined text-[15px]">deployed_code</span></div>
+            <span class="text-[12px] truncate">AppImageLauncher Settings</span>
+          </div>
+          <div class="flex items-center gap-1 shrink-0">
+            <button type="button" class="px-2.5 py-1 rounded-[8px] bg-[#27272A] text-[10px] font-medium text-[#FAFAFA]">Open</button>
+            <button type="button" class="px-2 py-1 rounded-[8px] bg-[#27272A] text-[10px] text-[#A1A1AA]">Pin</button>
+          </div>
+        </div>
+
+        <span class="text-[10px] font-medium text-[#71717A] pt-1">B · 5</span>
+        <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[10px] hover:bg-[#1E1E22]">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-7 h-7 rounded-[8px] bg-[#2D2218] text-[#F59E0B] flex items-center justify-center shrink-0"><span class="material-symbols-outlined text-[15px]">view_in_ar</span></div>
+            <span class="text-[12px] truncate">Blender</span>
+          </div>
+          <div class="flex items-center gap-1 shrink-0">
+            <button type="button" class="px-2.5 py-1 rounded-[8px] bg-[#27272A] text-[10px] font-medium text-[#FAFAFA]">Open</button>
+            <button type="button" class="px-2 py-1 rounded-[8px] bg-[#27272A] text-[10px] text-[#A1A1AA]">Pin</button>
+          </div>
+        </div>
+        <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[10px] hover:bg-[#1E1E22]">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-7 h-7 rounded-[8px] bg-[#331B16] text-[#FB7185] flex items-center justify-center shrink-0"><span class="material-symbols-outlined text-[15px]">public</span></div>
+            <span class="text-[12px] truncate">Brave</span>
+          </div>
+          <div class="flex items-center gap-1 shrink-0">
+            <button type="button" class="px-2.5 py-1 rounded-[8px] bg-[#27272A] text-[10px] font-medium text-[#FAFAFA]">Open</button>
+            <button type="button" class="px-2 py-1 rounded-[8px] bg-[#27272A] text-[10px] text-[#A1A1AA]">Pin</button>
+          </div>
+        </div>
+        <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[10px] hover:bg-[#1E1E22]">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-7 h-7 rounded-[8px] bg-[#2C161A] text-[#F43F5E] font-bold text-[11px] flex items-center justify-center shrink-0">B</div>
+            <span class="text-[12px] truncate">btop++</span>
+          </div>
+          <div class="flex items-center gap-1 shrink-0">
+            <button type="button" class="px-2.5 py-1 rounded-[8px] bg-[#27272A] text-[10px] font-medium text-[#FAFAFA]">Open</button>
+            <button type="button" class="px-2 py-1 rounded-[8px] bg-[#27272A] text-[10px] text-[#A1A1AA]">Pin</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

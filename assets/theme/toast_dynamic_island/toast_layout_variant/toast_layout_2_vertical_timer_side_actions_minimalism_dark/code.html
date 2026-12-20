@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    body { font-family: 'Inter', sans-serif; margin: 0; background: transparent; }
+    .material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 20; font-size: 16px; line-height: 1; }
+  </style>
+</head>
+<body>
+  <div class="w-[540px] flex flex-col gap-5">
+    <!-- 1. COMPACT TOAST (Minimalism Dark · Layout 2 — Left Vertical Timer Bar + Stacked App/Time) -->
+    <div class="w-full rounded-[16px] bg-[#09090B] pb-5 flex flex-col items-center overflow-hidden">
+      <div class="w-full h-[3px] bg-[#141416]"></div>
+      <div class="relative w-[460px] flex flex-col items-center">
+        <svg class="absolute top-0 -left-[18px] w-[18px] h-[18px] pointer-events-none" viewBox="0 0 18 18"><path d="M0 0 H18 V18 A18 18 0 0 0 0 0 Z" fill="#141416"/></svg>
+        <svg class="absolute top-0 -right-[18px] w-[18px] h-[18px] pointer-events-none" viewBox="0 0 18 18"><path d="M0 0 H18 A18 18 0 0 0 0 18 Z" fill="#141416"/></svg>
+        <div class="w-full bg-[#141416] text-[#FAFAFA] rounded-b-[22px] px-4 py-3 flex items-center justify-between gap-3 shadow-[0_14px_34px_rgba(0,0,0,0.65)]">
+          <div class="flex items-center gap-3 min-w-0">
+            <!-- Left Vertical Accent Timer -->
+            <div class="w-[3px] h-9 rounded-full bg-[#27272A] overflow-hidden flex flex-col justify-end shrink-0">
+              <div class="w-full h-[74%] rounded-full bg-[#FAFAFA]"></div>
+            </div>
+            <div class="relative w-10 h-10 rounded-[12px] bg-[#1E1E22] flex items-center justify-center shrink-0">
+              <span class="w-6 h-6 rounded-full bg-[#27272A] text-[#FAFAFA] text-[12px] font-bold flex items-center justify-center">D</span>
+              <span class="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#FAFAFA] ring-2 ring-[#141416]"></span>
+            </div>
+            <div class="flex flex-col leading-snug min-w-0">
+              <span class="text-[13px] font-semibold text-[#FAFAFA] truncate">#general — Alex</span>
+              <span class="text-[12px] text-[#A1A1AA] truncate">Deploy staging barusan sukses, cek log!</span>
+            </div>
+          </div>
+          <div style="font-family:'JetBrains Mono',monospace" class="flex flex-col items-end leading-tight shrink-0">
+            <span class="text-[11px] font-medium text-[#FAFAFA]">Discord</span>
+            <span class="text-[10px] text-[#71717A]">now</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2. EXPANDED TOAST (Minimalism Dark · Layout 2 — Message Card + Right-Side Vertical Action Stack) -->
+    <div class="w-full rounded-[16px] bg-[#09090B] pb-5 flex flex-col items-center overflow-hidden">
+      <div class="w-full h-[3px] bg-[#141416]"></div>
+      <div class="relative w-[480px] flex flex-col items-center">
+        <svg class="absolute top-0 -left-[18px] w-[18px] h-[18px] pointer-events-none" viewBox="0 0 18 18"><path d="M0 0 H18 V18 A18 18 0 0 0 0 0 Z" fill="#141416"/></svg>
+        <svg class="absolute top-0 -right-[18px] w-[18px] h-[18px] pointer-events-none" viewBox="0 0 18 18"><path d="M0 0 H18 A18 18 0 0 0 0 18 Z" fill="#141416"/></svg>
+        <div class="w-full bg-[#141416] text-[#FAFAFA] rounded-b-[24px] px-4 pt-2.5 pb-3.5 flex flex-col gap-2.5 shadow-[0_18px_40px_rgba(0,0,0,0.7)]">
+          <div class="flex items-stretch gap-3">
+            <!-- Left Content Card -->
+            <div class="flex-1 bg-[#1E1E22] rounded-[16px] p-3 flex flex-col justify-between gap-2 min-w-0">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <div class="relative w-9 h-9 rounded-[10px] bg-[#27272A] flex items-center justify-center shrink-0">
+                    <span class="w-5 h-5 rounded-full bg-[#FAFAFA] text-[#09090B] text-[11px] font-bold flex items-center justify-center">D</span>
+                    <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#FAFAFA] ring-2 ring-[#1E1E22]"></span>
+                  </div>
+                  <span class="text-[13px] font-semibold text-[#FAFAFA] truncate">#general — Alex</span>
+                </div>
+                <span style="font-family:'JetBrains Mono',monospace" class="text-[10px] text-[#71717A] shrink-0">Discord · now</span>
+              </div>
+              <span class="text-[12px] text-[#A1A1AA] leading-snug">Deploy staging barusan sukses, cek log!</span>
+            </div>
+
+            <!-- Right Vertical Action Stack -->
+            <div class="w-[86px] flex flex-col gap-1.5 shrink-0">
+              <button type="button" class="flex-1 rounded-[10px] bg-[#FAFAFA] hover:bg-[#E4E4E7] text-[#09090B] text-[11px] font-semibold transition-colors">Dismiss</button>
+              <div class="flex gap-1.5 h-8">
+                <button type="button" class="flex-1 rounded-[10px] bg-[#1E1E22] hover:bg-[#27272A] text-[11px] font-medium text-[#FAFAFA] transition-colors">Inbox</button>
+                <button type="button" aria-label="Settings" class="w-8 rounded-[10px] bg-[#1E1E22] hover:bg-[#27272A] flex items-center justify-center text-[#A1A1AA] hover:text-[#FAFAFA] transition-colors">
+                  <span class="material-symbols-outlined text-[14px]">settings</span>
+                </button>
+              </div>
+            </div>
+          </div>
+          <!-- Bottom Progress -->
+          <div class="w-full h-[2px] rounded-full bg-[#27272A] overflow-hidden">
+            <div class="h-full w-[74%] rounded-full bg-[#FAFAFA]"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

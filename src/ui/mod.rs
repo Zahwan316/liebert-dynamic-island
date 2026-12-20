@@ -1421,13 +1421,14 @@ impl IslandApp {
         }
     }
 
-    fn lyric_fetch_opts(&self) -> (bool, bool, KaraokeLyricMode, bool, String) {
+    fn lyric_fetch_opts(&self) -> (bool, bool, KaraokeLyricMode, bool, String, crate::config::LyricSource) {
         (
             self.config.show_lyrics,
             self.config.romaji_lyrics,
             self.config.karaoke_lyric_mode,
             self.config.translate_lyrics,
             self.config.lyric_translate_lang.clone(),
+            self.config.lyric_source,
         )
     }
 
@@ -1463,6 +1464,7 @@ impl IslandApp {
             translate_lang,
             need_romaji: self.config.romaji_lyrics
                 || self.config.karaoke_lyric_mode == KaraokeLyricMode::Romaji,
+            source: self.config.lyric_source,
         });
     }
 
@@ -2388,7 +2390,7 @@ impl IslandApp {
     fn sync_runtime_config(
         &mut self,
         ctx: &egui::Context,
-        prev_lyric_opts: (bool, bool, KaraokeLyricMode, bool, String),
+        prev_lyric_opts: (bool, bool, KaraokeLyricMode, bool, String, crate::config::LyricSource),
         now: Instant,
     ) {
         if !visible_tabs(&self.config).contains(&self.active_tab) {

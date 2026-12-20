@@ -229,6 +229,7 @@ impl DaemonState {
             duration_secs: (track.duration_ms > 0).then_some(track.duration_ms / 1000),
             translate_lang,
             need_romaji,
+            source: self.config.lyric_source,
         });
     }
 }
@@ -429,6 +430,7 @@ pub fn run_daemon(demo_mode: bool) -> ExitCode {
                         daemon.config.lyric_translate_lang.clone(),
                         daemon.config.romaji_lyrics,
                         daemon.config.karaoke_lyric_mode,
+                        daemon.config.lyric_source,
                     );
                     daemon.config = cfg;
                     daemon
@@ -453,6 +455,7 @@ pub fn run_daemon(demo_mode: bool) -> ExitCode {
                         daemon.config.lyric_translate_lang.clone(),
                         daemon.config.romaji_lyrics,
                         daemon.config.karaoke_lyric_mode,
+                        daemon.config.lyric_source,
                     );
                     if new_lyric_opts != prev_lyric_opts && daemon.media.is_some() {
                         if daemon.config.show_lyrics {

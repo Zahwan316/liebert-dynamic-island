@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    body { font-family: 'Inter', sans-serif; margin: 0; background: transparent; }
+    .material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 20; font-size: 17px; line-height: 1; }
+  </style>
+</head>
+<body>
+  <div class="w-[560px]">
+    <div class="w-full rounded-[16px] bg-[#09090B] pb-5 flex flex-col items-center overflow-hidden">
+      <div class="w-full h-[3px]" style="background:#141416"></div>
+      <div class="relative w-[504px] flex flex-col items-center">
+        <svg class="absolute top-0 -left-[16px] w-[16px] h-[16px] pointer-events-none" viewBox="0 0 16 16"><path d="M16 0H0C8.83656 0 16 7.16344 16 16V0Z" fill="#141416"/></svg>
+        <svg class="absolute top-0 -right-[16px] w-[16px] h-[16px] pointer-events-none" viewBox="0 0 16 16"><path d="M0 0H16C7.16344 0 0 7.16344 0 16V0Z" fill="#141416"/></svg>
+        <div class="w-full bg-[#141416] text-[#FAFAFA] shadow-[0_14px_34px_rgba(0,0,0,0.65)] rounded-b-[24px] px-4 pt-2.5 pb-4 flex flex-col gap-3">
+          <div class="flex justify-center">
+            <div class="w-16 h-1.5 rounded-full bg-[#27272A] flex items-center justify-end pr-1">
+              <span class="w-1 h-1 rounded-full bg-[#FAFAFA]/70"></span>
+            </div>
+          </div>
+          
+  <!-- Layout 4: Grouped App Stack + Inline Quick Actions -->
+  <div class="flex items-center justify-between gap-2">
+    <div>
+      <h1 class="text-[16px] font-semibold leading-tight">Notifications</h1>
+      <p style="font-family:'JetBrains Mono',monospace" class="text-[10.5px] text-[#A1A1AA] mt-0.5">00:37 · Tue, Dec 15</p>
+    </div>
+    <div class="flex items-center gap-1.5">
+      <button type="button" class="h-7 px-2.5 rounded-full bg-[#FAFAFA] text-[#09090B] text-[11px] font-semibold">Popups On</button>
+      <button type="button" class="h-7 px-2 rounded-full bg-[#27272A] border border-[#3F3F46] text-[#FAFAFA] text-[11px]">DND</button>
+      <button type="button" class="h-7 px-2 rounded-full bg-[#27272A] border border-[#3F3F46] text-[#FAFAFA] text-[11px]">Clear</button>
+    </div>
+  </div>
+  <div class="rounded-[12px] bg-[#1E1E22] border border-[#27272A] p-3 flex flex-col gap-2.5">
+    <div class="flex items-center justify-between text-[10.5px] text-[#A1A1AA] border-b border-[#27272A] pb-1.5">
+      <span class="font-semibold text-[#FAFAFA]">WhatsApp · 1</span>
+      <span>16m ago</span>
+    </div>
+    <div class="flex items-center justify-between gap-2">
+      <div class="min-w-0">
+        <p class="text-[12.5px] font-semibold truncate">Budi</p>
+        <p class="text-[11.5px] text-[#A1A1AA] truncate">Meeting jam 14:00 jadi pindah ke Discord?</p>
+      </div>
+      <button type="button" class="px-2.5 py-1 rounded-full bg-[#27272A] border border-[#3F3F46] text-[10.5px] text-[#FAFAFA] shrink-0">Reply</button>
+    </div>
+  </div>
+  <div class="rounded-[12px] bg-[#1E1E22] border border-[#27272A] p-3 flex flex-col gap-2.5">
+    <div class="flex items-center justify-between text-[10.5px] text-[#A1A1AA] border-b border-[#27272A] pb-1.5">
+      <span class="font-semibold text-[#FAFAFA]">Vesktop · 1</span>
+      <span>4h ago</span>
+    </div>
+    <div class="flex items-center justify-between gap-2">
+      <div class="min-w-0">
+        <p class="text-[12.5px] font-semibold truncate">omegainfinite (#announcements)</p>
+        <p class="text-[11.5px] text-[#A1A1AA] truncate"># What makes CSGO special? Is it the game mechanics...</p>
+      </div>
+      <button type="button" class="px-2.5 py-1 rounded-full bg-[#27272A] border border-[#3F3F46] text-[10.5px] text-[#FAFAFA] shrink-0">Dismiss</button>
+    </div>
+  </div>
+
+          
+                  <!-- Bottom Page Indicator -->
+          <div class="flex justify-center pt-0.5">
+            <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[#27272A]" style="background:#1E1E22">
+              <span class="w-1.5 h-1.5 rounded-full opacity-35" style="background:#A1A1AA"></span>
+              <span class="w-3.5 h-1.5 rounded-full" style="background:#FAFAFA"></span>
+              <span class="w-1.5 h-1.5 rounded-full opacity-35" style="background:#A1A1AA"></span>
+              <span class="w-1.5 h-1.5 rounded-full opacity-35" style="background:#A1A1AA"></span>
+              <span class="w-1.5 h-1.5 rounded-full opacity-35" style="background:#A1A1AA"></span>
+              <span class="w-1.5 h-1.5 rounded-full opacity-35" style="background:#A1A1AA"></span>
+              <span class="w-1.5 h-1.5 rounded-full opacity-35" style="background:#A1A1AA"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

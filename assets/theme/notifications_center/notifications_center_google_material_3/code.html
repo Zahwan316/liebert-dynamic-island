@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Notifications Center (Google Material 3 · Dynamic Island)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@500;600;700&family=Red+Hat+Text:wght@400;500;600&family=Spline+Sans+Mono:wght@400;500&family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20,300,0,0&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      margin: 0;
+      background: transparent;
+      font-family: 'Red Hat Text', sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .font-display { font-family: 'Instrument Sans', sans-serif; }
+    .font-mono-num { font-family: 'Spline Sans Mono', monospace; }
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 20;
+    }
+  </style>
+</head>
+<body>
+  <!-- Desktop / Screen Top Edge Preview Frame -->
+  <div class="w-[560px] bg-gradient-to-b from-[#09080C] via-[#1B1726]/70 to-transparent pt-0 px-5 pb-5 flex flex-col items-center rounded-[20px]">
+    <!-- Top Screen Bezel Strip -->
+    <div class="w-full h-[3px] bg-[#141218]"></div>
+
+    <!-- Dynamic Island Notch Wrapper -->
+    <div class="relative w-[500px] flex justify-center">
+      <!-- Left Concave Notch Ear -->
+      <svg class="absolute top-0 -left-[18px] w-[18px] h-[18px] pointer-events-none" viewBox="0 0 18 18" fill="none">
+        <path d="M18 0H0C9.94113 0 18 8.05887 18 18V0Z" fill="#141218" />
+      </svg>
+      <!-- Right Concave Notch Ear -->
+      <svg class="absolute top-0 -right-[18px] w-[18px] h-[18px] pointer-events-none" viewBox="0 0 18 18" fill="none">
+        <path d="M0 0H18C8.05887 0 0 8.05887 0 18V0Z" fill="#141218" />
+      </svg>
+
+      <!-- Notch Body (Google Material 3 Dark) -->
+      <div class="w-full bg-[#141218] text-[#E6E0E9] rounded-b-[28px] px-5 pt-2.5 pb-5 border-x border-b border-[#49454F]/40 shadow-[0_22px_50px_rgba(0,0,0,0.65)] flex flex-col gap-3.5">
+        <!-- Dynamic Island Notch Sensor Pill -->
+        <div class="flex justify-center">
+          <div class="w-16 h-1.5 rounded-full bg-[#2B2930] flex items-center justify-end pr-1">
+            <span class="w-1 h-1 rounded-full bg-[#A8C7FA]/55"></span>
+          </div>
+        </div>
+
+        <!-- Top Header -->
+        <div class="flex items-start justify-between gap-2 px-0.5">
+          <div>
+            <h1 class="font-display text-[20px] font-semibold tracking-[-0.015em] text-[#E6E0E9] leading-tight">Notifications</h1>
+            <p class="font-mono-num text-[11.5px] text-[#CAC4D0] mt-0.5">00:37 · Tue, Dec 15</p>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button type="button" class="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-[#4F378B] text-[#EADDFF] text-[11.5px] font-medium hover:bg-[#5B429B] transition-colors">
+              <span class="w-1.5 h-1.5 rounded-full bg-[#D0BCFF]"></span>
+              <span>Popups On</span>
+            </button>
+            <button type="button" class="h-8 px-2.5 rounded-full bg-[#2B2930] text-[#CAC4D0] text-[11.5px] font-medium hover:bg-[#36343B] hover:text-[#E6E0E9] transition-colors">
+              DND
+            </button>
+            <button type="button" class="h-8 px-2.5 rounded-full bg-[#2B2930] text-[#CAC4D0] text-[11.5px] font-medium hover:bg-[#36343B] hover:text-[#E6E0E9] transition-colors">
+              Clear
+            </button>
+            <button type="button" aria-label="Notification settings" class="w-8 h-8 rounded-full bg-[#2B2930] text-[#CAC4D0] flex items-center justify-center hover:bg-[#36343B] hover:text-[#E6E0E9] transition-colors">
+              <span class="material-symbols-outlined text-[17px]">settings</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Subheader -->
+        <div class="flex items-center justify-between px-0.5">
+          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#332D41] text-[#D0BCFF] text-[11px] font-medium">2 recent</span>
+          <button type="button" class="inline-flex items-center gap-1 text-[12px] font-medium text-[#A8C7FA] hover:text-[#D3E3FD] transition-colors">
+            <span>All apps</span>
+            <span class="material-symbols-outlined text-[16px]">expand_more</span>
+          </button>
+        </div>
+
+        <!-- Notification Stack -->
+        <div class="flex flex-col gap-2.5">
+          <!-- Notification 1 -->
+          <div class="bg-[#211F26] hover:bg-[#2B2930] transition-colors rounded-[20px] p-3.5 flex items-start gap-3 border border-[#49454F]/30">
+            <div class="w-9 h-9 rounded-full bg-[#004A77] text-[#C2E7FF] flex items-center justify-center font-display font-semibold text-[14px] shrink-0">
+              W
+            </div>
+            <div class="flex-1 min-w-0">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-display text-[13.5px] font-semibold text-[#E6E0E9] truncate">Budi</span>
+                <span class="font-mono-num text-[11px] text-[#CAC4D0] shrink-0">WhatsApp · 16m</span>
+              </div>
+              <p class="text-[12.5px] text-[#CAC4D0] leading-[1.45] mt-1">Meeting jam 14:00 jadi pindah ke Discord?</p>
+            </div>
+          </div>
+
+          <!-- Notification 2 -->
+          <div class="bg-[#211F26] hover:bg-[#2B2930] transition-colors rounded-[20px] p-3.5 flex items-start gap-3 border border-[#49454F]/30">
+            <div class="w-9 h-9 rounded-full bg-[#4F378B] text-[#EADDFF] flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-[19px]">forum</span>
+            </div>
+            <div class="flex-1 min-w-0">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-display text-[13.5px] font-semibold text-[#E6E0E9] truncate">omegainfinite (#announcements)</span>
+                <span class="font-mono-num text-[11px] text-[#CAC4D0] shrink-0">vesktop · 4h</span>
+              </div>
+              <p class="text-[12.5px] text-[#CAC4D0] leading-[1.45] mt-1 line-clamp-2"># What makes CSGO special? Is it the game mechanics or are the moments you spend on the game with your friends...</p>
+            </div>
+          </div>
+        </div>
+
+                  <!-- Bottom Page Indicator Dots -->
+          <div class="flex justify-center pt-0.5">
+            <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#211F26] border border-[#49454F]/30">
+              <span class="w-1.5 h-1.5 rounded-full bg-[#49454F]"></span>
+              <span class="w-3.5 h-1.5 rounded-full bg-[#D0BCFF]"></span>
+              <span class="w-1.5 h-1.5 rounded-full bg-[#49454F]"></span>
+              <span class="w-1.5 h-1.5 rounded-full bg-[#49454F]"></span>
+              <span class="w-1.5 h-1.5 rounded-full bg-[#49454F]"></span>
+              <span class="w-1.5 h-1.5 rounded-full bg-[#49454F]"></span>
+              <span class="w-1.5 h-1.5 rounded-full bg-[#49454F]"></span>
+            </div>
+          </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

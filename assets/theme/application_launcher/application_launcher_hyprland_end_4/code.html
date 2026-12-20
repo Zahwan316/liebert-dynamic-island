@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    body { font-family: 'Space Grotesk', sans-serif; margin: 0; background: transparent; }
+    .material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 20; font-size: 16px; line-height: 1; }
+  </style>
+</head>
+<body>
+  <!-- Variation 3: Hyprland end-4 (Layout Variation 1) -->
+  <div class="w-[520px] bg-[#0F1117] text-[#E6E9F2] border border-[#232736] rounded-[22px] p-4 flex flex-col gap-3.5 shadow-[0_22px_50px_rgba(0,0,0,0.6)]">
+    <!-- Top Search Hero -->
+    <div class="flex items-center gap-2">
+      <div class="flex-1 bg-[#161923] border border-[#232736] rounded-[12px] px-3.5 py-2.5 flex items-center gap-2.5">
+        <span class="material-symbols-outlined text-[#B4C5FF] text-[18px]">search</span>
+        <span class="text-[12px] text-[#8F96AB] truncate">Search applications, commands, or categories...</span>
+      </div>
+      <button type="button" aria-label="Refresh" class="w-10 h-10 rounded-[12px] bg-[#161923] border border-[#232736] hover:bg-[#1B1F2C] flex items-center justify-center text-[#8F96AB]">
+        <span class="material-symbols-outlined text-[17px]">refresh</span>
+      </button>
+      <button type="button" aria-label="Close" class="w-10 h-10 rounded-[12px] bg-[#161923] border border-[#232736] hover:bg-[#1B1F2C] flex items-center justify-center text-[#8F96AB]">
+        <span class="material-symbols-outlined text-[17px]">close</span>
+      </button>
+    </div>
+
+    <!-- Category Pills + View Switcher -->
+    <div class="flex items-center justify-between gap-2 flex-wrap">
+      <div class="flex items-center gap-1.5">
+        <span class="px-3 py-1 rounded-[10px] bg-[#B4C5FF] text-[#0F1117] text-[11px] font-semibold">All</span>
+        <span class="px-2.5 py-1 rounded-[10px] bg-[#161923] text-[#8F96AB] text-[11px]">Web</span>
+        <span class="px-2.5 py-1 rounded-[10px] bg-[#161923] text-[#8F96AB] text-[11px]">Dev</span>
+        <span class="px-2.5 py-1 rounded-[10px] bg-[#161923] text-[#8F96AB] text-[11px]">Media</span>
+        <span class="px-2.5 py-1 rounded-[10px] bg-[#161923] text-[#8F96AB] text-[11px]">Games</span>
+        <span class="px-2.5 py-1 rounded-[10px] bg-[#161923] text-[#8F96AB] text-[11px]">Sys</span>
+      </div>
+      <div class="flex items-center gap-1 bg-[#161923] rounded-[10px] p-0.5">
+        <span class="px-2 py-0.5 rounded-[8px] bg-[#1E2436] text-[#B4C5FF] text-[10px] font-medium">Grid</span>
+        <span class="px-2 py-0.5 rounded-[8px] text-[#8F96AB] text-[10px]">List</span>
+        <span style="font-family:'JetBrains Mono',monospace" class="px-2 py-0.5 rounded-[8px] text-[#8F96AB] text-[10px]">A-Z</span>
+      </div>
+    </div>
+
+    <!-- 2-Column App Card Grid -->
+    <div class="flex flex-col gap-2">
+      <span style="font-family:'JetBrains Mono',monospace" class="text-[11px] font-medium text-[#8F96AB] px-1">A · 2</span>
+      <div class="grid grid-cols-2 gap-2">
+        <div class="bg-[#161923] rounded-[14px] p-2.5 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-9 h-9 rounded-[10px] bg-[#E85D75] text-white font-bold text-[13px] flex items-center justify-center shrink-0">A</div>
+            <span class="text-[12px] font-medium truncate">Alacritty</span>
+          </div>
+          <button type="button" class="px-2.5 py-1 rounded-[8px] bg-[#1B1F2C] hover:bg-[#252B3D] text-[10px] font-medium text-[#B4C5FF] shrink-0">Open</button>
+        </div>
+        <div class="bg-[#161923] rounded-[14px] p-2.5 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-9 h-9 rounded-[10px] bg-[#1D2D3E] text-[#8AB4F8] flex items-center justify-center shrink-0"><span class="material-symbols-outlined text-[18px]">deployed_code</span></div>
+            <span class="text-[12px] font-medium truncate">AppImageLauncher</span>
+          </div>
+          <button type="button" class="px-2.5 py-1 rounded-[8px] bg-[#1B1F2C] hover:bg-[#252B3D] text-[10px] font-medium text-[#B4C5FF] shrink-0">Open</button>
+        </div>
+      </div>
+
+      <span style="font-family:'JetBrains Mono',monospace" class="text-[11px] font-medium text-[#8F96AB] px-1 pt-1">B · 5</span>
+      <div class="grid grid-cols-2 gap-2">
+        <div class="bg-[#161923] rounded-[14px] p-2.5 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-9 h-9 rounded-[10px] bg-[#2D2218] text-[#F59E0B] flex items-center justify-center shrink-0"><span class="material-symbols-outlined text-[18px]">view_in_ar</span></div>
+            <span class="text-[12px] font-medium truncate">Blender</span>
+          </div>
+          <button type="button" class="px-2.5 py-1 rounded-[8px] bg-[#1B1F2C] hover:bg-[#252B3D] text-[10px] font-medium text-[#B4C5FF] shrink-0">Open</button>
+        </div>
+        <div class="bg-[#161923] rounded-[14px] p-2.5 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-9 h-9 rounded-[10px] bg-[#331B16] text-[#FB7185] flex items-center justify-center shrink-0"><span class="material-symbols-outlined text-[18px]">public</span></div>
+            <span class="text-[12px] font-medium truncate">Brave</span>
+          </div>
+          <button type="button" class="px-2.5 py-1 rounded-[8px] bg-[#1B1F2C] hover:bg-[#252B3D] text-[10px] font-medium text-[#B4C5FF] shrink-0">Open</button>
+        </div>
+        <div class="bg-[#161923] rounded-[14px] p-2.5 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-9 h-9 rounded-[10px] bg-[#2C161A] text-[#F43F5E] font-bold text-[13px] flex items-center justify-center shrink-0">B</div>
+            <span class="text-[12px] font-medium truncate">btop++</span>
+          </div>
+          <button type="button" class="px-2.5 py-1 rounded-[8px] bg-[#1B1F2C] hover:bg-[#252B3D] text-[10px] font-medium text-[#B4C5FF] shrink-0">Open</button>
+        </div>
+        <div class="bg-[#161923] rounded-[14px] p-2.5 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-9 h-9 rounded-[10px] bg-[#1F242D] text-[#FB923C] flex items-center justify-center shrink-0"><span class="material-symbols-outlined text-[18px]">settings_suggest</span></div>
+            <span class="text-[12px] font-medium truncate">Btrfs Assistant</span>
+          </div>
+          <button type="button" class="px-2.5 py-1 rounded-[8px] bg-[#1B1F2C] hover:bg-[#252B3D] text-[10px] font-medium text-[#B4C5FF] shrink-0">Open</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom User & Quick Actions -->
+    <div class="flex items-center justify-between pt-2 border-t border-[#232736]">
+      <div class="flex items-center gap-2.5">
+        <div class="w-9 h-9 rounded-full bg-[#B4C5FF] text-[#0F1117] font-bold text-[13px] flex items-center justify-center">S</div>
+        <div class="flex flex-col leading-tight">
+          <span class="text-[12px] font-semibold">skyl</span>
+          <span class="text-[10px] text-[#8F96AB]">Local Account · 91 apps</span>
+        </div>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <button type="button" aria-label="Screenshot" class="w-8 h-8 rounded-[10px] bg-[#161923] flex items-center justify-center text-[#8F96AB]"><span class="material-symbols-outlined text-[15px]">photo_camera</span></button>
+        <button type="button" aria-label="Settings" class="w-8 h-8 rounded-[10px] bg-[#161923] flex items-center justify-center text-[#8F96AB]"><span class="material-symbols-outlined text-[15px]">settings</span></button>
+        <button type="button" aria-label="Power" class="w-9 h-9 rounded-[10px] bg-[#B4C5FF] text-[#0F1117] flex items-center justify-center"><span class="material-symbols-outlined text-[17px]">power_settings_new</span></button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

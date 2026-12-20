@@ -8,6 +8,26 @@ tags:
 
 # 04 - Changelog & Dev Log
 
+## 2026-12-20
+
+### Added (v0.6.4)
+- `src/config.rs`, `src/ui/settings.rs`, `assets/theme/*/RULES.md`: Menambahkan 16 tema baru dari folder `assets/theme/` (`Minimalism Dark`, `Minimalism`, `Flat`, `Glassmorphism`, `Claymorphism`, `Neo Brutalism`, `Neumorphism`, `Cozy`, `Anime`, `Cyberpunk 2077 (Asset)`, `macOS Style`, `Windows 11 Fluent`, `Google Material 3`, `Hyprland Caelestia`, `Hyprland end-4`, `Hyprland Noctalia`), menjadikan **`Minimalism Dark`** sebagai tema default, mengelompokkan seluruh 49 tema lama ke dalam koleksi **`Liebert`** (`ThemeCollection`), serta menyinkronkan warna widget & dock (`WidgetTheme::Auto` / `DockTheme::Auto`) secara otomatis mengikuti tema yang dipilih. Terkait [[01 - Arsitektur & Spesifikasi]] & [[03 - Catatan Rapat & Keputusan]].
+- `src/config.rs`, `src/lyrics.rs`, `src/daemon.rs`, `src/ui/mod.rs`, `src/ui/settings.rs`: Menambahkan 4 sumber lirik baru (**Better Lyrics**, **Unison**, **BiniLyrics (`lrc.red`)**, **QQMusic**) via `LyricSource`, parser TTML pure-Rust (`parse_ttml` dengan dukungan word-by-word `<span begin="...">` & decode entitas XML), decoder base64 pure-Rust untuk LRC QQMusic, serta **fallback lintas-sumber otomatis** bila salah satu sumber gagal atau kosong di **Windows dan Linux**.
+- `assets/theme/RULES.md`, `assets/theme/*/RULES.md`: Menambahkan file aturan `RULES.md` pada root `assets/theme/` dan 7 folder kategori utama, termasuk aturan wajib bahwa **seluruh tombol & kontrol berfungsi penuh di Windows dan Linux**.
+
+### Changed (v0.6.4)
+- `src/ui/desktop_clock.rs`: Memperkuat animasi widget lirik **`Word by Word (Pop)`** (`WidgetLyricLayout::WordByWordPop`) agar jauh lebih ekspresif di Windows dan Linux (kurva elastic overshoot `0.58x -> 1.44x -> 0.95x -> 1.08x`, bounce vertikal, glow & shockwave ring, percikan partikel mikro di sekitar kata aktif, underline kinetic flash, color punch putih/tinta → aksen, depth shadow, jadwal repaint `16 ms`, serta menghormati `reduced_motion`).
+- `src/ui/settings.rs`: Menghapus badge `NEW` versi `0.6.3` pada `Dock color source` sesuai [[AGENTS.md]] §9 dan menambahkan badge `NEW` pada pemilih **`Preset`** (berkelompok `Asset Themes` + `Liebert`) serta **`Lyric source`**.
+- `src/lyrics.rs`: Mengurangi kapasitas `MAX_RAW_LYRICS_CACHE` / `MAX_ENRICHED_LYRICS_CACHE` dari `8` ke `6` dan memanggil `shrink_to_fit()` pada data TTML tersimpan.
+
+### Fixed (v0.6.4)
+- `src/ui/desktop_clock.rs`, `src/ui/dock.rs`: Memperbaiki layout context menu klik kanan pada **seluruh widget desktop** (adaptif 2-kolom Bento vs 1-kolom stacked saat lebar `< 256 px`, ukuran tombol/pill proporsional tanpa overflow, dibungkus `egui::ScrollArea::vertical()`, latar mengikuti tema aktif, kontras teks chip berbasis luminansi aksen, serta ukuran jendela popup `estimate_single_widget_size` diperluas menjadi `348×316`) dan menambahkan clamp viewport + `ScrollArea::vertical()` + tombol `Escape` pada context menu Dock & All Applications di Windows dan Linux.
+
+### Notes (RAM Budget v0.6.4)
+- Pengukuran live `--demo` `--release` di Linux (`WAYLAND_DISPLAY=wayland-1`, PID `401330`): **`VmRSS = 20,348 kB` (~19.9 MB)**, **`Pss = 17,306 kB` (~16.9 MB)** (`RssAnon = 4,752 kB`, `RssFile = 13,864 kB`, `RssShmem = 1,732 kB`, `Pss_Anon = 4,752 kB`, `Pss_File = 10,832 kB`, `Pss_Shmem = 1,722 kB`) — turun ~4.2 MB `VmRSS` dibanding `v0.6.3` (`24,568 kB`). Target `< 10 MB` ([[AGENTS.md]] §7) tetap belum tercapai dan dicatat sebagai utang teknis karena halaman file biner + font (`Pss_File`) serta buffer `wl_shm` sudah melebihi `10 MB` sebelum heap `RssAnon`.
+- `cargo test`: **158 passed, 0 failed**. `cargo clippy --all-targets -- -D warnings`: **bersih (0 warning)**.
+- Catatan packaging host Linux: `target/release/liebert-dynamic-island`, `dist/liebert-dynamic-island-linux-x86_64.tar.gz`, dan `dist/liebert-dynamic-island-aur-0.6.4.tar.gz` berhasil dibangun; `appimagetool`/`mksquashfs` dan `makensis` tidak terpasang di host sehingga `.AppImage` dan Windows NSIS `.exe` ditangani oleh workflow CI `.github/workflows/release.yml` pada tag `v0.6.4`.
+
 ## 2026-12-13
 
 ### Added (v0.6.3)

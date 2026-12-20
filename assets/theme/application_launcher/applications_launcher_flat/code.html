@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    body { font-family: 'Plus Jakarta Sans', sans-serif; margin: 0; background: transparent; }
+    .material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 20; font-size: 17px; line-height: 1; }
+  </style>
+</head>
+<body>
+  <div class="w-[540px] rounded-[14px] bg-[#0F172A] p-3">
+    <div class="w-full rounded-[14px] bg-[#1E293B] text-[#F8FAFC] p-4 flex flex-col gap-3">
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-[15px] font-bold">Applications</span>
+        <div class="flex items-center gap-1.5 text-[10px]">
+          <span class="px-2.5 py-1 rounded-[8px] bg-[#38BDF8] text-[#0F172A] font-semibold">Grid</span>
+          <span class="px-2.5 py-1 rounded-[8px] bg-[#334155] text-[#F8FAFC]">List</span>
+          <span class="px-2.5 py-1 rounded-[8px] bg-[#334155] text-[#F8FAFC]">A - Z</span>
+        </div>
+      </div>
+
+      <div class="rounded-[10px] border-0 px-3 py-2 flex items-center gap-2" style="background:#334155">
+        <span class="material-symbols-outlined text-[16px]" style="color:#38BDF8">search</span>
+        <span class="text-[12px] opacity-70 truncate">Search applications, commands, or categories...</span>
+      </div>
+
+      <div class="flex items-center gap-1.5 flex-wrap text-[11px]">
+        <span class="px-3 py-1 rounded-[8px] bg-[#38BDF8] text-[#0F172A] font-semibold">All</span>
+        <span class="px-2.5 py-1 rounded-[8px] bg-[#334155] text-[#F8FAFC]">Web</span>
+        <span class="px-2.5 py-1 rounded-[8px] bg-[#334155] text-[#F8FAFC]">Dev</span>
+        <span class="px-2.5 py-1 rounded-[8px] bg-[#334155] text-[#F8FAFC]">Media</span>
+        <span class="px-2.5 py-1 rounded-[8px] bg-[#334155] text-[#F8FAFC]">Games</span>
+        <span class="px-2.5 py-1 rounded-[8px] bg-[#334155] text-[#F8FAFC]">Sys</span>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2">
+        
+        <div class="rounded-[10px] border-0 p-2.5 flex items-center justify-between gap-2" style="background:#273549">
+          <div class="flex items-center gap-2 min-w-0">
+            <div class="w-8 h-8 rounded-[10px] text-white font-bold text-[11px] flex items-center justify-center shrink-0" style="background:#E85D75">A</div>
+            <span class="text-[12px] font-medium truncate">Alacritty</span>
+          </div>
+          <button type="button" class="px-2 py-0.5 text-[10px] rounded-[8px] bg-[#334155] text-[#F8FAFC] shrink-0">Open</button>
+        </div>
+        <div class="rounded-[10px] border-0 p-2.5 flex items-center justify-between gap-2" style="background:#273549">
+          <div class="flex items-center gap-2 min-w-0">
+            <div class="w-8 h-8 rounded-[10px] text-white font-bold text-[11px] flex items-center justify-center shrink-0" style="background:#3B82F6">AI</div>
+            <span class="text-[12px] font-medium truncate">AppImageLauncher</span>
+          </div>
+          <button type="button" class="px-2 py-0.5 text-[10px] rounded-[8px] bg-[#334155] text-[#F8FAFC] shrink-0">Open</button>
+        </div>
+        <div class="rounded-[10px] border-0 p-2.5 flex items-center justify-between gap-2" style="background:#273549">
+          <div class="flex items-center gap-2 min-w-0">
+            <div class="w-8 h-8 rounded-[10px] text-white font-bold text-[11px] flex items-center justify-center shrink-0" style="background:#F59E0B">BL</div>
+            <span class="text-[12px] font-medium truncate">Blender</span>
+          </div>
+          <button type="button" class="px-2 py-0.5 text-[10px] rounded-[8px] bg-[#334155] text-[#F8FAFC] shrink-0">Open</button>
+        </div>
+        <div class="rounded-[10px] border-0 p-2.5 flex items-center justify-between gap-2" style="background:#273549">
+          <div class="flex items-center gap-2 min-w-0">
+            <div class="w-8 h-8 rounded-[10px] text-white font-bold text-[11px] flex items-center justify-center shrink-0" style="background:#FB7185">BR</div>
+            <span class="text-[12px] font-medium truncate">Brave</span>
+          </div>
+          <button type="button" class="px-2 py-0.5 text-[10px] rounded-[8px] bg-[#334155] text-[#F8FAFC] shrink-0">Open</button>
+        </div>
+        <div class="rounded-[10px] border-0 p-2.5 flex items-center justify-between gap-2" style="background:#273549">
+          <div class="flex items-center gap-2 min-w-0">
+            <div class="w-8 h-8 rounded-[10px] text-white font-bold text-[11px] flex items-center justify-center shrink-0" style="background:#F43F5E">BT</div>
+            <span class="text-[12px] font-medium truncate">btop++</span>
+          </div>
+          <button type="button" class="px-2 py-0.5 text-[10px] rounded-[8px] bg-[#334155] text-[#F8FAFC] shrink-0">Open</button>
+        </div>
+        <div class="rounded-[10px] border-0 p-2.5 flex items-center justify-between gap-2" style="background:#273549">
+          <div class="flex items-center gap-2 min-w-0">
+            <div class="w-8 h-8 rounded-[10px] text-white font-bold text-[11px] flex items-center justify-center shrink-0" style="background:#FB923C">BA</div>
+            <span class="text-[12px] font-medium truncate">Btrfs Assistant</span>
+          </div>
+          <button type="button" class="px-2 py-0.5 text-[10px] rounded-[8px] bg-[#334155] text-[#F8FAFC] shrink-0">Open</button>
+        </div>
+      </div>
+
+      <div class="pt-2 border-t border-black/10 flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <div class="w-8 h-8 rounded-[8px] flex items-center justify-center font-bold text-[12px]" style="background:#38BDF8;color:#0F172A">S</div>
+          <div class="flex flex-col leading-tight">
+            <span class="text-[12px] font-semibold">skyl</span>
+            <span class="text-[10px] opacity-70">Local Account · 91 apps</span>
+          </div>
+        </div>
+        <button type="button" aria-label="Power" class="w-8 h-8 rounded-[8px] bg-[#334155] text-[#F8FAFC] flex items-center justify-center">
+          <span class="material-symbols-outlined text-[15px]">power_settings_new</span>
+        </button>
+      </div>
+    </div>
+  </div>
+</body></html>

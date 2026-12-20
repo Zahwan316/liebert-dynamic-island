@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Liebert Dynamic Island Suite (Hyprland · Noctalia)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@500;600;700&family=Red+Hat+Text:wght@400;500;600&family=Spline+Sans+Mono:wght@400;500&family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20,300,0,0&display=swap" rel="stylesheet" />
+  <style>
+    body { margin: 0; background: transparent; font-family: 'Red Hat Text', sans-serif; -webkit-font-smoothing: antialiased; }
+    .font-display { font-family: 'Instrument Sans', sans-serif; }
+    .font-mono-num { font-family: 'Spline Sans Mono', monospace; }
+    .material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 20; }
+  </style>
+</head>
+<body>
+  <div class="w-[960px] flex flex-col gap-6">
+    <!-- 1. COMPACT NOTCHES ROW -->
+    <div class="grid grid-cols-2 gap-5">
+      
+      <div class="bg-gradient-to-b from-[#06070A] via-[#131726]/70 to-transparent pt-0 px-4 pb-4 flex flex-col items-center rounded-[20px]">
+        <div class="w-full h-[3px]" style="background:#0D0F14"></div>
+        <div class="relative w-[220px] flex justify-center">
+          <svg class="absolute top-0 -left-[12px] w-[12px] h-[12px]" viewBox="0 0 12 12" fill="none"><path d="M12 0H0C6.62 0 12 5.38 12 12V0Z" fill="#0D0F14"/></svg>
+          <svg class="absolute top-0 -right-[12px] w-[12px] h-[12px]" viewBox="0 0 12 12" fill="none"><path d="M0 0H12C5.38 0 0 5.38 0 12V0Z" fill="#0D0F14"/></svg>
+          <div class="w-full text-[#C0CAF5] rounded-b-[14px] px-5 py-2 shadow-[0_20px_44px_rgba(0,0,0,0.68)]" style="background:#0D0F14">
+            <div class="flex items-center justify-center gap-3"><svg class="w-6 h-6 -rotate-6 shrink-0" style="color:#7AA2F7" viewBox="0 0 28 28" fill="none"><path d="M5 4H8.5V12.5H13V15.5H5V4Z" fill="currentColor"/><rect x="16" y="4" width="3.5" height="11.5" rx="0.5" fill="currentColor"/><rect x="5" y="18" width="2.8" height="6" rx="0.6" fill="currentColor"/><rect x="9.5" y="19.5" width="2.8" height="4.5" rx="0.6" fill="currentColor"/><rect x="14" y="17.5" width="2.8" height="6.5" rx="0.6" fill="currentColor"/><rect x="18.5" y="19" width="2.8" height="5" rx="0.6" fill="currentColor"/></svg><span class="font-display text-[17px] font-bold tabular-nums">01:00</span></div>
+          </div>
+        </div>
+      </div>
+      
+      <div class="bg-gradient-to-b from-[#06070A] via-[#131726]/70 to-transparent pt-0 px-4 pb-4 flex flex-col items-center rounded-[20px]">
+        <div class="w-full h-[3px]" style="background:#0D0F14"></div>
+        <div class="relative w-[240px] flex justify-center">
+          <svg class="absolute top-0 -left-[12px] w-[12px] h-[12px]" viewBox="0 0 12 12" fill="none"><path d="M12 0H0C6.62 0 12 5.38 12 12V0Z" fill="#0D0F14"/></svg>
+          <svg class="absolute top-0 -right-[12px] w-[12px] h-[12px]" viewBox="0 0 12 12" fill="none"><path d="M0 0H12C5.38 0 0 5.38 0 12V0Z" fill="#0D0F14"/></svg>
+          <div class="w-full text-[#C0CAF5] rounded-b-[14px] px-5 py-2 shadow-[0_20px_44px_rgba(0,0,0,0.68)]" style="background:#0D0F14">
+            <div class="flex items-center justify-center gap-2.5 py-0.5 text-[12.5px]"><span class="w-2.5 h-2.5 rounded-full" style="background:#7AA2F7"></span><span class="font-semibold">CPU 76%</span><span class="text-[#787C99]">RAM 61%</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2. EXPANDED DYNAMIC ISLAND PAGES GRID -->
+    <div class="grid grid-cols-2 gap-5">
+      <!-- HOME -->
+      
+      <div class="bg-gradient-to-b from-[#06070A] via-[#131726]/70 to-transparent pt-0 px-4 pb-4 flex flex-col items-center rounded-[20px]">
+        <div class="w-full h-[3px]" style="background:#0D0F14"></div>
+        <div class="relative w-[420px] flex justify-center">
+          <svg class="absolute top-0 -left-[12px] w-[12px] h-[12px]" viewBox="0 0 12 12" fill="none"><path d="M12 0H0C6.62 0 12 5.38 12 12V0Z" fill="#0D0F14"/></svg>
+          <svg class="absolute top-0 -right-[12px] w-[12px] h-[12px]" viewBox="0 0 12 12" fill="none"><path d="M0 0H12C5.38 0 0 5.38 0 12V0Z" fill="#0D0F14"/></svg>
+          <div class="w-full text-[#C0CAF5] rounded-b-[16px] px-4 pt-2.5 pb-3.5 flex flex-col gap-2.5 shadow-[0_20px_44px_rgba(0,0,0,0.68)]" style="background:#0D0F14">
+            
+        <div class="flex items-center justify-between">
+          <span class="w-6"></span>
+          <span class="font-display text-[12px] font-semibold tracking-[0.08em] text-[#7AA2F7]">HOME</span>
+          <span class="w-6 h-6 rounded-[6px] bg-[#11141D] border border-[#24283B] flex items-center justify-center text-[#787C99]"><span class="material-symbols-outlined text-[14px]">settings</span></span>
+        </div>
+        <div class="grid grid-cols-12 gap-2">
+          <div class="col-span-5 row-span-2 bg-[#151822] border border-[#24283B] rounded-[10px] p-3 flex flex-col justify-between">
+            <div class="flex items-center gap-1 text-[10.5px] text-[#787C99]"><span class="material-symbols-outlined text-[13px]">schedule</span><span>Tue, Dec 15</span></div>
+            <div class="flex items-end justify-between">
+              <span class="font-display text-[26px] font-bold leading-none tabular-nums">01:01</span>
+              <svg class="w-5 h-5 shrink-0" style="color:#7AA2F7" viewBox="0 0 28 28" fill="none"><path d="M5 4H8.5V12.5H13V15.5H5V4Z" fill="currentColor"/><rect x="16" y="4" width="3.5" height="11.5" rx="0.5" fill="currentColor"/><rect x="5" y="18" width="2.8" height="6" rx="0.6" fill="currentColor"/><rect x="9.5" y="19.5" width="2.8" height="4.5" rx="0.6" fill="currentColor"/><rect x="14" y="17.5" width="2.8" height="6.5" rx="0.6" fill="currentColor"/><rect x="18.5" y="19" width="2.8" height="5" rx="0.6" fill="currentColor"/></svg>
+            </div>
+          </div>
+          <div class="col-span-7 bg-[#151822] border border-[#24283B] rounded-[10px] p-2.5 flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <div class="w-8 h-8 rounded-[10px] bg-[#7AA2F7] text-[#0D0F14] flex items-center justify-center text-[10px] font-bold shrink-0">IL</div>
+              <div class="min-w-0"><p class="text-[11.5px] font-semibold truncate">I'll Like You</p><p class="text-[10px] text-[#787C99] truncate">ILLIT</p></div>
+            </div>
+            <span class="text-[10px] font-medium text-[#7AA2F7] shrink-0">Playing</span>
+          </div>
+          <div class="col-span-7 bg-[#151822] border border-[#24283B] rounded-[10px] p-2.5 flex items-center gap-2 text-[11px] text-[#787C99]">
+            <span class="material-symbols-outlined text-[15px] text-[#7AA2F7]">calendar_today</span><span>Calendar not linked</span>
+          </div>
+          <div class="col-span-3 bg-[#151822] border border-[#24283B] rounded-[10px] p-2.5"><p class="text-[9.5px] text-[#7AA2F7]">Alerts</p><p class="font-display text-[17px] font-bold">2</p><p class="text-[9px] text-[#787C99]">WhatsApp</p></div>
+          <div class="col-span-3 bg-[#151822] border border-[#24283B] rounded-[10px] p-2.5"><p class="text-[9.5px] text-[#787C99]">Tasks</p><p class="font-display text-[17px] font-bold">0</p><p class="text-[9px] text-[#787C99]">No tasks</p></div>
+          <div class="col-span-3 bg-[#151822] border border-[#24283B] rounded-[10px] p-2.5"><p class="text-[9.5px] text-[#787C99]">Focus</p><p class="font-display text-[15px] font-bold tabular-nums">05:00</p><p class="text-[9px] text-[#787C99]">Break</p></div>
+          <div class="col-span-3 bg-[#151822] border border-[#24283B] rounded-[10px] p-2.5"><p class="text-[9.5px] text-[#787C99]">System</p><p class="font-display text-[15px] font-bold tabular-nums">78%</p><p class="text-[9px] text-[#787C99]">RAM 60%</p></div>
+        </div>
+        
+            <div class="flex items-center justify-center gap-2 pt-0.5" data-island-nav="true">
+              <button type="button" aria-label="Previous feature" class="w-5 h-5 rounded-[6px] bg-[#11141D] border border-[#24283B] text-[#787C99] hover:text-white flex items-center justify-center"><span class="material-symbols-outlined text-[13px]">chevron_left</span></button>
+              <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-[#11141D] border border-[#24283B]"><span class="w-3 h-1.5 rounded-[2px]" style="background:#7AA2F7"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span></div>
+              <button type="button" aria-label="Next feature" class="w-5 h-5 rounded-[6px] bg-[#11141D] border border-[#24283B] text-[#787C99] hover:text-white flex items-center justify-center"><span class="material-symbols-outlined text-[13px]">chevron_right</span></button>
+            </div>
+      
+          </div>
+        </div>
+      </div>
+
+      <!-- SYSTEM -->
+      
+      <div class="bg-gradient-to-b from-[#06070A] via-[#131726]/70 to-transparent pt-0 px-4 pb-4 flex flex-col items-center rounded-[20px]">
+        <div class="w-full h-[3px]" style="background:#0D0F14"></div>
+        <div class="relative w-[420px] flex justify-center">
+          <svg class="absolute top-0 -left-[12px] w-[12px] h-[12px]" viewBox="0 0 12 12" fill="none"><path d="M12 0H0C6.62 0 12 5.38 12 12V0Z" fill="#0D0F14"/></svg>
+          <svg class="absolute top-0 -right-[12px] w-[12px] h-[12px]" viewBox="0 0 12 12" fill="none"><path d="M0 0H12C5.38 0 0 5.38 0 12V0Z" fill="#0D0F14"/></svg>
+          <div class="w-full text-[#C0CAF5] rounded-b-[16px] px-4 pt-2.5 pb-3.5 flex flex-col gap-2.5 shadow-[0_20px_44px_rgba(0,0,0,0.68)]" style="background:#0D0F14">
+            
+        <div class="flex items-center justify-between">
+          <span class="font-mono-num text-[10.5px] text-[#787C99]">01:01 Tue, Dec 15</span>
+          <span class="font-display text-[12px] font-semibold tracking-[0.08em] text-[#7AA2F7]">SYSTEM</span>
+          <span class="w-6 h-6 rounded-[6px] bg-[#11141D] border border-[#24283B] flex items-center justify-center text-[#787C99]"><span class="material-symbols-outlined text-[14px]">settings</span></span>
+        </div>
+        <div class="grid grid-cols-5 gap-1.5 text-center">
+          <div class="bg-[#151822] border border-[#24283B] rounded-[10px] p-2"><p class="text-[13px] font-bold">81%</p><p class="text-[8.5px] text-[#787C99]">CPU 68°</p><div class="h-1 bg-[#24283B] rounded-full mt-1"><div class="w-[81%] h-full rounded-full" style="background:#7AA2F7"></div></div></div>
+          <div class="bg-[#151822] border border-[#24283B] rounded-[10px] p-2"><p class="text-[13px] font-bold">26%</p><p class="text-[8.5px] text-[#787C99]">GPU 52°</p><div class="h-1 bg-[#24283B] rounded-full mt-1"><div class="w-[26%] h-full rounded-full" style="background:#BB9AF7"></div></div></div>
+          <div class="bg-[#151822] border border-[#24283B] rounded-[10px] p-2"><p class="text-[13px] font-bold">60%</p><p class="text-[8.5px] text-[#787C99]">Memory</p><div class="h-1 bg-[#24283B] rounded-full mt-1"><div class="w-[60%] h-full rounded-full" style="background:#7AA2F7"></div></div></div>
+          <div class="bg-[#151822] border border-[#24283B] rounded-[10px] p-2"><p class="text-[13px] font-bold">81%</p><p class="text-[8.5px] text-[#787C99]">Storage</p><div class="h-1 bg-[#24283B] rounded-full mt-1"><div class="w-[81%] h-full rounded-full" style="background:#BB9AF7"></div></div></div>
+          <div class="bg-[#151822] border border-[#24283B] rounded-[10px] p-2"><p class="text-[13px] font-bold">AC</p><p class="text-[8.5px] text-[#787C99]">Battery</p><div class="h-1 bg-[#24283B] rounded-full mt-1"><div class="w-[100%] h-full rounded-full" style="background:#9ECE6A"></div></div></div>
+        </div>
+        <p class="text-center text-[10px] text-[#787C99]">9.4 of 15.6 GB used, 6.2 free</p>
+        <div class="bg-[#151822] border border-[#24283B] rounded-[10px] px-3 py-2 flex flex-col gap-1 text-[10.5px]">
+          <div class="flex justify-between"><span class="text-[#787C99]">System</span><span class="font-medium">Linux</span></div>
+          <div class="flex justify-between"><span class="text-[#787C99]">Temperature</span><span class="font-medium">CPU 68°C · GPU 52°C</span></div>
+          <div class="flex justify-between"><span class="text-[#787C99]">Processor</span><span class="font-medium">Intel Core i5-3570K · 4C/4T</span></div>
+          <div class="flex justify-between"><span class="text-[#787C99]">Graphics</span><span class="font-medium">2 GB discrete</span></div>
+          <div class="flex justify-between"><span class="text-[#787C99]">Uptime</span><span class="font-medium">13h 13m</span></div>
+        </div>
+        
+            <div class="flex items-center justify-center gap-2 pt-0.5" data-island-nav="true">
+              <button type="button" aria-label="Previous feature" class="w-5 h-5 rounded-[6px] bg-[#11141D] border border-[#24283B] text-[#787C99] hover:text-white flex items-center justify-center"><span class="material-symbols-outlined text-[13px]">chevron_left</span></button>
+              <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-[#11141D] border border-[#24283B]"><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-3 h-1.5 rounded-[2px]" style="background:#7AA2F7"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span></div>
+              <button type="button" aria-label="Next feature" class="w-5 h-5 rounded-[6px] bg-[#11141D] border border-[#24283B] text-[#787C99] hover:text-white flex items-center justify-center"><span class="material-symbols-outlined text-[13px]">chevron_right</span></button>
+            </div>
+      
+          </div>
+        </div>
+      </div>
+
+      <!-- CONTROLS -->
+      
+      <div class="bg-gradient-to-b from-[#06070A] via-[#131726]/70 to-transparent pt-0 px-4 pb-4 flex flex-col items-center rounded-[20px]">
+        <div class="w-full h-[3px]" style="background:#0D0F14"></div>
+        <div class="relative w-[420px] flex justify-center">
+          <svg class="absolute top-0 -left-[12px] w-[12px] h-[12px]" viewBox="0 0 12 12" fill="none"><path d="M12 0H0C6.62 0 12 5.38 12 12V0Z" fill="#0D0F14"/></svg>
+          <svg class="absolute top-0 -right-[12px] w-[12px] h-[12px]" viewBox="0 0 12 12" fill="none"><path d="M0 0H12C5.38 0 0 5.38 0 12V0Z" fill="#0D0F14"/></svg>
+          <div class="w-full text-[#C0CAF5] rounded-b-[16px] px-4 pt-2.5 pb-3.5 flex flex-col gap-2.5 shadow-[0_20px_44px_rgba(0,0,0,0.68)]" style="background:#0D0F14">
+            
+        <div class="flex items-center justify-between">
+          <span class="font-mono-num text-[10.5px] text-[#787C99]">01:00 Tue, Dec 15</span>
+          <span class="font-display text-[12px] font-semibold tracking-[0.08em] text-[#7AA2F7]">CONTROLS</span>
+          <span class="w-6 h-6 rounded-[6px] bg-[#11141D] border border-[#24283B] flex items-center justify-center text-[#787C99]"><span class="material-symbols-outlined text-[14px]">settings</span></span>
+        </div>
+        <div class="grid grid-cols-12 gap-2">
+          <div class="col-span-2 bg-[#151822] border border-[#24283B] rounded-[10px] py-2.5 flex flex-col items-center justify-between text-[10px] text-[#787C99]"><span>--</span><span class="material-symbols-outlined text-[16px]">light_mode</span></div>
+          <div class="col-span-2 bg-[#151822] border border-[#24283B] rounded-[10px] relative overflow-hidden py-2.5 flex flex-col items-center justify-between text-[10px]">
+            <div class="absolute inset-x-0 bottom-0 h-[60%] opacity-80" style="background:#7AA2F7"></div>
+            <span class="relative z-10 font-mono-num font-semibold">60%</span><span class="relative z-10 material-symbols-outlined text-[16px]">volume_up</span>
+          </div>
+          <div class="col-span-8 flex flex-col gap-2">
+            <div class="grid grid-cols-2 gap-2">
+              <div class="bg-[#151822] border border-[#24283B] rounded-[10px] p-2.5 flex items-center justify-between"><div><p class="text-[11px] font-semibold">Wi-Fi</p><p class="text-[9px] text-[#787C99]">Unavailable</p></div><span class="w-6 h-3.5 rounded-[6px] inline-flex items-center justify-end p-0.5" style="background:#7AA2F7"><span class="w-2.5 h-2.5 rounded-full bg-white"></span></span></div>
+              <div class="bg-[#151822] border border-[#24283B] rounded-[10px] p-2.5 flex items-center justify-between"><div><p class="text-[11px] font-semibold">Bluetooth</p><p class="text-[9px] text-[#787C99]">Unavailable</p></div><span class="w-6 h-3.5 rounded-[6px] bg-[#24283B] inline-flex items-center p-0.5"><span class="w-2.5 h-2.5 rounded-full bg-[#A1A1AA]"></span></span></div>
+            </div>
+            <div class="bg-[#151822] border border-[#24283B] rounded-[10px] px-3 py-2 flex items-center justify-between text-[10.5px]"><span class="font-semibold">Audio Output</span><span class="text-[#787C99] truncate ml-2">Built-in Audio Analog Stereo ›</span></div>
+            <div class="grid grid-cols-3 gap-2 text-[10px]">
+              <div class="bg-[#151822] border border-[#24283B] rounded-[10px] p-2"><p class="font-semibold">Night</p><p class="text-[#787C99]">Off</p></div>
+              <div class="bg-[#151822] border border-[#24283B] rounded-[10px] p-2"><p class="font-semibold">Sound</p><p class="text-[#7AA2F7]">Active</p></div>
+              <div class="bg-[#151822] border border-[#24283B] rounded-[10px] p-2"><p class="font-semibold">Focus</p><p class="text-[#787C99]">Break</p></div>
+            </div>
+          </div>
+        </div>
+        
+            <div class="flex items-center justify-center gap-2 pt-0.5" data-island-nav="true">
+              <button type="button" aria-label="Previous feature" class="w-5 h-5 rounded-[6px] bg-[#11141D] border border-[#24283B] text-[#787C99] hover:text-white flex items-center justify-center"><span class="material-symbols-outlined text-[13px]">chevron_left</span></button>
+              <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-[#11141D] border border-[#24283B]"><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-3 h-1.5 rounded-[2px]" style="background:#7AA2F7"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span></div>
+              <button type="button" aria-label="Next feature" class="w-5 h-5 rounded-[6px] bg-[#11141D] border border-[#24283B] text-[#787C99] hover:text-white flex items-center justify-center"><span class="material-symbols-outlined text-[13px]">chevron_right</span></button>
+            </div>
+      
+          </div>
+        </div>
+      </div>
+
+      <!-- TIMER -->
+      
+      <div class="bg-gradient-to-b from-[#06070A] via-[#131726]/70 to-transparent pt-0 px-4 pb-4 flex flex-col items-center rounded-[20px]">
+        <div class="w-full h-[3px]" style="background:#0D0F14"></div>
+        <div class="relative w-[420px] flex justify-center">
+          <svg class="absolute top-0 -left-[12px] w-[12px] h-[12px]" viewBox="0 0 12 12" fill="none"><path d="M12 0H0C6.62 0 12 5.38 12 12V0Z" fill="#0D0F14"/></svg>
+          <svg class="absolute top-0 -right-[12px] w-[12px] h-[12px]" viewBox="0 0 12 12" fill="none"><path d="M0 0H12C5.38 0 0 5.38 0 12V0Z" fill="#0D0F14"/></svg>
+          <div class="w-full text-[#C0CAF5] rounded-b-[16px] px-4 pt-2.5 pb-3.5 flex flex-col gap-2.5 shadow-[0_20px_44px_rgba(0,0,0,0.68)]" style="background:#0D0F14">
+            
+        <div class="flex items-center justify-between">
+          <span class="font-mono-num text-[10.5px] text-[#787C99]">01:00 Tue, Dec 15</span>
+          <span class="font-display text-[12px] font-semibold tracking-[0.08em] text-[#7AA2F7]">TIMER</span>
+          <span class="w-6 h-6 rounded-[6px] bg-[#11141D] border border-[#24283B] flex items-center justify-center text-[#787C99]"><span class="material-symbols-outlined text-[14px]">settings</span></span>
+        </div>
+        <div class="flex items-center gap-4">
+          <div class="w-[100px] h-[100px] rounded-full border-[5px] flex flex-col items-center justify-center shrink-0" style="border-color:#9ECE6A">
+            <span class="font-display text-[20px] font-bold tabular-nums">05:00</span>
+            <span class="text-[9.5px]" style="color:#9ECE6A">Short Break</span>
+          </div>
+          <div class="flex-1 flex flex-col gap-2 min-w-0">
+            <div class="bg-[#151822] border border-[#24283B] rounded-[6px] p-1 grid grid-cols-3 text-center text-[10px] font-medium">
+              <span class="py-1 text-[#787C99]">Focus</span>
+              <span class="py-1 rounded-[6px] bg-[#7AA2F7] text-[#0D0F14] font-semibold">Break</span>
+              <span class="py-1 text-[#787C99]">Long</span>
+            </div>
+            <div class="flex items-center gap-1.5 text-[10px] text-[#787C99]">
+              <span class="flex-1 h-1 rounded-full" style="background:#9ECE6A"></span><span class="flex-1 h-1 rounded-full bg-[#24283B]"></span><span class="flex-1 h-1 rounded-full bg-[#24283B]"></span><span class="flex-1 h-1 rounded-full bg-[#24283B]"></span>
+              <span class="ml-1 shrink-0">1 done</span>
+            </div>
+            <button type="button" class="w-full py-2 rounded-[6px] bg-[#7AA2F7] text-[#0D0F14] font-semibold text-[12px]">Start Focus</button>
+            <div class="grid grid-cols-3 gap-1.5 text-[10.5px] text-center">
+              <span class="py-1.5 rounded-[6px] bg-[#151822] border border-[#24283B] text-[#C0CAF5]">Reset</span>
+              <span class="py-1.5 rounded-[6px] bg-[#151822] border border-[#24283B] text-[#C0CAF5]">Skip</span>
+              <span class="py-1.5 rounded-[6px] bg-[#151822] text-[#7AA2F7] font-semibold">+1m</span>
+            </div>
+          </div>
+        </div>
+        
+            <div class="flex items-center justify-center gap-2 pt-0.5" data-island-nav="true">
+              <button type="button" aria-label="Previous feature" class="w-5 h-5 rounded-[6px] bg-[#11141D] border border-[#24283B] text-[#787C99] hover:text-white flex items-center justify-center"><span class="material-symbols-outlined text-[13px]">chevron_left</span></button>
+              <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-[#11141D] border border-[#24283B]"><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-3 h-1.5 rounded-[2px]" style="background:#7AA2F7"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span></div>
+              <button type="button" aria-label="Next feature" class="w-5 h-5 rounded-[6px] bg-[#11141D] border border-[#24283B] text-[#787C99] hover:text-white flex items-center justify-center"><span class="material-symbols-outlined text-[13px]">chevron_right</span></button>
+            </div>
+      
+          </div>
+        </div>
+      </div>
+
+      <!-- CALENDAR -->
+      
+      <div class="bg-gradient-to-b from-[#06070A] via-[#131726]/70 to-transparent pt-0 px-4 pb-4 flex flex-col items-center rounded-[20px]">
+        <div class="w-full h-[3px]" style="background:#0D0F14"></div>
+        <div class="relative w-[420px] flex justify-center">
+          <svg class="absolute top-0 -left-[12px] w-[12px] h-[12px]" viewBox="0 0 12 12" fill="none"><path d="M12 0H0C6.62 0 12 5.38 12 12V0Z" fill="#0D0F14"/></svg>
+          <svg class="absolute top-0 -right-[12px] w-[12px] h-[12px]" viewBox="0 0 12 12" fill="none"><path d="M0 0H12C5.38 0 0 5.38 0 12V0Z" fill="#0D0F14"/></svg>
+          <div class="w-full text-[#C0CAF5] rounded-b-[16px] px-4 pt-2.5 pb-3.5 flex flex-col gap-2.5 shadow-[0_20px_44px_rgba(0,0,0,0.68)]" style="background:#0D0F14">
+            
+        <div class="flex items-center justify-between">
+          <span class="font-mono-num text-[10.5px] text-[#787C99]">01:00 Tue, Dec 15</span>
+          <span class="font-display text-[12px] font-semibold tracking-[0.08em] text-[#7AA2F7]">CALENDAR</span>
+          <span class="w-6 h-6 rounded-[6px] bg-[#11141D] border border-[#24283B] flex items-center justify-center text-[#787C99]"><span class="material-symbols-outlined text-[14px]">settings</span></span>
+        </div>
+        <div class="grid grid-cols-12 gap-2.5">
+          <div class="col-span-6 bg-[#151822] border border-[#24283B] rounded-[10px] p-2.5">
+            <p class="text-center font-semibold text-[11px] mb-1.5">‹ Dec 2026 ›</p>
+            <div class="grid grid-cols-7 text-center text-[9px] text-[#787C99] gap-y-1">
+              <span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span>
+              <span></span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span>
+              <span>7</span><span>8</span><span>9</span><span>10</span><span>11</span><span>12</span><span>13</span>
+              <span>14</span><span class="rounded-[6px] bg-[#7AA2F7] text-[#0D0F14] font-bold">15</span><span>16</span><span>17</span><span>18</span><span>19</span><span>20</span>
+            </div>
+          </div>
+          <div class="col-span-6 bg-[#151822] border border-[#24283B] rounded-[10px] p-3 flex flex-col justify-between">
+            <div><p class="font-semibold text-[11.5px]">No calendar connected</p><p class="text-[10px] text-[#787C99] mt-1">Connect Google Calendar or a private .ics feed.</p></div>
+            <button type="button" class="mt-2 py-1.5 px-3 rounded-[6px] bg-[#7AA2F7] text-[#0D0F14] font-semibold text-[10.5px] self-start">Connect Calendar</button>
+          </div>
+        </div>
+        
+            <div class="flex items-center justify-center gap-2 pt-0.5" data-island-nav="true">
+              <button type="button" aria-label="Previous feature" class="w-5 h-5 rounded-[6px] bg-[#11141D] border border-[#24283B] text-[#787C99] hover:text-white flex items-center justify-center"><span class="material-symbols-outlined text-[13px]">chevron_left</span></button>
+              <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-[#11141D] border border-[#24283B]"><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-3 h-1.5 rounded-[2px]" style="background:#7AA2F7"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span></div>
+              <button type="button" aria-label="Next feature" class="w-5 h-5 rounded-[6px] bg-[#11141D] border border-[#24283B] text-[#787C99] hover:text-white flex items-center justify-center"><span class="material-symbols-outlined text-[13px]">chevron_right</span></button>
+            </div>
+      
+          </div>
+        </div>
+      </div>
+
+      <!-- TASKS -->
+      
+      <div class="bg-gradient-to-b from-[#06070A] via-[#131726]/70 to-transparent pt-0 px-4 pb-4 flex flex-col items-center rounded-[20px]">
+        <div class="w-full h-[3px]" style="background:#0D0F14"></div>
+        <div class="relative w-[420px] flex justify-center">
+          <svg class="absolute top-0 -left-[12px] w-[12px] h-[12px]" viewBox="0 0 12 12" fill="none"><path d="M12 0H0C6.62 0 12 5.38 12 12V0Z" fill="#0D0F14"/></svg>
+          <svg class="absolute top-0 -right-[12px] w-[12px] h-[12px]" viewBox="0 0 12 12" fill="none"><path d="M0 0H12C5.38 0 0 5.38 0 12V0Z" fill="#0D0F14"/></svg>
+          <div class="w-full text-[#C0CAF5] rounded-b-[16px] px-4 pt-2.5 pb-3.5 flex flex-col gap-2.5 shadow-[0_20px_44px_rgba(0,0,0,0.68)]" style="background:#0D0F14">
+            
+        <div class="flex items-center justify-between">
+          <span class="font-mono-num text-[10.5px] text-[#787C99]">01:00 Tue, Dec 15</span>
+          <span class="font-display text-[12px] font-semibold tracking-[0.08em] text-[#7AA2F7]">TASKS</span>
+          <span class="w-6 h-6 rounded-[6px] bg-[#11141D] border border-[#24283B] flex items-center justify-center text-[#787C99]"><span class="material-symbols-outlined text-[14px]">settings</span></span>
+        </div>
+        <div class="grid grid-cols-12 gap-2.5">
+          <div class="col-span-6 bg-[#151822] border border-[#24283B] rounded-[10px] p-2.5 flex flex-col gap-2">
+            <div class="flex items-center gap-2"><span class="w-7 h-7 rounded-full border-2 bg-[#24283B] text-[9px] flex items-center justify-center">0%</span><div><p class="text-[11px] font-bold">0 left</p><p class="text-[9.5px] text-[#787C99]">0/0 done</p></div></div>
+            <div class="flex gap-1"><span class="flex-1 bg-[#11141D] border border-[#24283B] rounded-[10px] px-2.5 py-1 text-[10px] text-[#787C99]">Add task...</span><span class="w-6 h-6 rounded-[10px] bg-[#151822] border border-[#24283B] text-[#C0CAF5] flex items-center justify-center text-[13px]">+</span></div>
+            <div class="grid grid-cols-3 gap-1 text-[9.5px] text-center"><span class="py-1 rounded-[6px] bg-[#7AA2F7] text-[#0D0F14] font-semibold">All</span><span class="py-1 rounded-[6px] bg-[#151822] border border-[#24283B] text-[#C0CAF5]">Active</span><span class="py-1 rounded-[6px] bg-[#151822] border border-[#24283B] text-[#C0CAF5]">Done</span></div>
+          </div>
+          <div class="col-span-6 bg-[#151822] border border-[#24283B] rounded-[10px] p-3 flex flex-col items-center justify-center text-center">
+            <span class="material-symbols-outlined text-[18px] text-[#7AA2F7]">check_box</span>
+            <p class="text-[11.5px] font-semibold mt-1">No tasks yet</p>
+            <p class="text-[9.5px] text-[#787C99] mt-0.5">Type in Quick add on the left to create a task</p>
+          </div>
+        </div>
+        
+            <div class="flex items-center justify-center gap-2 pt-0.5" data-island-nav="true">
+              <button type="button" aria-label="Previous feature" class="w-5 h-5 rounded-[6px] bg-[#11141D] border border-[#24283B] text-[#787C99] hover:text-white flex items-center justify-center"><span class="material-symbols-outlined text-[13px]">chevron_left</span></button>
+              <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-[#11141D] border border-[#24283B]"><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-3 h-1.5 rounded-[2px]" style="background:#7AA2F7"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span></div>
+              <button type="button" aria-label="Next feature" class="w-5 h-5 rounded-[6px] bg-[#11141D] border border-[#24283B] text-[#787C99] hover:text-white flex items-center justify-center"><span class="material-symbols-outlined text-[13px]">chevron_right</span></button>
+            </div>
+      
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- SCREENSHOT NOTCH -->
+    
+      <div class="bg-gradient-to-b from-[#06070A] via-[#131726]/70 to-transparent pt-0 px-4 pb-4 flex flex-col items-center rounded-[20px]">
+        <div class="w-full h-[3px]" style="background:#0D0F14"></div>
+        <div class="relative w-[560px] flex justify-center">
+          <svg class="absolute top-0 -left-[12px] w-[12px] h-[12px]" viewBox="0 0 12 12" fill="none"><path d="M12 0H0C6.62 0 12 5.38 12 12V0Z" fill="#0D0F14"/></svg>
+          <svg class="absolute top-0 -right-[12px] w-[12px] h-[12px]" viewBox="0 0 12 12" fill="none"><path d="M0 0H12C5.38 0 0 5.38 0 12V0Z" fill="#0D0F14"/></svg>
+          <div class="w-full text-[#C0CAF5] rounded-b-[16px] px-4 pt-2.5 pb-3.5 flex flex-col gap-2.5 shadow-[0_20px_44px_rgba(0,0,0,0.68)]" style="background:#0D0F14">
+            
+      <div class="flex items-center justify-between">
+        <span class="font-mono-num text-[11px] text-[#787C99]">01:00 Tue, Dec 15</span>
+        <span class="font-display text-[12.5px] font-semibold tracking-[0.08em] text-[#7AA2F7]">SCREENSHOT</span>
+        <span class="w-6 h-6 rounded-[6px] bg-[#11141D] border border-[#24283B] flex items-center justify-center text-[#787C99]"><span class="material-symbols-outlined text-[14px]">settings</span></span>
+      </div>
+      <div class="grid grid-cols-12 gap-3">
+        <div class="col-span-5 flex flex-col gap-1.5">
+          <p class="text-[10.5px] font-semibold text-[#787C99]">Capture</p>
+          <div class="bg-[#151822] border border-[#24283B] rounded-[10px] p-2.5 flex items-center gap-2.5"><span class="w-7 h-7 rounded-[10px] bg-[#7AA2F7] text-[#0D0F14] flex items-center justify-center"><span class="material-symbols-outlined text-[15px]">crop</span></span><div><p class="text-[11px] font-semibold">Capture Area</p><p class="text-[9.5px] text-[#787C99]">Select custom region</p></div></div>
+          <div class="bg-[#151822] border border-[#24283B] rounded-[10px] p-2.5 flex items-center gap-2.5"><span class="w-7 h-7 rounded-[10px] bg-[#151822] border border-[#24283B] text-[#C0CAF5] flex items-center justify-center"><span class="material-symbols-outlined text-[15px]">desktop_windows</span></span><div><p class="text-[11px] font-semibold">Full Screen</p><p class="text-[9.5px] text-[#787C99]">Instant desktop PNG</p></div></div>
+        </div>
+        <div class="col-span-7 flex flex-col gap-1.5">
+          <p class="text-[10.5px] font-semibold text-[#787C99]">Recorder</p>
+          <div class="grid grid-cols-2 gap-2">
+            <div class="bg-[#151822] border border-[#24283B] rounded-[10px] p-2.5 flex items-center gap-2"><span class="w-6 h-6 rounded-[10px] bg-[#151822] border border-[#24283B] text-[#C0CAF5] flex items-center justify-center"><span class="material-symbols-outlined text-[14px]">select_all</span></span><div><p class="text-[11px] font-semibold">Rec Area</p><p class="text-[9px] text-[#787C99]">Region</p></div></div>
+            <div class="bg-[#151822] border border-[#24283B] rounded-[10px] p-2.5 flex items-center gap-2"><span class="w-6 h-6 rounded-[10px] bg-[#151822] border border-[#24283B] text-[#C0CAF5] flex items-center justify-center"><span class="material-symbols-outlined text-[14px]">fiber_manual_record</span></span><div><p class="text-[11px] font-semibold">Rec Screen</p><p class="text-[9px] text-[#787C99]">Full MP4</p></div></div>
+            <div class="bg-[#151822] border border-[#24283B] rounded-[10px] p-2.5 flex items-center gap-2"><span class="w-6 h-6 rounded-[10px] bg-[#151822] border border-[#24283B] text-[#C0CAF5] flex items-center justify-center"><span class="material-symbols-outlined text-[14px]">mic_off</span></span><div><p class="text-[11px] font-semibold">Mic Off</p><p class="text-[9px] text-[#787C99]">Input audio</p></div></div>
+            <div class="bg-[#151822] border border-[#24283B] rounded-[10px] p-2.5 flex items-center gap-2"><span class="w-6 h-6 rounded-[10px] bg-[#151822] border border-[#24283B] text-[#C0CAF5] flex items-center justify-center"><span class="material-symbols-outlined text-[14px]">volume_up</span></span><div><p class="text-[11px] font-semibold">System</p><p class="text-[9px] text-[#787C99]">Loopback</p></div></div>
+          </div>
+        </div>
+      </div>
+      
+            <div class="flex items-center justify-center gap-2 pt-0.5" data-island-nav="true">
+              <button type="button" aria-label="Previous feature" class="w-5 h-5 rounded-[6px] bg-[#11141D] border border-[#24283B] text-[#787C99] hover:text-white flex items-center justify-center"><span class="material-symbols-outlined text-[13px]">chevron_left</span></button>
+              <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-[#11141D] border border-[#24283B]"><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-1.5 h-1.5 rounded-[2px] bg-[#2F354D]"></span><span class="w-3 h-1.5 rounded-[2px]" style="background:#7AA2F7"></span></div>
+              <button type="button" aria-label="Next feature" class="w-5 h-5 rounded-[6px] bg-[#11141D] border border-[#24283B] text-[#787C99] hover:text-white flex items-center justify-center"><span class="material-symbols-outlined text-[13px]">chevron_right</span></button>
+            </div>
+    
+          </div>
+        </div>
+      </div>
+
+    <!-- 3. LIEBERT SETTINGS — THEME & FONTS (Hyprland · Noctalia) -->
+    <div class="w-full bg-[#0D0F14] text-[#C0CAF5] rounded-[14px] border border-[#24283B] shadow-[0_24px_60px_rgba(0,0,0,0.7)] overflow-hidden grid grid-cols-12">
+      <aside class="col-span-3 bg-[#11141D] border-[#24283B] p-4 border-r flex flex-col justify-between gap-4">
+        <div class="flex flex-col gap-4">
+          <div class="flex items-center gap-2.5 px-1">
+            <svg class="w-6 h-6 shrink-0" style="color:#7AA2F7" viewBox="0 0 28 28" fill="none"><path d="M5 4H8.5V12.5H13V15.5H5V4Z" fill="currentColor"/><rect x="16" y="4" width="3.5" height="11.5" rx="0.5" fill="currentColor"/><rect x="5" y="18" width="2.8" height="6" rx="0.6" fill="currentColor"/><rect x="9.5" y="19.5" width="2.8" height="4.5" rx="0.6" fill="currentColor"/><rect x="14" y="17.5" width="2.8" height="6.5" rx="0.6" fill="currentColor"/><rect x="18.5" y="19" width="2.8" height="5" rx="0.6" fill="currentColor"/></svg>
+            <span class="font-display text-[15px] font-bold">Liebert</span>
+          </div>
+          <div class="flex flex-col gap-1 text-[11.5px]">
+            <p class="text-[9.5px] uppercase tracking-wider text-[#787C99] px-2.5 flex items-center gap-1.5"><span class="material-symbols-outlined text-[12px]">layers</span><span>Island</span></p>
+            <span class="px-2.5 py-1.5 text-[#787C99] flex items-center gap-2"><span class="material-symbols-outlined text-[15px]">tune</span><span>General</span></span>
+            <span class="px-2.5 py-1.5 rounded-[6px] bg-[#7AA2F7] text-[#0D0F14] font-medium flex items-center gap-2"><span class="material-symbols-outlined text-[15px]">palette</span><span>Theme &amp; Fonts</span></span>
+            <span class="px-2.5 py-1.5 text-[#787C99] flex items-center gap-2"><span class="material-symbols-outlined text-[15px]">crop_7_5</span><span>Pill Mode</span></span>
+            <span class="px-2.5 py-1.5 text-[#787C99] flex items-center gap-2"><span class="material-symbols-outlined text-[15px]">dashboard</span><span>Expanded &amp; Home</span></span>
+            <p class="text-[9.5px] uppercase tracking-wider text-[#787C99] px-2.5 mt-2 flex items-center gap-1.5"><span class="material-symbols-outlined text-[12px]">extension</span><span>Modules</span></p>
+            <span class="px-2.5 py-1.5 text-[#787C99] flex items-center gap-2"><span class="material-symbols-outlined text-[15px]">notifications</span><span>Notifications</span></span>
+            <span class="px-2.5 py-1.5 text-[#787C99] flex items-center gap-2"><span class="material-symbols-outlined text-[15px]">music_note</span><span>Lyrics</span></span>
+            <span class="px-2.5 py-1.5 text-[#787C99] flex items-center gap-2"><span class="material-symbols-outlined text-[15px]">widgets</span><span>Widgets</span></span>
+            <span class="px-2.5 py-1.5 text-[#787C99] flex items-center gap-2"><span class="material-symbols-outlined text-[15px]">apps</span><span>Dock</span></span>
+          </div>
+        </div>
+        <span class="font-mono-num text-[10px] text-[#787C99] px-2">v0.6.3 · Top Notch</span>
+      </aside>
+
+      <div class="col-span-9 p-5 flex flex-col gap-4">
+        <div class="flex items-center justify-between">
+          <div><h2 class="font-display text-[18px] font-semibold">Theme &amp; Fonts</h2><p class="text-[11px] text-[#787C99]">Theme presets, dark/light surfaces, borders, Poppins fonts &amp; sliders</p></div>
+          <button type="button" class="px-3.5 py-1.5 rounded-[6px] bg-[#151822] border border-[#24283B] text-[#C0CAF5] text-[11.5px] font-medium">Preview alert</button>
+        </div>
+
+        <div class="bg-[#151822] rounded-[10px] p-4 border border-[#24283B] flex flex-col gap-3 text-[11.5px]">
+          <div class="flex items-center justify-between gap-4"><div><p class="font-medium">Appearance</p><p class="text-[10px] text-[#787C99]">Switch between dark and light surface palettes</p></div><div class="flex gap-1 bg-[#11141D] border border-[#24283B] p-1 rounded-[6px] shrink-0"><span class="px-3 py-0.5 rounded-[6px] bg-[#7AA2F7] text-[#0D0F14] font-semibold">Dark</span><span class="px-3 py-0.5 text-[#787C99]">Light</span></div></div>
+          <div class="flex items-center justify-between gap-4"><div><p class="font-medium">Material</p><p class="text-[10px] text-[#787C99]">Choose notch backdrop opacity and blur style</p></div><div class="flex gap-1 bg-[#11141D] border border-[#24283B] p-1 rounded-[6px] shrink-0"><span class="px-2.5 py-0.5 rounded-[6px] bg-[#7AA2F7] text-[#0D0F14]">Solid</span><span class="px-2.5 py-0.5 text-[#787C99]">Acrylic</span><span class="px-2.5 py-0.5 text-[#787C99]">Frosted</span><span class="px-2.5 py-0.5 text-[#787C99]">Liquid</span><span class="px-2.5 py-0.5 text-[#787C99]">Glass</span></div></div>
+          <div class="flex items-center justify-between gap-4"><div><p class="font-medium">Preset</p><p class="text-[10px] text-[#787C99]">Apply curated color &amp; typography tokens</p></div><span class="px-3 py-1 rounded-[6px] bg-[#11141D] border border-[#24283B] shrink-0">Tokyo Night ▾</span></div>
+          <div class="flex items-center justify-between gap-4"><div><p class="font-medium">Pill opacity</p><p class="text-[10px] text-[#787C99]">Adjust background transparency of island pills</p></div><div class="flex items-center gap-2 w-48 shrink-0"><div class="flex-1 h-1.5 rounded-full bg-[#24283B]"><div class="w-[99%] h-full rounded-full" style="background:#7AA2F7"></div></div><span class="font-mono-num text-[11px]">99%</span></div></div>
+          <div class="bg-[#11141D] border border-[#24283B] rounded-[10px] px-3 py-2 flex items-center justify-between"><span class="font-medium" style="color:#7AA2F7">● Cyberpunk Dark</span><span class="text-[#787C99]">Apply ×</span></div>
+          <div class="bg-[#11141D] border border-[#24283B] rounded-[10px] px-3 py-2 flex items-center justify-between"><span class="font-medium" style="color:#BB9AF7">● Custom 2 Dark</span><span class="text-[#787C99]">Apply ×</span></div>
+        </div>
+
+        <div class="bg-[#151822] rounded-[10px] p-4 border border-[#24283B] flex flex-col gap-2.5 text-[11px]">
+          <div><p class="font-semibold text-[12px]">Media progress bar shape</p><p class="text-[10px] text-[#787C99]">Customize the scrubber &amp; equalizer bar style in music islands</p></div>
+          <div class="flex flex-wrap gap-1.5">
+            <span class="px-2.5 py-1 rounded-[6px] bg-[#151822] border border-[#24283B] text-[#C0CAF5]">Pixel</span>
+            <span class="px-2.5 py-1 rounded-[6px] bg-[#151822] border border-[#24283B] text-[#C0CAF5]">Google</span>
+            <span class="px-2.5 py-1 rounded-[6px] bg-[#151822] border border-[#24283B] text-[#C0CAF5]">Heart</span>
+            <span class="px-2.5 py-1 rounded-[6px] bg-[#151822] border border-[#24283B] text-[#C0CAF5]">Wave</span>
+            <span class="px-2.5 py-1 rounded-[6px] bg-[#151822] border border-[#24283B] text-[#C0CAF5]">Star</span>
+            <span class="px-2.5 py-1 rounded-[6px] bg-[#151822] border border-[#24283B] text-[#C0CAF5]">Diamond</span>
+            <span class="px-2.5 py-1 rounded-[6px] bg-[#7AA2F7] text-[#0D0F14] font-semibold">Bubble</span>
+            <span class="px-2.5 py-1 rounded-[6px] bg-[#151822] border border-[#24283B] text-[#C0CAF5]">Flame</span>
+            <span class="px-2.5 py-1 rounded-[6px] bg-[#151822] border border-[#24283B] text-[#C0CAF5]">Crown</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

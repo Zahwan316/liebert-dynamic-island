@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    body { font-family: 'Inter', sans-serif; margin: 0; background: transparent; }
+    .material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 20; font-size: 16px; line-height: 1; }
+  </style>
+</head>
+<body>
+  <!-- Launcher Layout 4 (Minimalism Dark): Spotlight Command List -->
+  <div class="w-[500px] bg-[#141416] text-[#FAFAFA] border border-[#27272A] rounded-[24px] p-4 flex flex-col gap-3 shadow-[0_22px_50px_rgba(0,0,0,0.68)]">
+    <!-- Spotlight Search Pill -->
+    <div class="flex items-center gap-2 bg-[#1E1E22] border border-[#27272A] rounded-full px-4 py-2.5">
+      <span class="material-symbols-outlined text-[#FAFAFA] text-[18px]">search</span>
+      <span class="flex-1 text-[12px] text-[#71717A] truncate">Search applications, commands, or categories...</span>
+      <span class="text-[10px] px-2 py-0.5 rounded-full bg-[#27272A] text-[#FAFAFA] font-medium">A - Z</span>
+    </div>
+
+    <!-- Category Pills -->
+    <div class="flex items-center gap-1.5 px-1">
+      <span class="px-3 py-1 rounded-full bg-[#FAFAFA] text-[#09090B] text-[11px] font-semibold">All</span>
+      <span class="px-2.5 py-1 rounded-full bg-[#1E1E22] text-[#A1A1AA] text-[11px]">Web</span>
+      <span class="px-2.5 py-1 rounded-full bg-[#1E1E22] text-[#A1A1AA] text-[11px]">Dev</span>
+      <span class="px-2.5 py-1 rounded-full bg-[#1E1E22] text-[#A1A1AA] text-[11px]">Media</span>
+      <span class="px-2.5 py-1 rounded-full bg-[#1E1E22] text-[#A1A1AA] text-[11px]">Games</span>
+      <span class="px-2.5 py-1 rounded-full bg-[#1E1E22] text-[#A1A1AA] text-[11px]">Sys</span>
+    </div>
+
+    <!-- Clean Single-Column List -->
+    <div class="flex flex-col gap-1">
+      <div class="flex items-center justify-between px-3 py-2 rounded-[14px] hover:bg-[#1E1E22]">
+        <div class="flex items-center gap-3">
+          <div class="w-7 h-7 rounded-full bg-[#E85D75] text-white font-bold text-[11px] flex items-center justify-center">A</div>
+          <span class="text-[12px] font-medium">Alacritty</span>
+        </div>
+        <span class="text-[10px] text-[#71717A]">A · Dev</span>
+      </div>
+      <div class="flex items-center justify-between px-3 py-2 rounded-[14px] hover:bg-[#1E1E22]">
+        <div class="flex items-center gap-3">
+          <div class="w-7 h-7 rounded-full bg-[#1D2D3E] text-[#8AB4F8] flex items-center justify-center"><span class="material-symbols-outlined text-[15px]">deployed_code</span></div>
+          <span class="text-[12px] font-medium">AppImageLauncher Settings</span>
+        </div>
+        <span class="text-[10px] text-[#71717A]">A · Sys</span>
+      </div>
+      <div class="flex items-center justify-between px-3 py-2 rounded-[14px] hover:bg-[#1E1E22]">
+        <div class="flex items-center gap-3">
+          <div class="w-7 h-7 rounded-full bg-[#2D2218] text-[#F59E0B] flex items-center justify-center"><span class="material-symbols-outlined text-[15px]">view_in_ar</span></div>
+          <span class="text-[12px] font-medium">Blender</span>
+        </div>
+        <span class="text-[10px] text-[#71717A]">B · Media</span>
+      </div>
+      <!-- Active Highlighted Row -->
+      <div class="flex items-center justify-between px-3 py-2 rounded-[14px] bg-[#27272A] border border-[#3F3F46]">
+        <div class="flex items-center gap-3">
+          <div class="w-7 h-7 rounded-full bg-[#331B16] text-[#FB7185] flex items-center justify-center"><span class="material-symbols-outlined text-[15px]">public</span></div>
+          <span class="text-[12px] font-semibold text-[#FAFAFA]">Brave</span>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <span class="px-2.5 py-0.5 rounded-full bg-[#FAFAFA] text-[#09090B] text-[10px] font-semibold">Open</span>
+          <span class="px-2 py-0.5 rounded-full bg-[#1E1E22] text-[#A1A1AA] text-[10px]">Pin</span>
+        </div>
+      </div>
+      <div class="flex items-center justify-between px-3 py-2 rounded-[14px] hover:bg-[#1E1E22]">
+        <div class="flex items-center gap-3">
+          <div class="w-7 h-7 rounded-full bg-[#2C161A] text-[#F43F5E] font-bold text-[11px] flex items-center justify-center">B</div>
+          <span class="text-[12px] font-medium">btop++</span>
+        </div>
+        <span class="text-[10px] text-[#71717A]">B · Sys</span>
+      </div>
+      <div class="flex items-center justify-between px-3 py-2 rounded-[14px] hover:bg-[#1E1E22]">
+        <div class="flex items-center gap-3">
+          <div class="w-7 h-7 rounded-full bg-[#1F242D] text-[#FB923C] flex items-center justify-center"><span class="material-symbols-outlined text-[15px]">settings_suggest</span></div>
+          <span class="text-[12px] font-medium">Btrfs Assistant</span>
+        </div>
+        <span class="text-[10px] text-[#71717A]">B · Sys</span>
+      </div>
+    </div>
+
+    <!-- Bottom Status Strip -->
+    <div class="pt-2 border-t border-[#27272A] flex items-center justify-between">
+      <div class="flex items-center gap-2">
+        <div class="w-7 h-7 rounded-full bg-[#FAFAFA] text-[#09090B] font-bold text-[11px] flex items-center justify-center">S</div>
+        <span class="text-[11px] text-[#A1A1AA]">skyl · 91 apps</span>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <button type="button" aria-label="Settings" class="w-7 h-7 rounded-full bg-[#1E1E22] flex items-center justify-center text-[#A1A1AA]"><span class="material-symbols-outlined text-[14px]">settings</span></button>
+        <button type="button" aria-label="Power" class="w-7 h-7 rounded-full bg-[#1E1E22] flex items-center justify-center text-[#FAFAFA]"><span class="material-symbols-outlined text-[14px]">power_settings_new</span></button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

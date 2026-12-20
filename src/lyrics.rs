@@ -6,10 +6,11 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use ureq::Agent;
 
+use crate::config::LyricSource;
 use crate::platform::PlatformEvent;
 
-const MAX_RAW_LYRICS_CACHE: usize = 8;
-const MAX_ENRICHED_LYRICS_CACHE: usize = 8;
+const MAX_RAW_LYRICS_CACHE: usize = 6;
+const MAX_ENRICHED_LYRICS_CACHE: usize = 6;
 
 /// FIFO cache: the worker lives for the whole process, so lyric text must not accumulate forever.
 struct BoundedCache<K: Clone + Eq + Hash, V> {
@@ -82,6 +83,8 @@ pub struct LyricsRequest {
     pub duration_secs: Option<u64>,
     pub translate_lang: Option<String>,
     pub need_romaji: bool,
+    #[serde(default)]
+    pub source: LyricSource,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -762,8 +765,8 @@ pub fn spawn_lyrics_worker(
         .stack_size(256 * 1024)
         .spawn(move || {
             let agent = crate::net::http_agent();
-            type RawCacheKey = (String, String, Option<u64>);
-            type EnrichedCacheKey = (String, String, Option<u64>, Option<String>, bool);
+            type RawCacheKey = (String, String, Option<u64>, LyricSource);
+            type EnrichedCacheKey = (String, String, Option<u64>, LyricSource, Option<String>, bool);
             let mut raw_cache: BoundedCache<RawCacheKey, LyricsData> =
                 BoundedCache::new(MAX_RAW_LYRICS_CACHE);
             let mut enriched_cache: BoundedCache<EnrichedCacheKey, LyricsData> =
@@ -780,11 +783,12 @@ pub fn spawn_lyrics_worker(
                 let dur_bucket = req.duration_secs.filter(|&d| d > 0).map(|d| d / 5);
                 let norm_artist = req.artist.trim().to_ascii_lowercase();
                 let norm_title = req.title.trim().to_ascii_lowercase();
-                let track_key = (norm_artist.clone(), norm_title.clone(), dur_bucket);
+                let track_key = (norm_artist.clone(), norm_title.clone(), dur_bucket, req.source);
                 let full_key = (
                     norm_artist.clone(),
                     norm_title.clone(),
                     dur_bucket,
+                    req.source,
                     req.translate_lang.clone(),
                     req.need_romaji,
                 );
@@ -795,10 +799,11 @@ pub fn spawn_lyrics_worker(
                     norm_artist,
                     norm_title,
                     None,
+                    req.source,
                     req.translate_lang.clone(),
                     req.need_romaji,
                 );
-                let no_dur_track_key = (track_key.0.clone(), track_key.1.clone(), None);
+                let no_dur_track_key = (track_key.0.clone(), track_key.1.clone(), None, req.source);
                 let enriched_hit = enriched_cache.get(&full_key).or_else(|| {
                     if dur_bucket.is_some() {
                         enriched_cache.get(&no_dur_full_key)
@@ -819,7 +824,13 @@ pub fn spawn_lyrics_worker(
                 } else if let Some(raw) = raw_hit {
                     (raw.clone(), false)
                 } else {
-                    let fetched = fetch_lyrics(agent, &req.artist, &req.title, req.duration_secs);
+                    let fetched = fetch_lyrics(
+                        agent,
+                        req.source,
+                        &req.artist,
+                        &req.title,
+                        req.duration_secs,
+                    );
                     if !matches!(fetched, LyricsData::NotFound) {
                         raw_cache.insert(track_key, fetched.clone());
                     }
@@ -842,6 +853,7 @@ pub fn spawn_lyrics_worker(
                     // duplicates avoids an extra raw cycle (and a skipped enrichment pass).
                     let same_request = newer.artist.trim().eq_ignore_ascii_case(req.artist.trim())
                         && newer.title.trim().eq_ignore_ascii_case(req.title.trim())
+                        && newer.source == req.source
                         && newer.translate_lang == req.translate_lang
                         && newer.need_romaji == req.need_romaji;
                     if !same_request {
@@ -1582,26 +1594,602 @@ pub fn parse_google_translate_json(body: &str) -> (Option<String>, Option<String
 
 fn fetch_lyrics(
     agent: &Agent,
+    source: LyricSource,
     artist: &str,
     title: &str,
     duration_secs: Option<u64>,
 ) -> LyricsData {
     let candidates = build_search_candidates(artist, title);
-    for (cand_artist, cand_title) in &candidates {
-        if let Some(data) = query_lrclib_get(agent, cand_artist, cand_title, duration_secs) {
-            return data;
-        }
-    }
-    for (cand_artist, cand_title) in &candidates {
-        if let Some(data) = query_lrclib_search(agent, cand_artist, cand_title, duration_secs) {
+    // Automatic cross-source fallback: tries the preferred provider first and falls through
+    // every remaining source if fetching fails or returns no matching lyrics (Windows & Linux).
+    for provider in source.fallback_chain() {
+        if let Some(data) = fetch_from_provider(agent, provider, &candidates, duration_secs) {
             return data;
         }
     }
     LyricsData::NotFound
 }
 
+fn fetch_from_provider(
+    agent: &Agent,
+    provider: LyricSource,
+    candidates: &[(String, String)],
+    duration_secs: Option<u64>,
+) -> Option<LyricsData> {
+    match provider {
+        LyricSource::BetterLyrics => {
+            for (cand_artist, cand_title) in candidates {
+                if let Some(data) = query_better_lyrics(agent, cand_artist, cand_title) {
+                    return Some(data);
+                }
+            }
+            None
+        }
+        LyricSource::Unison => {
+            for (cand_artist, cand_title) in candidates {
+                if let Some(data) = query_unison(agent, cand_artist, cand_title) {
+                    return Some(data);
+                }
+            }
+            None
+        }
+        LyricSource::BiniLyrics => {
+            for (cand_artist, cand_title) in candidates {
+                if let Some(data) = query_binilyrics(agent, cand_artist, cand_title, duration_secs)
+                {
+                    return Some(data);
+                }
+            }
+            None
+        }
+        LyricSource::QQMusic => {
+            for (cand_artist, cand_title) in candidates {
+                if let Some(data) = query_qqmusic(agent, cand_artist, cand_title, duration_secs) {
+                    return Some(data);
+                }
+            }
+            None
+        }
+        LyricSource::LrcLib | LyricSource::Auto => {
+            for (cand_artist, cand_title) in candidates {
+                if let Some(data) = query_lrclib_get(agent, cand_artist, cand_title, duration_secs)
+                {
+                    return Some(data);
+                }
+            }
+            for (cand_artist, cand_title) in candidates {
+                if let Some(data) =
+                    query_lrclib_search(agent, cand_artist, cand_title, duration_secs)
+                {
+                    return Some(data);
+                }
+            }
+            None
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct BetterLyricsResp {
+    ttml: Option<String>,
+}
+
+fn query_better_lyrics(agent: &Agent, artist: &str, title: &str) -> Option<LyricsData> {
+    if artist.trim().is_empty() || title.trim().is_empty() {
+        return None;
+    }
+    let body = agent
+        .get("https://api.betterlyrics.org/getLyrics")
+        .header("User-Agent", LRCLIB_USER_AGENT)
+        .query("a", artist)
+        .query("s", title)
+        .call()
+        .ok()?
+        .body_mut()
+        .with_config()
+        .limit(512 * 1024)
+        .read_to_string()
+        .ok()?;
+    let parsed: BetterLyricsResp = serde_json::from_str(&body).ok()?;
+    let ttml = parsed.ttml?;
+    parse_ttml_or_lrc(&ttml)
+}
+
+#[derive(Deserialize)]
+struct UnisonEnvelope {
+    success: Option<bool>,
+    data: Option<UnisonData>,
+}
+
+#[derive(Deserialize)]
+struct UnisonData {
+    lyrics: Option<String>,
+}
+
+fn query_unison(agent: &Agent, artist: &str, title: &str) -> Option<LyricsData> {
+    if artist.trim().is_empty() || title.trim().is_empty() {
+        return None;
+    }
+    let body = agent
+        .get("https://unison.betterlyrics.org/lyrics")
+        .header("User-Agent", LRCLIB_USER_AGENT)
+        .query("song", title)
+        .query("artist", artist)
+        .call()
+        .ok()?
+        .body_mut()
+        .with_config()
+        .limit(512 * 1024)
+        .read_to_string()
+        .ok()?;
+    let parsed: UnisonEnvelope = serde_json::from_str(&body).ok()?;
+    if parsed.success != Some(true) {
+        return None;
+    }
+    let raw = parsed.data?.lyrics?;
+    parse_ttml_or_lrc(&raw)
+}
+
+#[derive(Deserialize)]
+struct BiniSearchResp {
+    results: Option<Vec<BiniResult>>,
+}
+
+#[derive(Deserialize)]
+struct BiniResult {
+    artist_name: Option<String>,
+    track_name: Option<String>,
+    duration: Option<f64>,
+    #[serde(rename = "lyricsUrl")]
+    lyrics_url: Option<String>,
+}
+
+fn query_binilyrics(
+    agent: &Agent,
+    artist: &str,
+    title: &str,
+    duration_secs: Option<u64>,
+) -> Option<LyricsData> {
+    if title.trim().is_empty() {
+        return None;
+    }
+    // BiniLyrics transitioned to lrc.red/api/v1 (lyrics-api.binimum.org redirects here).
+    let search_body = agent
+        .get("https://lrc.red/api/v1")
+        .header("User-Agent", LRCLIB_USER_AGENT)
+        .query("artist", artist)
+        .query("title", title)
+        .call()
+        .ok()?
+        .body_mut()
+        .with_config()
+        .limit(256 * 1024)
+        .read_to_string()
+        .ok()?;
+    let parsed: BiniSearchResp = serde_json::from_str(&search_body).ok()?;
+    let artist_lower = artist.trim().to_ascii_lowercase();
+    let best = parsed
+        .results?
+        .into_iter()
+        .filter(|r| {
+            let t_ok = r
+                .track_name
+                .as_deref()
+                .is_some_and(|t| titles_match(t, title));
+            let a_ok = artist_lower.is_empty()
+                || r.artist_name
+                    .as_deref()
+                    .is_some_and(|a| artist_matches_loosely(a, &artist_lower));
+            let d_ok = match (duration_secs.filter(|&d| d > 10), r.duration.filter(|&d| d > 10.0))
+            {
+                (Some(exp), Some(got)) => (got - exp as f64).abs() <= 25.0,
+                _ => true,
+            };
+            t_ok && a_ok && d_ok
+        })
+        .min_by_key(|r| match (duration_secs, r.duration) {
+            (Some(exp), Some(got)) => (got - exp as f64).abs().round() as u64,
+            _ => 30,
+        })?;
+    let lyrics_url = best.lyrics_url?;
+    if !lyrics_url.starts_with("https://") {
+        return None;
+    }
+    let raw = agent
+        .get(&lyrics_url)
+        .header("User-Agent", LRCLIB_USER_AGENT)
+        .call()
+        .ok()?
+        .body_mut()
+        .with_config()
+        .limit(512 * 1024)
+        .read_to_string()
+        .ok()?;
+    parse_ttml_or_lrc(&raw)
+}
+
+#[derive(Deserialize)]
+struct QqSearchResp {
+    data: Option<QqSearchData>,
+}
+
+#[derive(Deserialize)]
+struct QqSearchData {
+    song: Option<QqSongBlock>,
+}
+
+#[derive(Deserialize)]
+struct QqSongBlock {
+    list: Option<Vec<QqSongItem>>,
+}
+
+#[derive(Deserialize)]
+struct QqSongItem {
+    songmid: Option<String>,
+    songname: Option<String>,
+    interval: Option<u64>,
+    singer: Option<Vec<QqSinger>>,
+}
+
+#[derive(Deserialize)]
+struct QqSinger {
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct QqLyricResp {
+    lyric: Option<String>,
+}
+
+fn query_qqmusic(
+    agent: &Agent,
+    artist: &str,
+    title: &str,
+    duration_secs: Option<u64>,
+) -> Option<LyricsData> {
+    if title.trim().is_empty() {
+        return None;
+    }
+    let q = if artist.trim().is_empty() {
+        title.trim().to_owned()
+    } else {
+        format!("{} {}", artist.trim(), title.trim())
+    };
+    let search_body = agent
+        .get("https://c.y.qq.com/soso/fcgi-bin/client_search_cp")
+        .header("User-Agent", LRCLIB_USER_AGENT)
+        .header("Referer", "https://y.qq.com/")
+        .query("w", &q)
+        .query("format", "json")
+        .query("n", "5")
+        .call()
+        .ok()?
+        .body_mut()
+        .with_config()
+        .limit(256 * 1024)
+        .read_to_string()
+        .ok()?;
+    let parsed: QqSearchResp = serde_json::from_str(&search_body).ok()?;
+    let artist_lower = artist.trim().to_ascii_lowercase();
+    let best = parsed
+        .data?
+        .song?
+        .list?
+        .into_iter()
+        .filter(|item| {
+            let t_ok = item
+                .songname
+                .as_deref()
+                .is_some_and(|t| titles_match(t, title));
+            let a_ok = artist_lower.is_empty()
+                || item.singer.as_deref().is_some_and(|singers| {
+                    singers.iter().any(|s| {
+                        s.name
+                            .as_deref()
+                            .is_some_and(|n| artist_matches_loosely(n, &artist_lower))
+                    })
+                });
+            let d_ok = match (duration_secs.filter(|&d| d > 10), item.interval.filter(|&d| d > 10)) {
+                (Some(exp), Some(got)) => exp.abs_diff(got) <= 25,
+                _ => true,
+            };
+            t_ok && a_ok && d_ok
+        })
+        .min_by_key(|item| match (duration_secs, item.interval) {
+            (Some(exp), Some(got)) => exp.abs_diff(got),
+            _ => 30,
+        })?;
+    let songmid = best.songmid?;
+    let lyric_body = agent
+        .get("https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg")
+        .header("User-Agent", LRCLIB_USER_AGENT)
+        .header("Referer", "https://y.qq.com/portal/player.html")
+        .query("songmid", &songmid)
+        .query("format", "json")
+        .query("g_tk", "5381")
+        .query("inCharset", "utf8")
+        .query("outCharset", "utf-8")
+        .query("platform", "yqq.json")
+        .query("needNewCode", "0")
+        .call()
+        .ok()?
+        .body_mut()
+        .with_config()
+        .limit(512 * 1024)
+        .read_to_string()
+        .ok()?;
+    let lyric_resp: QqLyricResp = serde_json::from_str(&lyric_body).ok()?;
+    let lrc_raw = decode_base64_str(lyric_resp.lyric?.trim())?;
+    let lines = parse_lrc(&lrc_raw);
+    if lines.is_empty() {
+        None
+    } else {
+        Some(LyricsData::Synced(Arc::from(lines)))
+    }
+}
+
+fn parse_ttml_or_lrc(raw: &str) -> Option<LyricsData> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.contains("<p") && (trimmed.contains("<tt") || trimmed.contains("begin=")) {
+        let lines = parse_ttml(trimmed);
+        if !lines.is_empty() {
+            return Some(LyricsData::Synced(Arc::from(lines)));
+        }
+    }
+    let lrc = parse_lrc(trimmed);
+    if !lrc.is_empty() {
+        return Some(LyricsData::Synced(Arc::from(lrc)));
+    }
+    None
+}
+
+fn extract_xml_attr<'a>(tag: &'a str, attr: &str) -> Option<&'a str> {
+    let mut rest = tag;
+    while let Some(pos) = rest.find(attr) {
+        let before_ok = pos == 0
+            || rest.as_bytes()[pos - 1].is_ascii_whitespace()
+            || rest.as_bytes()[pos - 1] == b'<';
+        let after = &rest[pos + attr.len()..];
+        if before_ok
+            && let Some(eq_rest) = after.trim_start().strip_prefix('=')
+        {
+            let val_rest = eq_rest.trim_start();
+            let quote = val_rest.chars().next()?;
+            if quote == '"' || quote == '\'' {
+                let inner = &val_rest[1..];
+                let end = inner.find(quote)?;
+                return Some(&inner[..end]);
+            }
+        }
+        rest = after;
+    }
+    None
+}
+
+fn parse_ttml_timestamp(raw: &str) -> Option<u64> {
+    let s = raw.trim().trim_end_matches('s');
+    if s.is_empty() {
+        return None;
+    }
+    let parts: Vec<&str> = s.split(':').collect();
+    let (hours, mins, sec_str): (u64, u64, &str) = match parts.as_slice() {
+        [sec] => (0, 0, sec),
+        [m, sec] => (0, m.trim().parse().ok()?, sec),
+        [h, m, sec] => (h.trim().parse().ok()?, m.trim().parse().ok()?, sec),
+        _ => return None,
+    };
+    let (whole_s, frac_s) = match sec_str.split_once('.') {
+        Some((w, f)) => (w, f),
+        None => (sec_str, "0"),
+    };
+    let secs: u64 = whole_s.trim().parse().ok()?;
+    let digits = frac_s.trim();
+    let ms: u64 = match digits.len() {
+        0 => 0,
+        1 => digits.parse::<u64>().ok()? * 100,
+        2 => digits.parse::<u64>().ok()? * 10,
+        _ => digits[..3].parse::<u64>().ok()?,
+    };
+    Some((hours * 3600 + mins * 60 + secs) * 1000 + ms)
+}
+
+fn xml_unescape(input: &str) -> String {
+    if !input.contains('&') {
+        return input.to_owned();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        let after = &rest[amp + 1..];
+        let Some(semi) = after.find(';') else {
+            out.push('&');
+            rest = after;
+            continue;
+        };
+        let entity = &after[..semi];
+        match entity {
+            "amp" => out.push('&'),
+            "lt" => out.push('<'),
+            "gt" => out.push('>'),
+            "quot" => out.push('"'),
+            "apos" => out.push('\''),
+            _ if entity.starts_with("#x") || entity.starts_with("#X") => {
+                if let Ok(code) = u32::from_str_radix(&entity[2..], 16)
+                    && let Some(ch) = char::from_u32(code)
+                {
+                    out.push(ch);
+                }
+            }
+            _ if entity.starts_with('#') => {
+                if let Ok(code) = entity[1..].parse::<u32>()
+                    && let Some(ch) = char::from_u32(code)
+                {
+                    out.push(ch);
+                }
+            }
+            _ => {
+                out.push('&');
+                out.push_str(entity);
+                out.push(';');
+            }
+        }
+        rest = &after[semi + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Parses Apple Music / Better Lyrics / Unison / BiniLyrics TTML into synced lines
+/// with word-level `LyricWord` timings when `<span begin="...">` tags are present.
+pub fn parse_ttml(xml: &str) -> Vec<LyricLine> {
+    let mut out = Vec::new();
+    let mut cursor = xml;
+    while let Some(p_idx) = cursor.find("<p") {
+        let after_p = &cursor[p_idx + 2..];
+        let next_ch = after_p.chars().next();
+        if !matches!(next_ch, Some(c) if c.is_ascii_whitespace() || c == '>') {
+            cursor = after_p;
+            continue;
+        }
+        let Some(open_end) = after_p.find('>') else {
+            break;
+        };
+        let open_tag = &after_p[..open_end];
+        let content_start = &after_p[open_end + 1..];
+        let Some(close_idx) = content_start.find("</p>") else {
+            break;
+        };
+        let body = &content_start[..close_idx];
+        cursor = &content_start[close_idx + 4..];
+
+        let Some(begin_ms) = extract_xml_attr(open_tag, "begin").and_then(parse_ttml_timestamp)
+        else {
+            continue;
+        };
+        let end_ms = extract_xml_attr(open_tag, "end").and_then(parse_ttml_timestamp);
+
+        let mut text = String::with_capacity(body.len().min(128));
+        let mut words: Vec<LyricWord> = Vec::new();
+        let mut inner = body;
+        while let Some(lt) = inner.find('<') {
+            let plain = &inner[..lt];
+            if !plain.is_empty() {
+                text.push_str(&xml_unescape(plain));
+            }
+            let tag_rest = &inner[lt + 1..];
+            let Some(gt) = tag_rest.find('>') else {
+                break;
+            };
+            let tag = &tag_rest[..gt];
+            inner = &tag_rest[gt + 1..];
+            if tag.starts_with("span")
+                && tag
+                    .as_bytes()
+                    .get(4)
+                    .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>')
+            {
+                let span_begin = extract_xml_attr(tag, "begin").and_then(parse_ttml_timestamp);
+                if let Some(span_close) = inner.find("</span>") {
+                    let span_raw = &inner[..span_close];
+                    inner = &inner[span_close + 7..];
+                    // Strip nested inline tags if any (e.g. background cues).
+                    let mut span_txt = String::new();
+                    let mut s_rest = span_raw;
+                    while let Some(slt) = s_rest.find('<') {
+                        span_txt.push_str(&s_rest[..slt]);
+                        if let Some(sgt) = s_rest[slt..].find('>') {
+                            s_rest = &s_rest[slt + sgt + 1..];
+                        } else {
+                            s_rest = "";
+                            break;
+                        }
+                    }
+                    span_txt.push_str(s_rest);
+                    let decoded = xml_unescape(&span_txt);
+                    if !decoded.trim().is_empty() {
+                        text.push_str(&decoded);
+                        if let Some(w_ms) = span_begin {
+                            words.push(LyricWord {
+                                time_ms: w_ms,
+                                text: decoded,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        if !inner.is_empty() {
+            text.push_str(&xml_unescape(inner));
+        }
+
+        let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if normalized.is_empty() {
+            continue;
+        }
+        let mut normalized = normalized;
+        normalized.shrink_to_fit();
+        words.shrink_to_fit();
+        out.push(LyricLine {
+            time_ms: begin_ms,
+            end_ms,
+            text: normalized,
+            words,
+            romaji: None,
+            translation: None,
+        });
+    }
+    out.sort_by_key(|l| l.time_ms);
+    out
+}
+
+fn decode_base64_str(input: &str) -> Option<String> {
+    fn val(b: u8) -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let clean: Vec<u8> = input
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    if clean.is_empty() {
+        return None;
+    }
+    let mut out = Vec::with_capacity((clean.len() / 4) * 3);
+    for chunk in clean.chunks(4) {
+        if chunk.len() < 2 {
+            return None;
+        }
+        let a = val(chunk[0])?;
+        let b = val(chunk[1])?;
+        out.push((a << 2) | (b >> 4));
+        if let Some(&c_byte) = chunk.get(2)
+            && c_byte != b'='
+        {
+            let c = val(c_byte)?;
+            out.push((b << 4) | (c >> 2));
+            if let Some(&d_byte) = chunk.get(3)
+                && d_byte != b'='
+            {
+                let d = val(d_byte)?;
+                out.push((c << 6) | d);
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 const LRCLIB_USER_AGENT: &str =
-    "LiebertDynamicIsland/0.6.3 (https://github.com/Zahwan316/liebert-dynamic-island)";
+    "LiebertDynamicIsland/0.6.4 (https://github.com/Zahwan316/liebert-dynamic-island)";
 
 fn query_lrclib_get(
     agent: &Agent,
@@ -2349,5 +2937,28 @@ mod tests {
     fn indexed_query_tags_each_line() {
         let query = build_indexed_query(&[(0, "one"), (4, "two")]);
         assert_eq!(query, "⟪0⟫ one\n⟪1⟫ two");
+    }
+
+    #[test]
+    fn parse_ttml_extracts_lines_words_and_entities() {
+        let xml = r#"<tt itunes:timing="Word"><body><div><p begin="33.642" end="35.909"><span begin="33.642" end="33.958">Look</span> <span begin="33.958" end="34.278">at</span> <span begin="34.278" end="34.577">the</span> <span begin="34.577" end="35.909">stars&amp;sky</span></p><p begin="01:02.50" end="01:05.00">Hold on</p></div></body></tt>"#;
+        let lines = parse_ttml(xml);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].time_ms, 33_642);
+        assert_eq!(lines[0].end_ms, Some(35_909));
+        assert_eq!(lines[0].text, "Look at the stars&sky");
+        assert_eq!(lines[0].words.len(), 4);
+        assert_eq!(lines[0].words[3].text, "stars&sky");
+        assert_eq!(lines[1].time_ms, 62_500);
+        assert_eq!(lines[1].text, "Hold on");
+    }
+
+    #[test]
+    fn decode_base64_str_decodes_qqmusic_lrc() {
+        let encoded = "WzAwOjAwLjAwXVllbGxvdyAtIENvbGRwbGF5";
+        assert_eq!(
+            decode_base64_str(encoded).as_deref(),
+            Some("[00:00.00]Yellow - Coldplay")
+        );
     }
 }

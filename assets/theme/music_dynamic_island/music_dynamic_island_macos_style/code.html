@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Music Dynamic Island (macOS Style)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@500;600;700&family=Red+Hat+Text:wght@400;500;600&family=Spline+Sans+Mono:wght@400;500&family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20,300,0,0&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      margin: 0;
+      background: transparent;
+      font-family: 'Instrument Sans', sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .font-display { font-family: 'Red Hat Text', sans-serif; }
+    .font-mono-num { font-family: 'Spline Sans Mono', monospace; }
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 20;
+    }
+  </style>
+</head>
+<body>
+  <div class="w-[600px] flex flex-col gap-5">
+    <!-- 1. Compact Live-Lyric Notch (macOS Dark) -->
+    <div class="w-full bg-gradient-to-b from-[#09090B] via-[#18181F]/70 to-transparent pt-0 px-8 pb-4 flex flex-col items-center rounded-[20px]">
+      <div class="w-full h-[3px] bg-[#141418]"></div>
+      <div class="relative w-[440px] flex justify-center">
+        <svg class="absolute top-0 -left-[16px] w-[16px] h-[16px] pointer-events-none" viewBox="0 0 16 16" fill="none">
+          <path d="M16 0H0C8.83656 0 16 7.16344 16 16V0Z" fill="#141418" />
+        </svg>
+        <svg class="absolute top-0 -right-[16px] w-[16px] h-[16px] pointer-events-none" viewBox="0 0 16 16" fill="none">
+          <path d="M0 0H16C7.16344 0 0 7.16344 0 16V0Z" fill="#141418" />
+        </svg>
+        <div class="w-full bg-[#141418] text-[#F4F4F5] rounded-b-[20px] px-4 py-2.5 shadow-[0_14px_32px_rgba(0,0,0,0.62)] flex items-center gap-3">
+          <div class="w-8 h-8 rounded-[8px] bg-gradient-to-br from-[#F3EFEA] to-[#DDD6CE] text-[#141418] flex flex-col items-center justify-center shrink-0 border border-white/15">
+            <span class="font-display text-[5px] font-bold tracking-tight leading-none">LE SSERAFIM</span>
+            <span class="text-[4px] tracking-widest text-[#52525B] mt-0.5">EASY</span>
+          </div>
+          <div class="flex-1 min-w-0">
+            <p class="font-display text-[12.5px] font-semibold truncate">
+              <span class="text-[#0A84FF]">Plandaeroramyeon</span> <span class="text-white">nochil riga eopji</span>
+            </p>
+            <p class="text-[10.5px] text-[#A1A1AA] truncate">Jika Anda tetap berpegang pada rencana, Anda tidak m...</p>
+          </div>
+          <div class="flex items-end gap-[2.5px] h-4 pr-1 shrink-0">
+            <span class="w-[2.5px] h-2 rounded-full bg-[#0A84FF]"></span>
+            <span class="w-[2.5px] h-4 rounded-full bg-[#5AC8FA]"></span>
+            <span class="w-[2.5px] h-2.5 rounded-full bg-[#0A84FF]"></span>
+            <span class="w-[2.5px] h-3.5 rounded-full bg-[#5AC8FA]"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2. Expanded Music & Lyrics Dynamic Island Notch (macOS Dark) -->
+    <div class="w-full bg-gradient-to-b from-[#09090B] via-[#18181F]/70 to-transparent pt-0 px-5 pb-5 flex flex-col items-center rounded-[20px]">
+      <div class="w-full h-[3px] bg-[#141418]"></div>
+      <div class="relative w-[540px] flex justify-center">
+        <svg class="absolute top-0 -left-[18px] w-[18px] h-[18px] pointer-events-none" viewBox="0 0 18 18" fill="none">
+          <path d="M18 0H0C9.94113 0 18 8.05887 18 18V0Z" fill="#141418" />
+        </svg>
+        <svg class="absolute top-0 -right-[18px] w-[18px] h-[18px] pointer-events-none" viewBox="0 0 18 18" fill="none">
+          <path d="M0 0H18C8.05887 0 0 8.05887 0 18V0Z" fill="#141418" />
+        </svg>
+
+        <div class="w-full bg-[#141418] text-[#F4F4F5] rounded-b-[24px] px-5 pt-2.5 pb-4 shadow-[0_24px_54px_rgba(0,0,0,0.7)] flex flex-col gap-3">
+          <!-- MacBook Notch Camera / Sensor Pill -->
+          <div class="flex justify-center">
+            <div class="w-16 h-1.5 rounded-full bg-[#25252D] flex items-center justify-end pr-1">
+              <span class="w-1 h-1 rounded-full bg-[#0A84FF]/70"></span>
+            </div>
+          </div>
+
+          <!-- Header -->
+          <div class="flex items-center justify-between px-1">
+            <span class="font-mono-num text-[11.5px] text-white tabular-nums">00:53 <span class="text-[#A1A1AA]">Tue, Dec 15</span></span>
+            <span class="font-display text-[13px] font-semibold tracking-[0.08em] text-white">MUSIC</span>
+            <button type="button" aria-label="Music settings" class="w-7 h-7 rounded-lg bg-[#1C1C22] border border-[#2E2E37] text-[#A1A1AA] flex items-center justify-center hover:text-white transition-colors">
+              <span class="material-symbols-outlined text-[16px]">settings</span>
+            </button>
+          </div>
+
+          <!-- Main Body -->
+          <div class="relative flex items-center gap-3">
+            <button type="button" aria-label="Previous panel" class="w-7 h-7 rounded-full bg-[#1C1C22] border border-[#2E2E37] text-[#A1A1AA] flex items-center justify-center hover:text-white shrink-0 transition-colors">
+              <span class="material-symbols-outlined text-[16px]">chevron_left</span>
+            </button>
+
+            <!-- Left Player Column -->
+            <div class="w-[190px] shrink-0 flex flex-col items-center gap-2.5 bg-[#1C1C22] rounded-2xl p-3.5 border border-[#2E2E37]">
+              <div class="w-[116px] h-[116px] rounded-xl bg-gradient-to-br from-[#F4F0EB] via-[#EAE4DC] to-[#D9D1C7] text-[#141418] flex flex-col items-center justify-center shadow-sm border border-white/15">
+                <span class="font-display text-[11px] font-bold tracking-[0.04em]">LE SSERAFIM</span>
+                <span class="text-[8px] tracking-[0.22em] text-[#52525B] mt-0.5">EASY</span>
+              </div>
+              <div class="text-center">
+                <h2 class="font-display text-[15px] font-semibold text-white leading-tight">Smart</h2>
+                <p class="text-[11px] text-[#A1A1AA] mt-0.5">LE SSERAFIM</p>
+              </div>
+              <!-- Progress -->
+              <div class="w-full flex items-center gap-2">
+                <span class="font-mono-num text-[10px] text-[#A1A1AA] tabular-nums">00:43</span>
+                <div class="flex-1 h-1.5 rounded-full bg-[#2E2E37] relative">
+                  <div class="w-[28%] h-full rounded-full bg-[#0A84FF]"></div>
+                  <div class="w-2.5 h-2.5 rounded-full bg-white border-2 border-[#0A84FF] absolute top-1/2 left-[28%] -translate-y-1/2 -translate-x-1/2"></div>
+                </div>
+                <span class="font-mono-num text-[10px] text-[#A1A1AA] tabular-nums">02:46</span>
+              </div>
+              <!-- Playback Controls -->
+              <div class="flex items-center justify-center gap-1.5">
+                <button type="button" aria-label="Shuffle" class="w-7 h-7 rounded-full text-[#A1A1AA] hover:bg-[#272730] flex items-center justify-center">
+                  <span class="material-symbols-outlined text-[15px]">shuffle</span>
+                </button>
+                <button type="button" aria-label="Previous" class="w-7 h-7 rounded-full bg-[#25252E] border border-[#34343F] text-white flex items-center justify-center">
+                  <span class="material-symbols-outlined text-[16px]">skip_previous</span>
+                </button>
+                <button type="button" aria-label="Pause" class="w-8 h-8 rounded-full bg-[#0A84FF] text-white flex items-center justify-center">
+                  <span class="material-symbols-outlined text-[18px]">pause</span>
+                </button>
+                <button type="button" aria-label="Next" class="w-7 h-7 rounded-full bg-[#25252E] border border-[#34343F] text-white flex items-center justify-center">
+                  <span class="material-symbols-outlined text-[16px]">skip_next</span>
+                </button>
+                <button type="button" aria-label="Repeat" class="w-7 h-7 rounded-full text-[#A1A1AA] hover:bg-[#272730] flex items-center justify-center">
+                  <span class="material-symbols-outlined text-[15px]">repeat</span>
+                </button>
+              </div>
+              <!-- Volume -->
+              <div class="w-full flex items-center gap-1.5">
+                <button type="button" class="w-7 h-7 rounded-lg bg-[#25252E] border border-[#34343F] text-white text-[13px] flex items-center justify-center">-</button>
+                <div class="flex-1 h-7 rounded-lg bg-[#141418] border border-[#2E2E37] relative overflow-hidden flex items-center justify-center">
+                  <div class="absolute inset-y-0 left-0 w-[60%] bg-[#0A84FF]/80"></div>
+                  <span class="relative z-10 font-mono-num text-[11px] font-medium text-white tabular-nums">Vol 60%</span>
+                </div>
+                <button type="button" class="w-7 h-7 rounded-lg bg-[#25252E] border border-[#34343F] text-white text-[13px] flex items-center justify-center">+</button>
+              </div>
+            </div>
+
+            <!-- Right Lyrics Column -->
+            <div class="flex-1 min-w-0 flex flex-col items-center text-center gap-2 py-1 px-2">
+              <p class="font-display text-[14px] font-semibold leading-snug">
+                <span class="text-[#0A84FF]">mean-mean-m</span><span class="text-[#71717A]">ean-mean-mean</span>
+              </p>
+              <div class="text-[11px] leading-relaxed">
+                <p class="text-[#5AC8FA] font-medium">누군 말해, 내가</p>
+                <p><span class="text-[#5AC8FA]">mean-mean-mea</span><span class="text-[#71717A]">n-mean-mean</span></p>
+                <p class="text-[#D4D4D8] mt-0.5">Ada yang bilang padaku, maksudku-jahat-jahat-jahat-jahat</p>
+              </div>
+              <div class="text-[13px] font-semibold text-white leading-snug mt-1">
+                singyeong an sseo swit swit swit swit swit
+              </div>
+              <div class="text-[11px] leading-relaxed">
+                <p class="text-[#5AC8FA]">신경 안 써 쉿 쉿 쉿 쉿 쉿</p>
+                <p class="text-[#A1A1AA]">Aku tidak peduli, sst sst sst sst</p>
+              </div>
+              <div class="text-[13px] font-semibold text-white leading-snug mt-1">
+                nae paebae wie pil areumdaum daesin
+              </div>
+              <p class="text-[11px] text-[#5AC8FA]">내 패배 위에 필 아름다움 대신</p>
+            </div>
+
+            <button type="button" aria-label="Next panel" class="w-7 h-7 rounded-full bg-[#1C1C22] border border-[#2E2E37] text-[#A1A1AA] flex items-center justify-center hover:text-white shrink-0 transition-colors">
+              <span class="material-symbols-outlined text-[16px]">chevron_right</span>
+            </button>
+          </div>
+
+          <!-- Bottom Page Indicator -->
+          <div class="flex justify-center pt-0.5">
+            <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#1C1C22] border border-[#2E2E37]">
+              <span class="w-1.5 h-1.5 rounded-full bg-[#3F3F46]"></span>
+              <span class="w-3.5 h-1.5 rounded-full bg-[#0A84FF]"></span>
+              <span class="w-1.5 h-1.5 rounded-full bg-[#3F3F46]"></span>
+              <span class="w-1.5 h-1.5 rounded-full bg-[#3F3F46]"></span>
+              <span class="w-1.5 h-1.5 rounded-full bg-[#3F3F46]"></span>
+              <span class="w-1.5 h-1.5 rounded-full bg-[#3F3F46]"></span>
+              <span class="w-1.5 h-1.5 rounded-full bg-[#3F3F46]"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
