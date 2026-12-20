@@ -40,3 +40,8 @@ Referensi visual untuk panel **Application Launcher** (`src/dock.rs`, `src/ui/do
   5. `launcher_layout_5_launchpad_squircle_grid_minimalism_dark` (`560px`)
 - **Penamaan Baru:** Gunakan `application_launcher_<nama_tema>`.
 - **Paritas `SoftCanvas` / `src/ui/` (`AGENTS.md` §11):** `box-shadow`, border, depth (`L0–L4`), radius, gap, dan padding masing-masing gaya wajib dirender secara nyata di `SoftCanvas` / `src/ui/` (Windows & Linux) pada tiap rilis.
+
+## Integrasi Wajib ke Settings (`src/ui/settings.rs`)
+- **Tab Settings:** **Dock**
+- **Field / Enum Config:** `config.dock_all_apps_layout` (`DockAllAppsLayout`)
+- **Aturan:** Setiap tema dan varian layout pada `application_launcher` wajib dapat dipilih langsung di Settings, disimpan ke `config.toml`, diterapkan live di **Windows & Linux**, serta diberi badge `NEW` (`AGENTS.md §9`) pada rilis saat opsi baru ditambahkan. Pastikan seluruh 5 varian launcher (termasuk varian ke-5) tersedia sebagai opsi di tab **Dock** pada Settings (badge `NEW` saat ditambahkan).

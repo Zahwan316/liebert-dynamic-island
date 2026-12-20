@@ -39,3 +39,8 @@ Referensi visual untuk **Battery Dynamic Island** (`src/battery.rs`, `src/ui/mod
   4. `battery_dynamic_island_minimalism_dark_layout_4_header_nav_stack`
   5. `battery_dynamic_island_minimalism_dark_layout_5_dual_ring_cells`
 - **Paritas `SoftCanvas` / `src/ui/` (`AGENTS.md` §11):** `box-shadow`, border, depth (`L0–L4`), radius, gap, dan padding masing-masing gaya wajib dirender secara nyata di `SoftCanvas` / `src/ui/` (Windows & Linux) pada tiap rilis.
+
+## Integrasi Wajib ke Settings (`src/ui/settings.rs`)
+- **Tab Settings:** **Battery**
+- **Field / Enum Config:** `config.battery_layout` *(enum baru perlu ditambahkan di `src/config.rs`)*
+- **Aturan:** Setiap tema dan varian layout pada `battery_dynamic_island` wajib dapat dipilih langsung di Settings, disimpan ke `config.toml`, diterapkan live di **Windows & Linux**, serta diberi badge `NEW` (`AGENTS.md §9`) pada rilis saat opsi baru ditambahkan. Wajib tambahkan pemilih layout baterai berisi 5 varian ini di tab **Battery** Settings (badge `NEW` sesuai `AGENTS.md §9`, berlaku live Windows & Linux).

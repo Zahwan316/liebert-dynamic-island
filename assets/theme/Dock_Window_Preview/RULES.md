@@ -41,3 +41,8 @@ Referensi visual untuk **Bottom Dock** dan **Window Preview Popover** (`src/dock
   5. `dock_variation_5_pure_icon_dock_utility_capsule_macos` (`760px` — dok ikon murni + kapsul utilitas `64px`)
   6. `dock_variation_6_center_capsule_side_wings_caelestia` (`780px` — kapsul tengah + dua sayap simetris)
 - **Paritas `SoftCanvas` / `src/ui/` (`AGENTS.md` §11):** `box-shadow`, border, depth (`L0–L4`), radius, gap, dan padding masing-masing gaya wajib dirender secara nyata di `SoftCanvas` / `src/ui/` (Windows & Linux) pada tiap rilis.
+
+## Integrasi Wajib ke Settings (`src/ui/settings.rs`)
+- **Tab Settings:** **Dock**
+- **Field / Enum Config:** `config.dock_layout_style` (`DockLayoutStyle` / `dock_layout_style_combo`)
+- **Aturan:** Setiap tema dan varian layout pada `Dock_Window_Preview` wajib dapat dipilih langsung di Settings, disimpan ke `config.toml`, diterapkan live di **Windows & Linux**, serta diberi badge `NEW` (`AGENTS.md §9`) pada rilis saat opsi baru ditambahkan. Selaraskan keenam varian layout dengan dropdown **Dock** di Settings (persist `config.toml`, live Windows & Linux).

@@ -61,3 +61,16 @@ Aturan induk untuk seluruh referensi desain HTML (`code.html`) di dalam `assets/
 - **Geometri Notch:** Top strip `3px`, dua inverted corner ears SVG (`14–18px`) dengan fill identik surface notch.
 - **Koleksi Tema Lama:** Seluruh 49 preset sebelumnya tetap tersedia di bawah grup **`Liebert`** (`ThemeCollection::Liebert`) di Settings.
 - **Catatan Anomali Folder:** `Dock_Window_Preview` belum punya folder tema langsung untuk `google_material_3`/`hyprland_noctalia`; `music_dynamic_island` belum punya `*_layout_variant/`; `suite_dynamic_island` belum punya folder langsung `minimalism_dark` dan `cyberpunk_2077` berada di `liebert_dynamic_island_suite_layout_variant/`; `application_launcher` mencampur prefiks `app_launcher_`/`application_launcher_`/`applications_launcher_`.
+
+## 7. Integrasi Wajib Tema & Layout Variant ke Settings (`src/ui/settings.rs`)
+Setiap tema dan setiap subfolder di dalam `*_layout_variant/` **wajib** bisa dipilih langsung dari **Settings** (persist di `config.toml`, berlaku live di **Windows & Linux**, dan diberi badge `NEW` sesuai `AGENTS.md §9` pada rilis saat ditambahkan):
+
+| Folder Layout Variant / Kategori | Tab Settings | Field / Enum `src/config.rs` | Status Saat Ini |
+|---|---|---|---|
+| `Dock_Window_Preview/dock_window_preview_layout_variant/` (6 varian) | **Dock** | `dock_layout_style` (`DockLayoutStyle`) | Tersedia (`dock_layout_style_combo`) — wajib selaraskan 6 varian |
+| `application_launcher/application_launcher_layout_variant/` (5 varian) | **Dock** | `dock_all_apps_layout` (`DockAllAppsLayout`) | Tersedia (4 mode) — wajib petakan varian ke-5 |
+| `battery_dynamic_island/battery_dynamic_island_layout_variant/` (5 varian) | **Battery** | `battery_layout` *(perlu ditambah)* | Belum ada pemilih layout — wajib tambah di Settings (`NEW`) |
+| `notifications_center/notification_layout_variant/` (5 varian) | **Notifications** | `notification_center_layout` *(perlu ditambah)* | Belum ada pemilih layout — wajib tambah di Settings (`NEW`) |
+| `suite_dynamic_island/liebert_dynamic_island_suite_layout_variant/` (5 child + `cyberpunk_2077`) | **Expanded & Home** & **Theme & Fonts** | `island_layout_variant` *(perlu ditambah)* & `THEME_PRESETS` | Tema sudah di Preset; child layout wajib ditambah di Settings (`NEW`) |
+| `toast_dynamic_island/toast_layout_variant/` (5 varian) | **Notifications** | `toast_layout` *(perlu ditambah)* | Belum ada pemilih layout — wajib tambah di Settings (`NEW`) |
+| `music_dynamic_island/` (belum ada `*_layout_variant/`) | **Lyrics** & **Widgets → Lyric** | `lyric_layout` (`LyricLayout`) & `widget_lyric_layout` (`WidgetLyricLayout`) | Tersedia di Settings |

@@ -14,3 +14,13 @@ Daftar aturan untuk seluruh subfolder varian layout di dalam `toast_dynamic_isla
 - [`toast_layout_3_segmented_bar_two_tile_bento_minimalism_dark/RULES.md`](toast_layout_3_segmented_bar_two_tile_bento_minimalism_dark/RULES.md)
 - [`toast_layout_4_circular_timer_quote_block_minimalism_dark/RULES.md`](toast_layout_4_circular_timer_quote_block_minimalism_dark/RULES.md)
 - [`toast_layout_5_squircle_badge_action_column_minimalism_dark/RULES.md`](toast_layout_5_squircle_badge_action_column_minimalism_dark/RULES.md)
+
+## Integrasi Wajib ke Settings (`src/ui/settings.rs`)
+- **Tab Settings Wajib:** **Notifications**
+- **Field / Enum Config:** `config.toast_layout` *(enum baru perlu ditambahkan di `src/config.rs`)*
+- **Checklist Integrasi Rilis:**
+  1. Daftarkan setiap subfolder varian di bawah ini sebagai opsi yang dapat dipilih di tab **Notifications** pada `src/ui/settings.rs`.
+  2. Persist pilihan ke `config.toml` dengan fallback `Default` aman saat config lama dibaca.
+  3. Pastikan perubahan langsung memengaruhi tampilan live di **Windows dan Linux** (dengan render nyata `SoftCanvas` / `src/ui/` sesuai `AGENTS.md §11` dan font default **`Poppins`**).
+  4. Tambahkan badge `NEW` (`setting_row_new` / `setting_toggle_row_new`) hanya pada rilis saat varian baru masuk Settings, lalu matikan pada rilis berikutnya (`AGENTS.md §9`).
+  5. Wajib tambahkan pemilih layout Toast Notification berisi 5 varian ini di tab **Notifications** Settings (badge `NEW` sesuai `AGENTS.md §9`, berlaku live Windows & Linux).

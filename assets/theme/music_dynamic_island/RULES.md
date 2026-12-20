@@ -35,3 +35,8 @@ Referensi visual untuk **Music & Live Lyrics Dynamic Island** (`src/lyrics.rs`, 
 - **Tema langsung (16):** `music_dynamic_island_anime`, `music_dynamic_island_claymorphism`, `music_dynamic_island_cozy`, `music_dynamic_island_cyberpunk_2077`, `music_dynamic_island_flat`, `music_dynamic_island_glassmorphism`, `music_dynamic_island_google_material_3`, `music_dynamic_island_hyprland_caelestia`, `music_dynamic_island_hyprland_end_4`, `music_dynamic_island_hyprland_noctalia`, `music_dynamic_island_macos_style`, `music_dynamic_island_minimalism`, `music_dynamic_island_minimalism_dark`, `music_dynamic_island_neo_brutalism`, `music_dynamic_island_neumorphism`, `music_dynamic_island_windows_11_fluent`.
 - **Varian layout:** *Belum ada* folder `music_dynamic_island_layout_variant/`.
 - **Paritas `SoftCanvas` / `src/ui/` (`AGENTS.md` §11):** `box-shadow`, border, depth (`L0–L4`), radius, gap, dan padding masing-masing gaya wajib dirender secara nyata di `SoftCanvas` / `src/ui/` (Windows & Linux) pada tiap rilis.
+
+## Integrasi Wajib ke Settings (`src/ui/settings.rs`)
+- **Tab Settings:** **Lyrics / Widgets → Lyric**
+- **Field / Enum Config:** `config.lyric_layout` (`LyricLayout`) & `config.widget_lyric_layout` (`WidgetLyricLayout`)
+- **Aturan:** Setiap tema dan varian layout pada `music_dynamic_island` wajib dapat dipilih langsung di Settings, disimpan ke `config.toml`, diterapkan live di **Windows & Linux**, serta diberi badge `NEW` (`AGENTS.md §9`) pada rilis saat opsi baru ditambahkan. Jika folder `music_dynamic_island_layout_variant/` ditambahkan nanti, setiap variannya wajib didaftarkan ke tab **Lyrics** / **Widgets** di Settings (badge `NEW`).

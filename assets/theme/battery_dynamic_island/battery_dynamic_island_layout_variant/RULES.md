@@ -14,3 +14,13 @@ Daftar aturan untuk seluruh subfolder varian layout di dalam `battery_dynamic_is
 - [`battery_dynamic_island_minimalism_dark_layout_3_linear_bar/RULES.md`](battery_dynamic_island_minimalism_dark_layout_3_linear_bar/RULES.md)
 - [`battery_dynamic_island_minimalism_dark_layout_4_header_nav_stack/RULES.md`](battery_dynamic_island_minimalism_dark_layout_4_header_nav_stack/RULES.md)
 - [`battery_dynamic_island_minimalism_dark_layout_5_dual_ring_cells/RULES.md`](battery_dynamic_island_minimalism_dark_layout_5_dual_ring_cells/RULES.md)
+
+## Integrasi Wajib ke Settings (`src/ui/settings.rs`)
+- **Tab Settings Wajib:** **Battery**
+- **Field / Enum Config:** `config.battery_layout` *(enum baru perlu ditambahkan di `src/config.rs`)*
+- **Checklist Integrasi Rilis:**
+  1. Daftarkan setiap subfolder varian di bawah ini sebagai opsi yang dapat dipilih di tab **Battery** pada `src/ui/settings.rs`.
+  2. Persist pilihan ke `config.toml` dengan fallback `Default` aman saat config lama dibaca.
+  3. Pastikan perubahan langsung memengaruhi tampilan live di **Windows dan Linux** (dengan render nyata `SoftCanvas` / `src/ui/` sesuai `AGENTS.md §11` dan font default **`Poppins`**).
+  4. Tambahkan badge `NEW` (`setting_row_new` / `setting_toggle_row_new`) hanya pada rilis saat varian baru masuk Settings, lalu matikan pada rilis berikutnya (`AGENTS.md §9`).
+  5. Wajib tambahkan pemilih layout baterai berisi 5 varian ini di tab **Battery** Settings (badge `NEW` sesuai `AGENTS.md §9`, berlaku live Windows & Linux).

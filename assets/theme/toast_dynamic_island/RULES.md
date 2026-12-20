@@ -39,3 +39,8 @@ Referensi visual untuk **Toast Notification Notch** (compact & expanded) (`src/s
   4. `toast_layout_4_circular_timer_quote_block_minimalism_dark`
   5. `toast_layout_5_squircle_badge_action_column_minimalism_dark`
 - **Paritas `SoftCanvas` / `src/ui/` (`AGENTS.md` §11):** `box-shadow`, border, depth (`L0–L4`), radius, gap, dan padding masing-masing gaya wajib dirender secara nyata di `SoftCanvas` / `src/ui/` (Windows & Linux) pada tiap rilis.
+
+## Integrasi Wajib ke Settings (`src/ui/settings.rs`)
+- **Tab Settings:** **Notifications**
+- **Field / Enum Config:** `config.toast_layout` *(enum baru perlu ditambahkan di `src/config.rs`)*
+- **Aturan:** Setiap tema dan varian layout pada `toast_dynamic_island` wajib dapat dipilih langsung di Settings, disimpan ke `config.toml`, diterapkan live di **Windows & Linux**, serta diberi badge `NEW` (`AGENTS.md §9`) pada rilis saat opsi baru ditambahkan. Wajib tambahkan pemilih layout Toast Notification berisi 5 varian ini di tab **Notifications** Settings (badge `NEW` sesuai `AGENTS.md §9`, berlaku live Windows & Linux).

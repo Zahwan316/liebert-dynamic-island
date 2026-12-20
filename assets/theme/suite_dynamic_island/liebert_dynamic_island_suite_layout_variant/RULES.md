@@ -15,3 +15,13 @@ Daftar aturan untuk seluruh subfolder varian layout di dalam `suite_dynamic_isla
 - [`liebert_dynamic_island_suite_minimalism_dark_child_layout_3/RULES.md`](liebert_dynamic_island_suite_minimalism_dark_child_layout_3/RULES.md)
 - [`liebert_dynamic_island_suite_minimalism_dark_child_layout_4/RULES.md`](liebert_dynamic_island_suite_minimalism_dark_child_layout_4/RULES.md)
 - [`liebert_dynamic_island_suite_minimalism_dark_child_layout_5/RULES.md`](liebert_dynamic_island_suite_minimalism_dark_child_layout_5/RULES.md)
+
+## Integrasi Wajib ke Settings (`src/ui/settings.rs`)
+- **Tab Settings Wajib:** **Expanded & Home / Theme & Fonts**
+- **Field / Enum Config:** `config.island_layout_variant` *(enum baru untuk child layout 1–5)* & `THEME_PRESETS` (`cyberpunk_2077`)
+- **Checklist Integrasi Rilis:**
+  1. Daftarkan setiap subfolder varian di bawah ini sebagai opsi yang dapat dipilih di tab **Expanded & Home / Theme & Fonts** pada `src/ui/settings.rs`.
+  2. Persist pilihan ke `config.toml` dengan fallback `Default` aman saat config lama dibaca.
+  3. Pastikan perubahan langsung memengaruhi tampilan live di **Windows dan Linux** (dengan render nyata `SoftCanvas` / `src/ui/` sesuai `AGENTS.md §11` dan font default **`Poppins`**).
+  4. Tambahkan badge `NEW` (`setting_row_new` / `setting_toggle_row_new`) hanya pada rilis saat varian baru masuk Settings, lalu matikan pada rilis berikutnya (`AGENTS.md §9`).
+  5. Wajib tambahkan pemilih 5 child layout di tab **Expanded & Home** Settings (badge `NEW` sesuai `AGENTS.md §9`) dan pastikan tema penuh seperti `cyberpunk_2077` terdaftar di **Preset** tab **Theme & Fonts**.

@@ -36,3 +36,8 @@ Referensi visual **Suite Menyeluruh** Liebert Dynamic Island: 2 compact notches,
   - `liebert_dynamic_island_suite_cyberpunk_2077` *(tema penuh yang sementara tersimpan di sini)*
   - `liebert_dynamic_island_suite_minimalism_dark_child_layout_1` .. `child_layout_5`
 - **Paritas `SoftCanvas` / `src/ui/` (`AGENTS.md` §11):** `box-shadow`, border, depth (`L0–L4`), radius, gap, dan padding masing-masing gaya wajib dirender secara nyata di `SoftCanvas` / `src/ui/` (Windows & Linux) pada tiap rilis.
+
+## Integrasi Wajib ke Settings (`src/ui/settings.rs`)
+- **Tab Settings:** **Expanded & Home / Theme & Fonts**
+- **Field / Enum Config:** `config.island_layout_variant` *(enum baru untuk child layout 1–5)* & `THEME_PRESETS` (`cyberpunk_2077`)
+- **Aturan:** Setiap tema dan varian layout pada `suite_dynamic_island` wajib dapat dipilih langsung di Settings, disimpan ke `config.toml`, diterapkan live di **Windows & Linux**, serta diberi badge `NEW` (`AGENTS.md §9`) pada rilis saat opsi baru ditambahkan. Wajib tambahkan pemilih 5 child layout di tab **Expanded & Home** Settings (badge `NEW` sesuai `AGENTS.md §9`) dan pastikan tema penuh seperti `cyberpunk_2077` terdaftar di **Preset** tab **Theme & Fonts**.

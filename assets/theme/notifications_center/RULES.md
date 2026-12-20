@@ -39,3 +39,8 @@ Referensi visual untuk **Notifications Center / Inbox** (`src/state.rs`, `src/ui
   4. `notifications_center_minimalism_dark_layout_4_grouped_app_stack_inline_actions`
   5. `notifications_center_minimalism_dark_layout_5_minimal_feed_bottom_action_bar`
 - **Paritas `SoftCanvas` / `src/ui/` (`AGENTS.md` §11):** `box-shadow`, border, depth (`L0–L4`), radius, gap, dan padding masing-masing gaya wajib dirender secara nyata di `SoftCanvas` / `src/ui/` (Windows & Linux) pada tiap rilis.
+
+## Integrasi Wajib ke Settings (`src/ui/settings.rs`)
+- **Tab Settings:** **Notifications**
+- **Field / Enum Config:** `config.notification_center_layout` *(enum baru perlu ditambahkan di `src/config.rs`)*
+- **Aturan:** Setiap tema dan varian layout pada `notifications_center` wajib dapat dipilih langsung di Settings, disimpan ke `config.toml`, diterapkan live di **Windows & Linux**, serta diberi badge `NEW` (`AGENTS.md §9`) pada rilis saat opsi baru ditambahkan. Wajib tambahkan pemilih layout Notifications Center berisi 5 varian ini di tab **Notifications** Settings (badge `NEW` sesuai `AGENTS.md §9`, berlaku live Windows & Linux).

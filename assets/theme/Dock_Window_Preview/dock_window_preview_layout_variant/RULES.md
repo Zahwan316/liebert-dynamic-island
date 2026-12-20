@@ -15,3 +15,13 @@ Daftar aturan untuk seluruh subfolder varian layout di dalam `Dock_Window_Previe
 - [`dock_variation_4_horizontal_wide_dock_noctalia/RULES.md`](dock_variation_4_horizontal_wide_dock_noctalia/RULES.md)
 - [`dock_variation_5_pure_icon_dock_utility_capsule_macos/RULES.md`](dock_variation_5_pure_icon_dock_utility_capsule_macos/RULES.md)
 - [`dock_variation_6_center_capsule_side_wings_caelestia/RULES.md`](dock_variation_6_center_capsule_side_wings_caelestia/RULES.md)
+
+## Integrasi Wajib ke Settings (`src/ui/settings.rs`)
+- **Tab Settings Wajib:** **Dock**
+- **Field / Enum Config:** `config.dock_layout_style` (`DockLayoutStyle` / `dock_layout_style_combo`)
+- **Checklist Integrasi Rilis:**
+  1. Daftarkan setiap subfolder varian di bawah ini sebagai opsi yang dapat dipilih di tab **Dock** pada `src/ui/settings.rs`.
+  2. Persist pilihan ke `config.toml` dengan fallback `Default` aman saat config lama dibaca.
+  3. Pastikan perubahan langsung memengaruhi tampilan live di **Windows dan Linux** (dengan render nyata `SoftCanvas` / `src/ui/` sesuai `AGENTS.md §11` dan font default **`Poppins`**).
+  4. Tambahkan badge `NEW` (`setting_row_new` / `setting_toggle_row_new`) hanya pada rilis saat varian baru masuk Settings, lalu matikan pada rilis berikutnya (`AGENTS.md §9`).
+  5. Selaraskan keenam varian layout dengan dropdown **Dock** di Settings (persist `config.toml`, live Windows & Linux).

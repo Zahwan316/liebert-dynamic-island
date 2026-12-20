@@ -14,3 +14,13 @@ Daftar aturan untuk seluruh subfolder varian layout di dalam `notifications_cent
 - [`notifications_center_minimalism_dark_layout_3_left_control_rail_feed/RULES.md`](notifications_center_minimalism_dark_layout_3_left_control_rail_feed/RULES.md)
 - [`notifications_center_minimalism_dark_layout_4_grouped_app_stack_inline_actions/RULES.md`](notifications_center_minimalism_dark_layout_4_grouped_app_stack_inline_actions/RULES.md)
 - [`notifications_center_minimalism_dark_layout_5_minimal_feed_bottom_action_bar/RULES.md`](notifications_center_minimalism_dark_layout_5_minimal_feed_bottom_action_bar/RULES.md)
+
+## Integrasi Wajib ke Settings (`src/ui/settings.rs`)
+- **Tab Settings Wajib:** **Notifications**
+- **Field / Enum Config:** `config.notification_center_layout` *(enum baru perlu ditambahkan di `src/config.rs`)*
+- **Checklist Integrasi Rilis:**
+  1. Daftarkan setiap subfolder varian di bawah ini sebagai opsi yang dapat dipilih di tab **Notifications** pada `src/ui/settings.rs`.
+  2. Persist pilihan ke `config.toml` dengan fallback `Default` aman saat config lama dibaca.
+  3. Pastikan perubahan langsung memengaruhi tampilan live di **Windows dan Linux** (dengan render nyata `SoftCanvas` / `src/ui/` sesuai `AGENTS.md §11` dan font default **`Poppins`**).
+  4. Tambahkan badge `NEW` (`setting_row_new` / `setting_toggle_row_new`) hanya pada rilis saat varian baru masuk Settings, lalu matikan pada rilis berikutnya (`AGENTS.md §9`).
+  5. Wajib tambahkan pemilih layout Notifications Center berisi 5 varian ini di tab **Notifications** Settings (badge `NEW` sesuai `AGENTS.md §9`, berlaku live Windows & Linux).
