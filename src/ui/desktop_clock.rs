@@ -939,6 +939,215 @@ pub fn estimate_desktop_clock_size(config: &Config) -> Vec2 {
     clock_card_size(config)
 }
 
+/// Picks high-contrast dark or light ink against any filled pill/button/chip background.
+pub fn contrast_fg(bg: Color32) -> Color32 {
+    let luma = 0.299 * f32::from(bg.r())
+        + 0.587 * f32::from(bg.g())
+        + 0.114 * f32::from(bg.b());
+    if luma > 152.0 {
+        Color32::from_rgb(9, 9, 11)
+    } else {
+        Color32::WHITE
+    }
+}
+
+/// Resolves the signature border color & stroke width for the active theme style per `assets/theme/RULES.md`.
+pub fn theme_border_spec(config: &Config, fallback: Color32) -> (f32, Color32) {
+    use crate::config::ThemeSurfaceStyle as S;
+    match config.surface_style() {
+        S::MinimalDark => (1.0, Color32::from_rgb(39, 39, 42)), // #27272A
+        S::MinimalLight => (1.0, Color32::from_rgb(228, 228, 231)), // #E4E4E7
+        S::Flat => (1.0, Color32::from_rgb(51, 65, 85)), // #334155
+        S::Glassmorphism => (1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 68)),
+        S::Claymorphism => (1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 190)),
+        S::NeoBrutalism => (2.0, Color32::BLACK),
+        S::Neumorphism => (0.0, Color32::TRANSPARENT),
+        S::Cozy => (1.0, Color32::from_rgb(226, 211, 193)), // #E2D3C1
+        S::AnimeGlow => (1.0, Color32::from_rgb(45, 32, 68)), // #2D2044
+        S::CyberGlow => (1.0, Color32::from_rgb(31, 36, 55)), // #1F2437
+        S::ElevatedDark | S::ElevatedLight => match config.matching_preset().map(|p| p.id) {
+            Some("macos_style") => (1.0, Color32::from_rgb(46, 46, 55)), // #2E2E37
+            Some("windows_11_fluent") => (1.0, Color32::from_rgb(56, 56, 56)), // #383838
+            Some("google_material_3") => (1.0, Color32::from_rgb(73, 69, 79)), // #49454F
+            Some("hyprland_caelestia") => (1.0, Color32::from_rgb(49, 43, 66)), // #312B42
+            Some("hyprland_end_4") => (1.0, Color32::from_rgb(42, 47, 61)), // #2A2F3D
+            Some("hyprland_noctalia") => (1.0, Color32::from_rgb(36, 40, 59)), // #24283B
+            _ => (1.0, fallback),
+        },
+    }
+}
+
+/// Renders real native `box-shadow`, border, depth, inner bevel, dual shadow, ambient glow,
+/// sheen, or zero-shadow flat per `assets/theme/RULES.md` on `SoftCanvas` / `egui` (Windows & Linux).
+#[allow(clippy::too_many_arguments)]
+pub fn paint_styled_surface(
+    p: &egui::Painter,
+    rect: Rect,
+    radius: CornerRadius,
+    fill: Color32,
+    border_fallback: Color32,
+    sheen: Color32,
+    accent: Color32,
+    config: &Config,
+    draw_border: bool,
+    shadow_scale: f32,
+) {
+    use crate::config::ThemeSurfaceStyle as S;
+    let style = config.surface_style();
+    let k = shadow_scale.clamp(0.0, 1.5);
+    if k > 0.05 {
+        match style {
+            S::Flat => {} // Strict zero-shadow flat design
+            S::NeoBrutalism => {
+                let off = (4.0 * k).round();
+                p.rect_filled(
+                    rect.translate(Vec2::new(off, off)),
+                    radius,
+                    Color32::BLACK,
+                );
+            }
+            S::Neumorphism => {
+                // Dual soft light (top-left) + cool shade (bottom-right)
+                let off = 3.5 * k;
+                p.rect_filled(
+                    rect.expand(1.5).translate(Vec2::new(-off, -off)),
+                    radius,
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 195),
+                );
+                p.rect_filled(
+                    rect.expand(2.0).translate(Vec2::new(off, off)),
+                    radius,
+                    Color32::from_rgba_unmultiplied(184, 194, 209, 180),
+                );
+            }
+            S::Claymorphism => {
+                p.rect_filled(
+                    rect.expand(3.0 * k).translate(Vec2::new(3.0 * k, 5.0 * k)),
+                    radius,
+                    Color32::from_rgba_unmultiplied(125, 112, 178, 64),
+                );
+            }
+            S::Cozy => {
+                p.rect_filled(
+                    rect.expand(2.5 * k).translate(Vec2::new(0.0, 3.5 * k)),
+                    radius,
+                    Color32::from_rgba_unmultiplied(92, 68, 51, 36),
+                );
+            }
+            S::AnimeGlow => {
+                p.rect_filled(
+                    rect.expand(4.0 * k).translate(Vec2::new(0.0, 2.0 * k)),
+                    radius,
+                    Color32::from_rgba_unmultiplied(255, 92, 141, 46),
+                );
+                p.rect_filled(
+                    rect.expand(1.5 * k).translate(Vec2::new(0.0, 2.0 * k)),
+                    radius,
+                    Color32::from_rgba_unmultiplied(0, 0, 0, 88),
+                );
+            }
+            S::CyberGlow => {
+                p.rect_filled(
+                    rect.expand(4.0 * k).translate(Vec2::new(0.0, 2.0 * k)),
+                    radius,
+                    Color32::from_rgba_unmultiplied(0, 240, 255, 38),
+                );
+                p.rect_filled(
+                    rect.expand(1.5 * k).translate(Vec2::new(0.0, 2.0 * k)),
+                    radius,
+                    Color32::from_rgba_unmultiplied(0, 0, 0, 108),
+                );
+            }
+            S::MinimalLight => {
+                p.rect_filled(
+                    rect.expand(2.0 * k).translate(Vec2::new(0.0, 2.5 * k)),
+                    radius,
+                    Color32::from_rgba_unmultiplied(0, 0, 0, 20),
+                );
+            }
+            S::Glassmorphism => {
+                p.rect_filled(
+                    rect.expand(2.5 * k).translate(Vec2::new(0.0, 3.5 * k)),
+                    radius,
+                    Color32::from_rgba_unmultiplied(0, 0, 0, 68),
+                );
+            }
+            S::MinimalDark | S::ElevatedDark => {
+                p.rect_filled(
+                    rect.expand(2.5 * k).translate(Vec2::new(0.0, 3.5 * k)),
+                    radius,
+                    Color32::from_rgba_unmultiplied(0, 0, 0, 88),
+                );
+            }
+            S::ElevatedLight => {
+                p.rect_filled(
+                    rect.expand(2.0 * k).translate(Vec2::new(0.0, 2.5 * k)),
+                    radius,
+                    Color32::from_rgba_unmultiplied(0, 0, 0, 28),
+                );
+            }
+        }
+    }
+
+    p.rect_filled(rect, radius, fill);
+
+    // Inner bevel / top sheen highlights per style
+    match style {
+        S::Glassmorphism => {
+            let sheen_rect = Rect::from_min_max(
+                rect.min + Vec2::new(10.0, 1.0),
+                Pos2::new(rect.max.x - 10.0, rect.min.y + 2.2),
+            );
+            p.rect_filled(
+                sheen_rect,
+                CornerRadius::same(1),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 76),
+            );
+        }
+        S::Claymorphism => {
+            p.rect_stroke(
+                rect.shrink(1.5),
+                radius,
+                Stroke::new(2.0, Color32::from_rgba_unmultiplied(255, 255, 255, 210)),
+                egui::StrokeKind::Inside,
+            );
+            p.line_segment(
+                [
+                    Pos2::new(rect.left() + 14.0, rect.bottom() - 2.0),
+                    Pos2::new(rect.right() - 14.0, rect.bottom() - 2.0),
+                ],
+                Stroke::new(2.5, Color32::from_rgba_unmultiplied(162, 149, 214, 72)),
+            );
+        }
+        S::CyberGlow => {
+            let _ = accent;
+            p.line_segment(
+                [
+                    Pos2::new(rect.left() + 10.0, rect.top() + 1.5),
+                    Pos2::new(rect.right() - 10.0, rect.top() + 1.5),
+                ],
+                Stroke::new(1.2, Color32::from_rgba_unmultiplied(0, 240, 255, 110)),
+            );
+        }
+        S::Flat | S::NeoBrutalism | S::Neumorphism => {}
+        _ if config.widget_blur_enabled => {
+            let sheen_rect = Rect::from_min_max(
+                rect.min + Vec2::new(10.0, 1.0),
+                Pos2::new(rect.max.x - 10.0, rect.min.y + 2.0),
+            );
+            p.rect_filled(sheen_rect, CornerRadius::same(1), sheen);
+        }
+        _ => {}
+    }
+
+    if draw_border {
+        let (bw, bc) = theme_border_spec(config, border_fallback);
+        if bw > 0.0 && bc.a() > 0 {
+            p.rect_stroke(rect, radius, Stroke::new(bw, bc), egui::StrokeKind::Inside);
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn paint_widget_surface(
     p: &egui::Painter,
@@ -951,14 +1160,24 @@ fn paint_widget_surface(
     drag_armed: bool,
 ) {
     if show_bg {
-        p.rect_filled(rect, radius, pal.bg);
-        if config.widget_blur_enabled {
-            let sheen_rect = Rect::from_min_max(
-                rect.min + Vec2::new(10.0, 1.0),
-                Pos2::new(rect.max.x - 10.0, rect.min.y + 2.2),
-            );
-            p.rect_filled(sheen_rect, CornerRadius::same(1), pal.sheen);
-        }
+        let style_radius = CornerRadius::same(
+            config
+                .style_radius_u8()
+                .min(radius.nw.max(12)),
+        );
+        let draw_border = !(drag_armed && !config.desktop_clock_locked) && !config.widget_remove_border;
+        paint_styled_surface(
+            p,
+            rect,
+            style_radius,
+            pal.bg,
+            pal.border,
+            pal.sheen,
+            pal.accent,
+            config,
+            draw_border,
+            0.85,
+        );
         if drag_armed && !config.desktop_clock_locked {
             let glow_col = Color32::from_rgba_unmultiplied(
                 pal.accent.r(),
@@ -978,17 +1197,13 @@ fn paint_widget_surface(
                 Stroke::new(1.5, pal.accent),
                 egui::StrokeKind::Inside,
             );
-        } else if !config.widget_remove_border {
-            let stroke_col = if hovered && !config.desktop_clock_locked {
-                Color32::from_rgba_unmultiplied(
-                    pal.accent.r(),
-                    pal.accent.g(),
-                    pal.accent.b(),
-                    120,
-                )
-            } else {
-                pal.border
-            };
+        } else if draw_border && hovered && !config.desktop_clock_locked {
+            let stroke_col = Color32::from_rgba_unmultiplied(
+                pal.accent.r(),
+                pal.accent.g(),
+                pal.accent.b(),
+                120,
+            );
             p.rect_stroke(
                 rect,
                 radius,

@@ -228,6 +228,9 @@ impl DockRuntimeState {
             || self.tray_popup_vel.abs() > 0.01
             || (self.tray_popup.is_some() && (self.tray_popup_anim - 1.0).abs() > 0.01)
             || (self.tray_popup.is_none() && self.tray_popup_anim > 0.01)
+            || (self.context_menu.is_some() && (self.ctx_menu_anim - 1.0).abs() > 0.01)
+            || (self.context_menu.is_none() && self.ctx_menu_anim > 0.01)
+            || self.closing_context_menu.is_some()
             || self.media_cover_vel.abs() > 0.01
             || (self.hovered_slot.is_some()
                 && ((self.preview_spring - 1.0).abs() > 0.01 || self.preview_vel.abs() > 0.01))
@@ -729,6 +732,11 @@ pub fn estimate_dock_bar_size(config: &Config, state: &DockRuntimeState) -> Vec2
 
     let popup_headroom = if state.tray_popup.is_some() || state.tray_popup_anim > 0.02 {
         256.0
+    } else if state.context_menu.is_some()
+        || state.closing_context_menu.is_some()
+        || state.dock_menu_open
+    {
+        232.0
     } else {
         168.0
     };
@@ -1099,6 +1107,7 @@ pub fn render_dock_bar(
 
     // Background painting per DockLayoutStyle (10 distinct structural layouts)
     let cr_u8 = match layout_style {
+        DockLayoutStyle::MinimalDark => 16,
         DockLayoutStyle::MinimalCapsule
         | DockLayoutStyle::MacOsFloating
         | DockLayoutStyle::QuietCapsule => {
@@ -1219,22 +1228,18 @@ pub fn render_dock_bar(
             );
         }
         _ => {
-            p.rect_filled(bar_rect, bar_r, pal.bar_fill);
-            if !pal.is_modernize && config.dock_theme != DockTheme::NotchPill {
-                let sheen_rect = Rect::from_min_max(
-                    bar_rect.min + Vec2::new(12.0, 1.0),
-                    Pos2::new(bar_rect.max.x - 12.0, bar_rect.min.y + 2.0),
-                );
-                p.rect_filled(sheen_rect, CornerRadius::same(1), pal.glass_sheen);
-            }
-            if config.dock_theme != DockTheme::NotchPill {
-                p.rect_stroke(
-                    bar_rect,
-                    bar_r,
-                    Stroke::new(1.0, pal.inner_border),
-                    egui::StrokeKind::Inside,
-                );
-            }
+            crate::ui::desktop_clock::paint_styled_surface(
+                p,
+                bar_rect,
+                bar_r,
+                pal.bar_fill,
+                pal.inner_border,
+                pal.glass_sheen,
+                pal.accent,
+                config,
+                config.dock_theme != DockTheme::NotchPill,
+                0.85,
+            );
             if layout_style == DockLayoutStyle::NotchRibbon {
                 p.line_segment(
                     [Pos2::new(bar_rect.left() + 14.0, bar_rect.bottom() - 1.5), Pos2::new(bar_rect.right() - 14.0, bar_rect.bottom() - 1.5)],
@@ -1270,6 +1275,7 @@ pub fn render_dock_bar(
     let bar_hovered = ui.rect_contains_pointer(bar_rect.expand2(Vec2::new(8.0, 14.0)));
     let mut animating = false;
     let mut hovered_slot_now: Option<(usize, f32)> = None;
+    let mut opened_item_ctx_this_frame = false;
     let notif_map = read_shared_dock_notifications();
 
     ui.scope_builder(egui::UiBuilder::new().max_rect(bar_rect), |ui| {
@@ -1367,7 +1373,9 @@ pub fn render_dock_bar(
                 Sense::click(),
             )
             .on_hover_cursor(CursorIcon::PointingHand);
-        let apps_bg = if state.all_apps_open {
+        let apps_bg = if layout_style == DockLayoutStyle::MinimalDark {
+            pal.accent
+        } else if state.all_apps_open {
             Color32::from_rgba_unmultiplied(pal.accent.r(), pal.accent.g(), pal.accent.b(), 72)
         } else if apps_resp.hovered() {
             pal.glass_sheen
@@ -1388,6 +1396,8 @@ pub fn render_dock_bar(
         };
         let apps_cr = if layout_style == DockLayoutStyle::UbuntuEdge {
             6
+        } else if layout_style == DockLayoutStyle::MinimalDark {
+            12
         } else {
             (icon_sz * 0.28).round() as u8
         };
@@ -1397,12 +1407,21 @@ pub fn render_dock_bar(
             ui.painter(),
             apps_draw_rect.shrink(icon_sz * 0.24),
             config.dock_launcher_icon,
-            if state.all_apps_open {
+            if layout_style == DockLayoutStyle::MinimalDark {
+                crate::ui::desktop_clock::contrast_fg(pal.accent)
+            } else if state.all_apps_open {
                 pal.accent
             } else {
                 pal.text
             },
         );
+        if layout_style == DockLayoutStyle::MinimalDark && !is_vertical {
+            ui.painter().circle_filled(
+                Pos2::new(apps_rect.center().x, bar_rect.bottom() - 4.0),
+                2.0,
+                pal.accent,
+            );
+        }
         if apps_resp.hovered() {
             new_tooltip = Some(("All Apps & Power".to_owned(), apps_draw_rect.center_top()));
         }
@@ -1475,9 +1494,12 @@ pub fn render_dock_bar(
 
             let item_center = slot_center(center_axis);
             let item_rect = Rect::from_center_size(item_center, Vec2::splat(icon_sz));
+            // Slightly generous hit area so right-clicking slightly off-center or on a magnified
+            // tile never falls through to the bar background menu (Windows & Linux).
+            let hit_rect = item_rect.expand2(Vec2::new((gap * 0.30).min(4.0), 6.0));
             let resp = ui
                 .interact(
-                    item_rect,
+                    hit_rect,
                     ui.scope_id().with(("dock_item", idx)),
                     Sense::click(),
                 )
@@ -1500,6 +1522,25 @@ pub fn render_dock_bar(
                 };
                 ui.painter()
                     .rect_filled(tile_rect.expand(3.0), CornerRadius::same(10), bento_bg);
+            } else if layout_style == DockLayoutStyle::MinimalDark {
+                let (_, bcol) = crate::ui::desktop_clock::theme_border_spec(config, pal.inner_border);
+                let tile_bg = if resp.hovered() {
+                    pal.glass_sheen
+                } else if pal.is_light {
+                    Color32::from_rgba_unmultiplied(20, 24, 34, 14)
+                } else {
+                    Color32::from_rgb(30, 30, 34)
+                };
+                ui.painter()
+                    .rect_filled(tile_rect, CornerRadius::same(12), tile_bg);
+                if bcol.a() > 0 {
+                    ui.painter().rect_stroke(
+                        tile_rect,
+                        CornerRadius::same(12),
+                        Stroke::new(1.0, bcol),
+                        egui::StrokeKind::Inside,
+                    );
+                }
             }
 
             let is_focused = slot.windows.iter().any(|r| r.focused);
@@ -1550,6 +1591,13 @@ pub fn render_dock_bar(
             if !slot.windows.is_empty() && !is_vertical {
                 let dot_col = if is_focused { pal.accent } else { pal.muted };
                 match layout_style {
+                    DockLayoutStyle::MinimalDark => {
+                        ui.painter().circle_filled(
+                            Pos2::new(item_center.x, bar_rect.bottom() - 4.0),
+                            2.0,
+                            dot_col,
+                        );
+                    }
                     DockLayoutStyle::Windows11Taskbar | DockLayoutStyle::UbuntuEdge => {
                         let line_w = if is_focused { 16.0 } else { 6.0 };
                         ui.painter().rect_filled(
@@ -1632,7 +1680,11 @@ pub fn render_dock_bar(
                 }
             }
             if resp.secondary_clicked() {
+                opened_item_ctx_this_frame = true;
                 state.dock_menu_open = false;
+                state.tray_popup = None;
+                state.closing_context_menu = None;
+                state.ctx_menu_anim = 1.0;
                 let primary_win = slot
                     .windows
                     .iter()
@@ -1648,6 +1700,7 @@ pub fn render_dock_bar(
                     running_pid: primary_win.map_or(0, |w| w.pid),
                     anchor_x: item_center.x,
                 });
+                ui.ctx().request_repaint();
             }
 
             axis += icon_sz + gap;
@@ -1664,7 +1717,24 @@ pub fn render_dock_bar(
                 Pos2::new(axis + media_w * 0.5, cross_c),
                 Vec2::new(media_w, icon_sz.max(32.0)),
             );
-            render_dock_media_wing(ui, media_rect, state, &pal, config.reduced_motion);
+            if layout_style == DockLayoutStyle::MinimalDark {
+                let (_, bcol) = crate::ui::desktop_clock::theme_border_spec(config, pal.inner_border);
+                let pill_fill = if pal.is_light {
+                    Color32::from_rgba_unmultiplied(20, 24, 34, 14)
+                } else {
+                    Color32::from_rgb(30, 30, 34)
+                };
+                ui.painter().rect_filled(media_rect, CornerRadius::same(12), pill_fill);
+                if bcol.a() > 0 {
+                    ui.painter().rect_stroke(
+                        media_rect,
+                        CornerRadius::same(12),
+                        Stroke::new(1.0, bcol),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+            }
+            render_dock_media_wing(ui, media_rect.shrink2(Vec2::new(if layout_style == DockLayoutStyle::MinimalDark { 6.0 } else { 0.0 }, 0.0)), state, &pal, config.reduced_motion);
             axis += media_w + 6.0;
         }
 
@@ -1852,13 +1922,17 @@ pub fn render_dock_bar(
             } else {
                 Color32::from_rgba_unmultiplied(pal.text.r(), pal.text.g(), pal.text.b(), 16)
             };
-            ui.painter().rect_filled(sd_draw, CornerRadius::same(5), sd_fill);
-            ui.painter().rect_stroke(
-                sd_draw,
-                CornerRadius::same(5),
-                Stroke::new(1.0, pal.inner_border),
-                egui::StrokeKind::Inside,
-            );
+            let sd_cr = if layout_style == DockLayoutStyle::MinimalDark { 10 } else { 5 };
+            let (_, sd_bc) = crate::ui::desktop_clock::theme_border_spec(config, pal.inner_border);
+            ui.painter().rect_filled(sd_draw, CornerRadius::same(sd_cr), sd_fill);
+            if sd_bc.a() > 0 {
+                ui.painter().rect_stroke(
+                    sd_draw,
+                    CornerRadius::same(sd_cr),
+                    Stroke::new(1.0, sd_bc),
+                    egui::StrokeKind::Inside,
+                );
+            }
             let sdc = sd_draw.center();
             ui.painter().rect_stroke(
                 Rect::from_center_size(sdc, Vec2::new(7.0, 5.5)),
@@ -1876,7 +1950,7 @@ pub fn render_dock_bar(
         let _ = axis;
     });
 
-    if bar_bg_resp.secondary_clicked() {
+    if !opened_item_ctx_this_frame && bar_bg_resp.secondary_clicked() {
         state.context_menu = None;
         state.dock_menu_open = !state.dock_menu_open;
         state.dock_menu_anchor_x = ui
@@ -2063,22 +2137,46 @@ pub fn render_dock_bar(
             canvas.left() + 4.0,
             (canvas.right() - menu_w - 4.0).max(canvas.left() + 4.0),
         );
-        let my_base = (bar_rect.top() - menu_h - 6.0).clamp(
-            canvas.top() + 2.0,
-            (canvas.bottom() - menu_h - 2.0).max(canvas.top() + 2.0),
-        );
+        let my_base = if is_vertical {
+            (bar_rect.center().y - menu_h * 0.5).clamp(
+                canvas.top() + 2.0,
+                (canvas.bottom() - menu_h - 2.0).max(canvas.top() + 2.0),
+            )
+        } else {
+            (bar_rect.top() - menu_h - 6.0).clamp(
+                canvas.top() + 2.0,
+                (canvas.bottom() - menu_h - 2.0).max(canvas.top() + 2.0),
+            )
+        };
+        let mx = if config.dock_position == DockPosition::Left {
+            (bar_rect.right() + 6.0).clamp(
+                canvas.left() + 4.0,
+                (canvas.right() - menu_w - 4.0).max(canvas.left() + 4.0),
+            )
+        } else if config.dock_position == DockPosition::Right {
+            (bar_rect.left() - menu_w - 6.0).clamp(
+                canvas.left() + 4.0,
+                (canvas.right() - menu_w - 4.0).max(canvas.left() + 4.0),
+            )
+        } else {
+            mx
+        };
         let my = my_base + (1.0 - ease) * 8.0;
         let menu_rect = Rect::from_min_size(Pos2::new(mx, my), Vec2::new(menu_w, menu_h));
         if state.context_menu.is_some() {
             state.last_menu_rect = Some(menu_rect);
         }
-        ui.painter()
-            .rect_filled(menu_rect, CornerRadius::same(12), fade(pal.popup_fill));
-        ui.painter().rect_stroke(
+        crate::ui::desktop_clock::paint_styled_surface(
+            ui.painter(),
             menu_rect,
             CornerRadius::same(12),
-            Stroke::new(1.0, fade(pal.inner_border)),
-            egui::StrokeKind::Inside,
+            fade(pal.popup_fill),
+            fade(pal.inner_border),
+            fade(pal.glass_sheen),
+            fade(pal.accent),
+            config,
+            true,
+            0.85 * ease,
         );
 
         let inner = menu_rect.shrink(6.0);
@@ -2160,9 +2258,9 @@ pub fn render_dock_bar(
                 });
             });
 
-            if ui.input(|i| i.pointer.any_click())
+            if !opened_item_ctx_this_frame
+                && ui.input(|i| i.pointer.primary_clicked())
                 && !ui.rect_contains_pointer(menu_rect)
-                && !bar_hovered
             {
                 close_menu = true;
             }
@@ -3241,11 +3339,7 @@ pub fn render_all_apps_popup(
             Color32::from_rgba_unmultiplied(255, 255, 255, alpha)
         }
     };
-    let fg_on_accent = if pal.is_light {
-        Color32::WHITE
-    } else {
-        Color32::from_rgb(14, 16, 20)
-    };
+    let fg_on_accent = crate::ui::desktop_clock::contrast_fg(pal.accent);
 
     let card_rect = ui.max_rect().shrink(2.0);
     if ui.input(|i| i.key_pressed(egui::Key::Escape))
@@ -3253,16 +3347,21 @@ pub fn render_all_apps_popup(
     {
         action.toggle_all_apps = true;
     }
-    // Minimalist borderless macOS-style frosted sheet (subtle shadow, zero outer border stroke)
-    ui.painter().rect_filled(
-        card_rect.translate(Vec2::new(0.0, 3.0)),
-        CornerRadius::same(26),
-        Color32::from_rgba_unmultiplied(0, 0, 0, 64),
+    // Theme-matched Application Launcher sheet (app_launcher_minimalism_dark/code.html)
+    crate::ui::desktop_clock::paint_styled_surface(
+        ui.painter(),
+        card_rect,
+        CornerRadius::same(16),
+        pal.popup_fill,
+        pal.inner_border,
+        pal.glass_sheen,
+        pal.accent,
+        config,
+        true,
+        1.0,
     );
-    ui.painter()
-        .rect_filled(card_rect, CornerRadius::same(26), pal.popup_fill);
 
-    let inner = card_rect.shrink(18.0);
+    let inner = card_rect.shrink(16.0);
     let mut trigger_refresh = false;
     let mut trigger_show_desktop = false;
     ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
@@ -3357,12 +3456,26 @@ pub fn render_all_apps_popup(
         });
         ui.add_space(8.0);
 
-        // macOS Spotlight-style borderless search capsule
+        // Minimalist bordered search well (app_launcher_minimalism_dark/code.html)
         let search_outer_w = ui.available_width();
         let (search_capsule_r, _) =
-            ui.allocate_exact_size(Vec2::new(search_outer_w, 30.0), Sense::hover());
+            ui.allocate_exact_size(Vec2::new(search_outer_w, 32.0), Sense::hover());
+        let search_fill = if pal.is_light {
+            tint(12)
+        } else {
+            Color32::from_rgb(24, 24, 27)
+        };
+        let (_, search_border) = crate::ui::desktop_clock::theme_border_spec(config, pal.inner_border);
         ui.painter()
-            .rect_filled(search_capsule_r, CornerRadius::same(11), tint(14));
+            .rect_filled(search_capsule_r, CornerRadius::same(12), search_fill);
+        if search_border.a() > 0 {
+            ui.painter().rect_stroke(
+                search_capsule_r,
+                CornerRadius::same(12),
+                Stroke::new(1.0, search_border),
+                egui::StrokeKind::Inside,
+            );
+        }
         let mut focus_edit_id = None;
         let search_inner = search_capsule_r.shrink2(Vec2::new(10.0, 4.0));
         ui.scope_builder(egui::UiBuilder::new().max_rect(search_inner), |ui| {
@@ -3712,11 +3825,20 @@ pub fn render_all_apps_popup(
                                                 } else {
                                                     tint(11)
                                                 };
+                                                let (_, cb) = crate::ui::desktop_clock::theme_border_spec(config, pal.inner_border);
                                                 ui.painter().rect_filled(
                                                     card_rect,
                                                     CornerRadius::same(12),
                                                     bg,
                                                 );
+                                                if cb.a() > 0 {
+                                                    ui.painter().rect_stroke(
+                                                        card_rect,
+                                                        CornerRadius::same(12),
+                                                        Stroke::new(1.0, cb),
+                                                        egui::StrokeKind::Inside,
+                                                    );
+                                                }
                                                 let icon_rect = Rect::from_center_size(
                                                     Pos2::new(card_rect.left() + 22.0, card_rect.center().y),
                                                     Vec2::splat(26.0),
@@ -3968,12 +4090,17 @@ pub fn render_all_apps_popup(
                 .fixed_pos(menu_rect.min)
                 .show(ui.ctx(), |ui| {
                     let frame_rect = Rect::from_min_size(menu_rect.min, Vec2::new(menu_w, menu_h));
-                    ui.painter().rect_filled(frame_rect, CornerRadius::same(13), pal.popup_fill);
-                    ui.painter().rect_stroke(
+                    crate::ui::desktop_clock::paint_styled_surface(
+                        ui.painter(),
                         frame_rect,
                         CornerRadius::same(13),
-                        Stroke::new(1.0, pal.inner_border),
-                        egui::StrokeKind::Inside,
+                        pal.popup_fill,
+                        pal.inner_border,
+                        pal.glass_sheen,
+                        pal.accent,
+                        config,
+                        true,
+                        0.85,
                     );
                     let minner = frame_rect.shrink(6.0);
                     ui.scope_builder(egui::UiBuilder::new().max_rect(minner), |ui| {
@@ -4450,5 +4577,27 @@ mod tests {
         });
         let full_sz = estimate_dock_bar_size(&cfg, &st);
         assert!(full_sz.x > empty_sz.x);
+    }
+
+    #[test]
+    fn dock_context_menu_requests_headroom_and_animation_tick() {
+        let cfg = Config::default();
+        let mut st = DockRuntimeState::default();
+        let base_sz = estimate_dock_bar_size(&cfg, &st);
+        assert!(!st.needs_animation_tick());
+        st.context_menu = Some(DockContextMenu {
+            name: "Discord".to_owned(),
+            exec: "discord".to_owned(),
+            wm_class: "discord".to_owned(),
+            icon_name: "discord".to_owned(),
+            pinned_idx: Some(0),
+            running_id: Some("0x2".to_owned()),
+            running_pid: 123,
+            anchor_x: 120.0,
+        });
+        st.ctx_menu_anim = 0.2;
+        assert!(st.needs_animation_tick());
+        let menu_sz = estimate_dock_bar_size(&cfg, &st);
+        assert!(menu_sz.y > base_sz.y);
     }
 }

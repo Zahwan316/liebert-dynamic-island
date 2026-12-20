@@ -8,6 +8,25 @@ tags:
 
 # 04 - Changelog & Dev Log
 
+## 2026-12-21
+
+### Added (v0.6.5)
+- `src/config.rs`, `src/ui/desktop_clock.rs`, `src/ui/dock.rs`: Menambahkan `ThemeSurfaceStyle`, `Config::surface_style()`, `Config::style_radius_u8()`, `contrast_fg()`, `theme_border_spec()`, dan `paint_styled_surface()` sehingga seluruh gaya tema (`Minimalism Dark`, `Minimalism`, `Flat`, `Glassmorphism`, `Claymorphism`, `Neo Brutalism`, `Neumorphism`, `Cozy`, `Anime`, `Cyberpunk 2077`, `macOS Style`, `Windows 11 Fluent`, `Google Material 3`, `Hyprland Caelestia/end-4/Noctalia`, dan `Liebert`) merender `box-shadow`, border, depth, inner bevel/sheen, dual shadow, ambient glow, atau zero-shadow flat secara nyata di `SoftCanvas` / `egui` (Windows & Linux) dengan font default **`Poppins`**, sesuai `AGENTS.md §11`.
+- `src/config.rs`, `src/ui/dock.rs`, `src/ui/settings.rs`: Menambahkan **`DockLayoutStyle::MinimalDark`** (`0. Minimalism Dark`) sebagai layout default Dock mengikuti `assets/theme/Dock_Window_Preview/dock_window_preview_minimalism_dark/code.html` (tile aplikasi rounded-`12px` ber-border `#27272A`, launcher tile kontras tinggi + dot aktif bulat, dot aktif `4px`, inline bordered Media Pill tanpa dot bawah, jam/tanggal tabular rata kanan, dan tombol **Show Desktop** rounded-square).
+
+### Changed (v0.6.5)
+- `src/config.rs`, `src/ui/dock.rs`, `src/ui/settings.rs`: Menjadikan **`DockAllAppsLayout::MinimalBento`** sebagai default **All Applications** mengikuti `assets/theme/application_launcher/app_launcher_minimalism_dark/code.html` (shell rounded-`16px` bertema, search well rounded-`12px` ber-border, kartu aplikasi 2-kolom ber-border, dan kontras teks berbasis luminansi aksen).
+- `src/ui/settings.rs`: Mematikan badge `NEW` versi `v0.6.4` (`Preset`, `Lyric source`) sesuai [[AGENTS.md]] §9 dan menambahkan badge `NEW` pada **`Layout structure`** (Dock) serta **`All Apps modal layout`**.
+- `AGENTS.md`, `assets/theme/**/RULES.md`: Melengkapi seluruh **155/155 folder & subfolder** di `assets/theme/` dengan `RULES.md` (`gap`, `padding`, `border`, warna, `depth`, `box-shadow`, default font `Poppins`, kewajiban baca `code.html` terlebih dahulu, integrasi wajib ke Settings, paritas render nyata `SoftCanvas` / `src/ui/`, dan semua tombol wajib berfungsi di Windows & Linux).
+
+### Fixed (v0.6.5)
+- `src/ui/dock.rs`: Memperbaiki **context menu klik kanan seluruh aplikasi di Dock** (Windows & Linux): menambahkan `context_menu` / `ctx_menu_anim` / `closing_context_menu` ke `DockRuntimeState::needs_animation_tick()`, menambah `popup_headroom` (`232 px`) agar menu tidak terpotong di atas Dock, melindungi `bar_bg_resp.secondary_clicked()` dan outside-click close dengan `opened_item_ctx_this_frame`, memperluas hitbox ikon agar klik kanan sedikit meleset/saat magnify tetap membuka menu app terkait, menetapkan `ctx_menu_anim = 1.0` saat dibuka agar langsung tampak jelas, dan mendukung posisi menu untuk Dock vertikal (`Left`/`Right`).
+
+### Notes (RAM Budget v0.6.5)
+- Pengukuran live `--demo` `--release` di Linux (`WAYLAND_DISPLAY=wayland-1`, PID `459297`): **`VmRSS = 22,820 kB` (~22.3 MB)**, **`Pss = 18,663 kB` (~18.2 MB)** (`RssAnon = 5,840 kB`, `RssFile = 14,024 kB`, `RssShmem = 2,956 kB`, `Pss_Anon = 5,904 kB`, `Pss_File = 11,125 kB`, `Pss_Shmem = 1,634 kB`). Target `< 10 MB` ([[AGENTS.md]] §7) tetap belum tercapai karena `Pss_File` biner/font + `Pss_Shmem` buffer Wayland sudah melebihi `10 MB`; dicatat jujur sebagai utang teknis.
+- `cargo test`: **159 passed, 0 failed**. `cargo clippy --all-targets -- -D warnings`: **bersih (0 warning)**.
+- Packaging lokal Linux: `target/release/liebert-dynamic-island`, `dist/liebert-dynamic-island-linux-x86_64.tar.gz`, dan `dist/liebert-dynamic-island-aur-0.6.5.tar.gz` selesai dibangun; `.AppImage` & Windows NSIS `.exe` ditangani `.github/workflows/release.yml` pada tag `v0.6.5`.
+
 ## 2026-12-20
 
 ### Added (v0.6.4)

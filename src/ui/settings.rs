@@ -1979,11 +1979,10 @@ fn render_display_tab(
         );
         let selected_accent = current_preset.map_or(config.accent_color, |p| p.accent_color);
         let sel_sw = pal.readable_accent(selected_accent);
-        setting_row_new(
+        setting_row(
             ui,
             "Preset",
             Some("16 Asset Themes (default: Minimalism Dark) + Liebert legacy collection; auto-syncs widgets & dock"),
-            accent,
             |ui| {
                 let mut clicked_preset: Option<&'static str> = None;
                 egui::ComboBox::from_id_salt("theme_preset_select")
@@ -2966,13 +2965,14 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                 );
                 setting_field_header(
                     ui,
-                    "Dock layout style (20 options)",
+                    "Dock layout style (21 options)",
                     "Structural dock layout, framing, and active indicator style",
                     );
-                setting_row(
+                setting_row_new(
                     ui,
                     "Layout structure",
-                    Some("Choose from 20 dock layouts inspired by the supplied design references"),
+                    Some("Default: Minimalism Dark (matches assets/theme/Dock_Window_Preview)"),
+                    accent,
                     |ui| {
                         egui::ComboBox::from_id_salt("dock_layout_style_combo")
                             .width(control_w)
@@ -3260,10 +3260,11 @@ fn render_dock_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut bo
                     );
                 },
             );
-            setting_row(
+            setting_row_new(
                 ui,
                 "All Apps modal layout",
-                Some("Grid, List, Compact Grid, or Minimal Bento view in All Applications"),
+                Some("Default: Bento (Minimalism Dark 2-col cards matching assets/theme/application_launcher)"),
+                accent,
                 |ui| {
                     changed |= segmented_bar(
                         ui,
@@ -4192,11 +4193,10 @@ fn render_lyrics_tab(ui: &mut egui::Ui, config: &mut Config, config_dirty: &mut 
 
         ui.add_space(SP_3);
         settings_section(ui, "Translation & timing", None, |ui| {
-            setting_row_new(
+            setting_row(
                 ui,
                 "Lyric source",
                 Some("Preferred provider; automatically falls back to other sources if fetching fails"),
-                accent,
                 |ui| {
                     egui::ComboBox::from_id_salt("lyric_source")
                         .width(190.0)

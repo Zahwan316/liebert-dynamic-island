@@ -5,6 +5,20 @@ Versioning follows `X.Y.Z` with automatic carry-over at `10` (`Z >= 10` → `Y +
 
 ---
 
+## [0.6.5] - 2026-12-21
+
+### Added
+- **Native Per-Theme Surface Parity (`box-shadow`, Border, Depth, Bevel, Glow & Radius) (`src/config.rs`, `src/ui/desktop_clock.rs`, `src/ui/dock.rs`):** Added `ThemeSurfaceStyle`, `Config::surface_style()`, `Config::style_radius_u8()`, `contrast_fg()`, `theme_border_spec()`, and `paint_styled_surface()` so every theme style from `assets/theme/RULES.md` (`Minimalism Dark`, `Minimalism`, `Flat`, `Glassmorphism`, `Claymorphism`, `Neo Brutalism`, `Neumorphism`, `Cozy`, `Anime`, `Cyberpunk 2077`, `macOS Style`, `Windows 11 Fluent`, `Google Material 3`, `Hyprland Caelestia/end-4/Noctalia`, and `Liebert`) renders authentic shadows, borders, inner bevels/sheens, dual shadows, ambient glows, or zero-shadow flat surfaces natively on `SoftCanvas` / `egui` (Windows & Linux) with default font **`Poppins`**.
+- **Minimalism Dark Dock Layout (`DockLayoutStyle::MinimalDark`) (`src/config.rs`, `src/ui/dock.rs`, `src/ui/settings.rs`):** Added and set **`0. Minimalism Dark`** as the default Dock layout matching `assets/theme/Dock_Window_Preview/dock_window_preview_minimalism_dark/code.html` (rounded-`12px` bordered app tiles, inverted high-contrast launcher tile with round active dot, round `4px` running dots, inline bordered Media Pill without a dot underneath, tabular right-aligned clock/date, and rounded-square **Show Desktop** button).
+
+### Changed
+- **Minimalism Dark Application Launcher Default (`DockAllAppsLayout::MinimalBento`) (`src/config.rs`, `src/ui/dock.rs`, `src/ui/settings.rs`):** Set **`MinimalBento`** as default and aligned the All Applications drawer with `assets/theme/application_launcher/app_launcher_minimalism_dark/code.html` (`rounded-[16px]` theme-styled shell, bordered `rounded-[12px]` search well, bordered 2-column app cards, luminance-aware active chip contrast).
+- **Settings `NEW` Badge Lifecycle (`src/ui/settings.rs`):** Removed `v0.6.4` `NEW` badges from `Preset` and `Lyric source` per `AGENTS.md §9` and added `NEW` badges to **`Layout structure`** (Dock) and **`All Apps modal layout`**.
+- **Theme Rules & Documentation (`AGENTS.md`, `assets/theme/**/RULES.md`):** Added `RULES.md` across all 155 directories in `assets/theme/` specifying actual `gap`, `padding`, `border`, colors, `depth`, `box-shadow`, default font `Poppins`, mandatory `code.html` read-first rule, mandatory Settings wiring for layout variants, mandatory native `SoftCanvas` rendering parity (`AGENTS.md §11`), and functional buttons across Windows & Linux.
+
+### Fixed
+- **Dock App Right-Click Context Menu on Windows & Linux (`src/ui/dock.rs`):** Fixed missing/invisible/clipped right-click context menus on Dock apps by adding `context_menu` / `ctx_menu_anim` / `closing_context_menu` to `DockRuntimeState::needs_animation_tick()`, raising `popup_headroom` to `232 px` while open, guarding `bar_bg_resp.secondary_clicked()` and outside-click close with `opened_item_ctx_this_frame`, expanding icon hitboxes to capture slightly off-center/magnified clicks, setting `ctx_menu_anim = 1.0` on open for immediate visibility, and supporting vertical (`Left`/`Right`) Dock context menu positioning.
+
 ## [0.6.4] - 2026-12-20
 
 ### Added

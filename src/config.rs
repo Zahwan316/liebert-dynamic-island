@@ -357,6 +357,7 @@ impl DockTheme {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum DockLayoutStyle {
     #[default]
+    MinimalDark,
     MacOsFloating,
     Windows11Taskbar,
     SplitIsland,
@@ -380,7 +381,8 @@ pub enum DockLayoutStyle {
 }
 
 impl DockLayoutStyle {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
+        Self::MinimalDark,
         Self::MacOsFloating,
         Self::Windows11Taskbar,
         Self::SplitIsland,
@@ -405,6 +407,7 @@ impl DockLayoutStyle {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::MinimalDark => "0. Minimalism Dark",
             Self::MacOsFloating => "1. macOS Floating",
             Self::Windows11Taskbar => "2. Windows 11 Bar",
             Self::SplitIsland => "3. Split Island",
@@ -634,10 +637,10 @@ impl DockColorMode {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum DockAllAppsLayout {
-    #[default]
     GroupedGrid,
     GroupedList,
     CompactGrid,
+    #[default]
     MinimalBento,
 }
 
@@ -1216,7 +1219,7 @@ impl Default for Config {
             dock_icon_size: 36.0,
             dock_corner_radius: 20.0,
             dock_theme: DockTheme::Auto,
-            dock_layout_style: DockLayoutStyle::MacOsFloating,
+            dock_layout_style: DockLayoutStyle::MinimalDark,
             dock_color_mode: DockColorMode::Auto,
             dock_blur_enabled: true,
             dock_blur_strength: 0.78,
@@ -1231,7 +1234,7 @@ impl Default for Config {
             dock_all_apps_grouping: DockAllAppsGrouping::ByCategory,
             dock_popup_position: DockPopupPosition::AboveDock,
             dock_sync_windows_taskbar: true,
-            dock_all_apps_layout: DockAllAppsLayout::GroupedGrid,
+            dock_all_apps_layout: DockAllAppsLayout::MinimalBento,
             dock_color_source: WidgetColorSource::Settings,
             dock_pinned_apps: Vec::new(),
             clock_timezone: "Local".to_owned(),
@@ -1540,6 +1543,22 @@ impl LyricSource {
             ],
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThemeSurfaceStyle {
+    MinimalDark,
+    MinimalLight,
+    Flat,
+    Glassmorphism,
+    Claymorphism,
+    NeoBrutalism,
+    Neumorphism,
+    Cozy,
+    AnimeGlow,
+    CyberGlow,
+    ElevatedDark,
+    ElevatedLight,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2345,6 +2364,37 @@ impl Config {
         })
     }
 
+    /// Resolves the active theme's visual surface style (box-shadow, border, depth, bevel, glow)
+    /// so `SoftCanvas` / `src/ui/` renders every theme distinctly per `assets/theme/RULES.md`.
+    pub fn surface_style(&self) -> ThemeSurfaceStyle {
+        match self.matching_preset().map(|p| p.id) {
+            Some("minimalism_dark") => ThemeSurfaceStyle::MinimalDark,
+            Some("minimalism") => ThemeSurfaceStyle::MinimalLight,
+            Some("flat") => ThemeSurfaceStyle::Flat,
+            Some("glassmorphism") => ThemeSurfaceStyle::Glassmorphism,
+            Some("claymorphism") => ThemeSurfaceStyle::Claymorphism,
+            Some("neo_brutalism") => ThemeSurfaceStyle::NeoBrutalism,
+            Some("neumorphism") => ThemeSurfaceStyle::Neumorphism,
+            Some("cozy") => ThemeSurfaceStyle::Cozy,
+            Some("anime") => ThemeSurfaceStyle::AnimeGlow,
+            Some("cyberpunk_2077_theme") => ThemeSurfaceStyle::CyberGlow,
+            _ if self.theme_mode == ThemeMode::Light => ThemeSurfaceStyle::ElevatedLight,
+            _ => ThemeSurfaceStyle::ElevatedDark,
+        }
+    }
+
+    /// Resolves the signature corner radius from `assets/theme/RULES.md` for the active preset.
+    pub fn style_radius_u8(&self) -> u8 {
+        match self.matching_preset().map(|p| p.id) {
+            Some("minimalism_dark") => 24,
+            Some("windows_11_fluent") => 12,
+            Some("hyprland_noctalia") => 14,
+            Some("google_material_3" | "hyprland_caelestia") => 20,
+            Some(_) => 18,
+            None => self.corner_radius.clamp(8, 28),
+        }
+    }
+
     pub fn apply_preset(&mut self, name: &str) {
         if let Some(preset) = THEME_PRESETS.iter().find(|p| p.id == name) {
             self.bg_color = preset.bg_color;
@@ -2400,14 +2450,16 @@ mod tests {
 
     #[test]
     fn dock_layout_styles_offer_twenty_distinct_choices() {
-        assert_eq!(DockLayoutStyle::ALL.len(), 20);
+        assert_eq!(DockLayoutStyle::ALL.len(), 21);
+        assert_eq!(DockLayoutStyle::default(), DockLayoutStyle::MinimalDark);
+        assert_eq!(DockAllAppsLayout::default(), DockAllAppsLayout::MinimalBento);
         let mut labels = DockLayoutStyle::ALL
             .into_iter()
             .map(DockLayoutStyle::label)
             .collect::<Vec<_>>();
         labels.sort_unstable();
         labels.dedup();
-        assert_eq!(labels.len(), 20);
+        assert_eq!(labels.len(), 21);
     }
 
     #[test]

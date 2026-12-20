@@ -31,7 +31,7 @@ Referensi cakupan fitur: [[PRD-LiebertDynamicIsland-MVP]].
 ### Fase 4: Testing & Release
 - [x] Tambahkan unit test state machine, config, clock, lyrics, todo, calendar, pomodoro, album accent, fullscreen rect, & text truncation (`cargo test` — 35 tests passed)
 - [ ] Uji manual edge cases: multi-notifikasi berurutan, teks panjang/Unicode, multi-DPI scaling, hover expand live, top-edge hover reveal saat auto-hide, Spotify lyrics, & Google Calendar `.ics`
-- [ ] Verifikasi target performa `--release`: RAM idle `< 10 MB` (target yang diminta pengguna), CPU idle `< 0.5%`, latency `< 150 ms` *(v0.6.4 Wayland `--demo`: `20,348 kB` VmRSS / `17,306 kB` PSS dengan `Pss_Anon` `4,752 kB`, `Pss_File` `10,832 kB`, `Pss_Shmem` `1,722 kB` — turun ~4.2 MB dari v0.6.3 `24,568 kB`; target `< 10 MB` total masih tertahan `Pss_File`/`Pss_Shmem`)*
+- [ ] Verifikasi target performa `--release`: RAM idle `< 10 MB` (target yang diminta pengguna), CPU idle `< 0.5%`, latency `< 150 ms` *(v0.6.5 Wayland `--demo`: `22,820 kB` VmRSS / `18,663 kB` PSS dengan `Pss_Anon` `5,904 kB`, `Pss_File` `11,125 kB`, `Pss_Shmem` `1,634 kB`; target `< 10 MB` total masih tertahan `Pss_File`/`Pss_Shmem`)*
 - [x] Perbarui `README.md` (cara build, izin Windows, catatan daemon Linux) & lakukan smoke test binary Windows + Linux *(README.md diperbarui sesuai kode aktual; smoke test Linux masih pending)*
 - [x] **Paket rilis v0.1.0:** AppImage + tar.gz Linux dibangun lokal; `PKGBUILD`/`.SRCINFO` AUR, skrip NSIS Windows, dan workflow GitHub Actions disiapkan untuk publikasi aset saat tag `v*` (installer Windows dibangun di CI; submit AUR masih membutuhkan akun maintainer)
 
