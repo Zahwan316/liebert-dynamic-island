@@ -1,32 +1,40 @@
-# Aturan Desain — `toast_dynamic_island`
+# Aturan Desain & Style Tokens — `toast_dynamic_island`
 
-Referensi visual untuk **Toast Notification Notch** (status compact & expanded) (`src/state.rs`, `src/ui/mod.rs`). Lihat juga aturan induk di [../RULES.md](../RULES.md).
+Referensi visual untuk **Toast Notification Notch** (compact & expanded) (`src/state.rs`, `src/ui/mod.rs`). Lihat aturan induk & matriks 16 tema di [../RULES.md](../RULES.md).
 
-## 1. Struktur Dua Status Wajib
-Setiap `code.html` menggunakan kanvas `w-[540px]` berisi dua frame vertikal dengan top strip `3px` dan inverted corner ears SVG `18x18px`:
-1. **Compact Toast** (`w-[460px]`, `rounded-b-[24px]`):
-   - Avatar/ikon aplikasi `40x40px` (`rounded-[14px]`, `shrink-0`) dengan dot status kecil di sudut kanan bawah.
-   - Judul/pengirim (`truncate`) + pill nama app + satu baris isi pesan (`truncate`).
-   - Timestamp ringkas (`now`, `shrink-0`) + tombol `Dismiss` bulat `28x28px` (`aria-label="Dismiss"`).
-   - Progress bar timer auto-dismiss tipis (`h-[3px]`) di tepi bawah.
-2. **Expanded Toast** (`w-[480px]`, `rounded-b-[26px]`):
-   - Baris header: pill nama aplikasi + timestamp di kiri; tombol `Inbox` + ikon `settings` (`28x28px`, `aria-label="Settings"`) di kanan.
-   - Kartu konten pesan (`rounded-[18px]`, `p-3`): avatar `44x44px`, judul (`truncate`), dan isi pesan penuh tanpa dipotong agresif.
-   - Footer: progress bar timer auto-dismiss (`h-[3px]`, `flex-1`) + tombol utama `Dismiss` (`rounded-full`, kontras tinggi).
+## 1. Tipografi Default
+- **Default Font UI:** **`Poppins`** (`400` / `600` / `700`) pada Dynamic Island native (`assets/fonts/Poppins-*.ttf`).
+- **Timestamp & Timer:** `tabular-nums` (`JetBrains Mono` di web).
 
-## 2. Daftar Subfolder
+## 2. Token Gap, Padding, Border & Radius
+| Elemen | Gap | Padding | Border & Radius | Ukuran Referensi |
+|---|---|---|---|---|
+| Kanvas Dual-State | `gap-5` (`20px`) | `pb-5` (`20px`) | `rounded-[16px]`, top strip `3px` + corner ears `18×18px` | `w-[540px]` |
+| Compact Toast | `gap-3` (`12px`) horizontal, `gap-2.5` vertikal | `px-4 pt-2.5 pb-3` | `rounded-b-[24px]` | `w-[460px]`, avatar `40×40px` (`rounded-[14px]`) |
+| Expanded Toast | `gap-3` (`12px`) | `px-4 pt-2.5 pb-3.5` | `rounded-b-[26px]` | `w-[480px]`, avatar `44×44px` |
+| Kartu Konten Expanded | `gap-3` (`12px`) | `p-3` (`12px`) | `rounded-[18px]`, `#1E1E22` | pesan penuh (tanpa potong agresif) |
+| Pill App / Tombol `Inbox` | `gap-1.5`–`gap-2` | `px-2.5 py-0.5` / `py-1` | `rounded-full` | teks `11px`, settings/dismiss `28×28px` |
+| Tombol Utama `Dismiss` | — | `px-5 py-1.5` (`20px 6px`) | `rounded-full` | kontras penuh (`#FAFAFA` / `#09090B`) |
+| Progress Timer Bar | — | — | `rounded-full` | `h-[3px]` (atau bar vertikal `3px` / ring) |
+
+## 3. Warna, Depth & `box-shadow` (Web → Dynamic Island)
+- **Palet Default (`minimalism_dark`):** canvas `#09090B`, toast `#141416`, content card `#1E1E22`, pill/track `#27272A`, border tipis `#3F3F46`, text/progress/dismiss `#FAFAFA`, muted `#A1A1AA`, timestamp `#71717A`.
+- **Border Tema Lain:** `#E2D3C1` (Cozy), `#000000` `border-2` / `border-x-2` / `border-b-2` (Neo Brutalism).
+- **Depth Stack:** L1 Toast Shell (`3px` strip + `18px` inverted ears) → L2 Expanded Content Card → L3 App Pill / Timer Progress / `Dismiss` Primary Action.
+- **`box-shadow` Web → Native:**
+  - Dark default: compact `0 14px 34px rgba(0,0,0,0.65)`, expanded `0 18px 40px rgba(0,0,0,0.70)` → soft shadow dalam yang sedikit melebar saat expand.
+  - Claymorphism: inner bevel + `0 4px 10px rgba(125,112,178,0.16)`.
+  - Neo Brutalism: `2px 2px 0 #000000` hard offset hitam tanpa blur.
+  - Neumorphism: dual shadow terang-gelap pada permukaan `#E0E5EC`.
+- **Penerapan di Dynamic Island:** Indikator sisa waktu auto-dismiss wajib selalu tampil (bar horizontal/vertikal, segmen, atau ring). Compact membatasi 1 baris (`truncate`), expanded menampilkan pesan penuh.
+
+## 4. Aturan Interaksi & Daftar Subfolder
+- **Fungsi Tombol (Windows & Linux):** Tombol `Dismiss`, `Inbox`, `Settings`, dan aksi cepat toast wajib berfungsi sebagaimana fungsinya di Windows dan Linux.
+- **Aksesibilitas:** Semua tombol ikon wajib memiliki `aria-label`.
 - **Tema langsung (16):** `toast_notch_anime`, `toast_notch_claymorphism`, `toast_notch_cozy`, `toast_notch_cyberpunk_2077`, `toast_notch_flat`, `toast_notch_glassmorphism`, `toast_notch_minimalism`, `toast_notch_minimalism_dark`, `toast_notch_neo_brutalism`, `toast_notch_neumorphism`, `toast_notch_variation_1_google_material_3`, `toast_notch_variation_2_windows_11_fluent`, `toast_notch_variation_3_hyprland_end_4`, `toast_notch_variation_4_hyprland_noctalia`, `toast_notch_variation_5_hyprland_caelestia`, `toast_notch_variation_6_macos_style`.
 - **Varian layout (`toast_layout_variant/`, 5):**
-  1. `toast_layout_1_top_progress_action_grid_minimalism_dark` (progress accent di tepi atas + grid aksi 2 kolom setara)
-  2. `toast_layout_2_vertical_timer_side_actions_minimalism_dark` (bar timer vertikal kiri + kolom aksi vertikal kanan)
-  3. `toast_layout_3_segmented_bar_two_tile_bento_minimalism_dark` (bar timer 4 segmen + bento 2 tile di dalam notch)
-  4. `toast_layout_4_circular_timer_quote_block_minimalism_dark` (ring countdown melingkar di kanan + blok kutipan pesan)
-  5. `toast_layout_5_squircle_badge_action_column_minimalism_dark` (badge squircle + kolom aksi bertumpuk dengan divider vertikal)
-
-## 3. Aturan Khusus
-- **Timer Auto-Dismiss Wajib Terlihat:** Baik compact maupun expanded wajib menampilkan indikator sisa waktu (bar horizontal, bar vertikal, segmen, atau ring melingkar) agar pengguna tahu kapan toast menutup otomatis.
-- **Teks & Truncation:** Mode compact membatasi pesan ke satu baris (`truncate`, `min-w-0`); mode expanded memberi ruang membaca pesan penuh sebelum pengguna memilih `Dismiss` atau `Inbox`.
-- **Aksi Utama Tunggal:** Tombol `Dismiss` wajib menjadi aksi paling kontras di footer/baris aksi; `Inbox` dan `Settings` bersifat sekunder.
-- **Aksesibilitas:** Semua tombol ikon (`Dismiss`, `Settings`) wajib memiliki `aria-label`.
-- **Penamaan:** Untuk gaya tema baru, gunakan `toast_notch_<nama_tema>`; untuk varian struktur baru di `toast_layout_variant/`, gunakan `toast_layout_<N>_<deskripsi>_minimalism_dark`.
-- **Fungsi Tombol (Windows & Linux):** Tombol `Dismiss`, `Inbox`, `Settings`, dan aksi cepat toast wajib berfungsi sebagaimana fungsinya di Windows dan Linux.
+  1. `toast_layout_1_top_progress_action_grid_minimalism_dark`
+  2. `toast_layout_2_vertical_timer_side_actions_minimalism_dark`
+  3. `toast_layout_3_segmented_bar_two_tile_bento_minimalism_dark`
+  4. `toast_layout_4_circular_timer_quote_block_minimalism_dark`
+  5. `toast_layout_5_squircle_badge_action_column_minimalism_dark`
