@@ -4,6 +4,7 @@ Spesifikasi gaya untuk mockup [`code.html`](code.html) pada kategori `notificati
 Lihat juga [RULES.md kategori](../RULES.md) dan [RULES.md induk](../../RULES.md).
 
 ## 1. Identitas Gaya & Tipografi Default
+- **Wajib Baca `code.html` Terlebih Dahulu:** Sebelum merancang, mengubah, atau mengimplementasikan tema/layout ini ke `SoftCanvas` / `src/ui/`, model **wajib membaca [`code.html`](code.html) terlebih dahulu** agar memahami gambaran visual, struktur layout, proporsi, warna, border, depth, dan `box-shadow` yang sebenarnya (bukan menebak dari ringkasan saja).
 - **Gaya / Tema:** **Windows 11 Fluent** (`Dark`)
 - **Default Font UI:** **`Poppins`** (`400` / `600` / `700` dari `assets/fonts/Poppins-*.ttf`). Angka jam/durasi/timer/persentase wajib `tabular-nums`.
 - **Judul Mockup:** Notifications Center (Windows 11 Fluent · Dynamic Island)

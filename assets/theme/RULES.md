@@ -3,6 +3,7 @@
 Aturan induk untuk seluruh referensi desain HTML (`code.html`) di dalam `assets/theme/` dan kontrak penerjemahannya ke aplikasi native **Liebert Dynamic Island** (`src/ui/`, `eframe 0.37`, CPU renderer `SoftCanvas`).
 
 ## 1. Tipografi Default
+- **Wajib Baca `code.html` Terlebih Dahulu:** Sebelum merancang, mengubah, atau mengimplementasikan tema maupun varian layout mana pun ke `SoftCanvas` / `src/ui/`, model **wajib membaca file `code.html`** pada subfolder tema/varian terkait terlebih dahulu agar memahami gambaran nyata layout, hierarki, spacing, warna, border, depth, dan `box-shadow`.
 - **Default Font UI:** **`Poppins`** (`400` Regular, `600` SemiBold, `700` Bold) — sudah dibundel lokal di `assets/fonts/Poppins-{Regular,SemiBold,Bold}.ttf` dan dipakai sebagai font default aplikasi (`src/ui/fonts.rs`).
 - **Angka & Telemetri:** Jam, durasi, timer, FPS, persentase, dan tanggal tabular wajib memakai **`tabular-nums`** (`JetBrains Mono` / `Spline Sans Mono` di mockup web; fallback monospace/Poppins tabular di native).
 - **Ikon:** Mockup web memakai `Material Symbols Outlined` (`wght 300`, `opsz 20`); aplikasi native memakai ikon vektor di `src/ui/icons.rs`. **Jangan** mengambil font/ikon dari CDN saat runtime Rust.

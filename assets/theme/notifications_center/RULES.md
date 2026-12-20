@@ -3,6 +3,7 @@
 Referensi visual untuk **Notifications Center / Inbox** (`src/state.rs`, `src/ui/mod.rs`). Lihat aturan induk & matriks 16 tema di [../RULES.md](../RULES.md).
 
 ## 1. Tipografi Default
+- **Wajib Baca `code.html` Terlebih Dahulu:** Sebelum mengimplementasikan atau mengubah tema/varian di folder ini ke `SoftCanvas` / `src/ui/`, model **wajib membaca file `code.html`** di dalam subfolder yang relevan terlebih dahulu agar memahami gambaran nyata layout, hierarki, spacing, warna, border, depth, dan `box-shadow`.
 - **Default Font UI:** **`Poppins`** (`400` / `600` / `700`) pada Dynamic Island native (`assets/fonts/Poppins-*.ttf`).
 - **Jam & Timestamp Notifikasi:** `tabular-nums` (`JetBrains Mono` / `Spline Sans Mono` di web).
 

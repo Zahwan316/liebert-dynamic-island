@@ -3,6 +3,7 @@
 Referensi visual untuk **Bottom Dock** dan **Window Preview Popover** (`src/dock.rs`, `src/ui/dock.rs`). Lihat aturan induk & matriks 16 tema di [../RULES.md](../RULES.md).
 
 ## 1. Tipografi Default
+- **Wajib Baca `code.html` Terlebih Dahulu:** Sebelum mengimplementasikan atau mengubah tema/varian di folder ini ke `SoftCanvas` / `src/ui/`, model **wajib membaca file `code.html`** di dalam subfolder yang relevan terlebih dahulu agar memahami gambaran nyata layout, hierarki, spacing, warna, border, depth, dan `box-shadow`.
 - **Default Font UI:** **`Poppins`** (`400` / `500` / `600` / `700`) — konsisten dengan seluruh mockup `Dock_Window_Preview` dan runtime `assets/fonts/Poppins-*.ttf`.
 - **Jam, Tanggal & Durasi Media:** `tabular-nums` (`JetBrains Mono` di web; `Poppins` tabular / monospace di native).
 - **Ikon:** `Material Symbols Outlined` (`18–22px`) di web → `src/ui/icons.rs` di native.
