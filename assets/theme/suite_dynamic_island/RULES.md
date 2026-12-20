@@ -35,3 +35,4 @@ Referensi visual **Suite Menyeluruh** Liebert Dynamic Island: 2 compact notches,
 - **Varian layout (`liebert_dynamic_island_suite_layout_variant/`, 6):**
   - `liebert_dynamic_island_suite_cyberpunk_2077` *(tema penuh yang sementara tersimpan di sini)*
   - `liebert_dynamic_island_suite_minimalism_dark_child_layout_1` .. `child_layout_5`
+- **Paritas `SoftCanvas` / `src/ui/` (`AGENTS.md` §11):** `box-shadow`, border, depth (`L0–L4`), radius, gap, dan padding masing-masing gaya wajib dirender secara nyata di `SoftCanvas` / `src/ui/` (Windows & Linux) pada tiap rilis.

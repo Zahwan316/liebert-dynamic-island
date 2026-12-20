@@ -40,3 +40,4 @@ Referensi visual untuk **Bottom Dock** dan **Window Preview Popover** (`src/dock
   4. `dock_variation_4_horizontal_wide_dock_noctalia` (`1280px` — 3 modul lebar)
   5. `dock_variation_5_pure_icon_dock_utility_capsule_macos` (`760px` — dok ikon murni + kapsul utilitas `64px`)
   6. `dock_variation_6_center_capsule_side_wings_caelestia` (`780px` — kapsul tengah + dua sayap simetris)
+- **Paritas `SoftCanvas` / `src/ui/` (`AGENTS.md` §11):** `box-shadow`, border, depth (`L0–L4`), radius, gap, dan padding masing-masing gaya wajib dirender secara nyata di `SoftCanvas` / `src/ui/` (Windows & Linux) pada tiap rilis.

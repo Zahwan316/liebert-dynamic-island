@@ -39,3 +39,4 @@ Referensi visual untuk panel **Application Launcher** (`src/dock.rs`, `src/ui/do
   4. `launcher_layout_4_spotlight_command_list_minimalism_dark` (`500px`)
   5. `launcher_layout_5_launchpad_squircle_grid_minimalism_dark` (`560px`)
 - **Penamaan Baru:** Gunakan `application_launcher_<nama_tema>`.
+- **Paritas `SoftCanvas` / `src/ui/` (`AGENTS.md` §11):** `box-shadow`, border, depth (`L0–L4`), radius, gap, dan padding masing-masing gaya wajib dirender secara nyata di `SoftCanvas` / `src/ui/` (Windows & Linux) pada tiap rilis.

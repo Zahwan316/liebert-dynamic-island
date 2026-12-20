@@ -38,3 +38,4 @@ Referensi visual untuk **Notifications Center / Inbox** (`src/state.rs`, `src/ui
   3. `notifications_center_minimalism_dark_layout_3_left_control_rail_feed`
   4. `notifications_center_minimalism_dark_layout_4_grouped_app_stack_inline_actions`
   5. `notifications_center_minimalism_dark_layout_5_minimal_feed_bottom_action_bar`
+- **Paritas `SoftCanvas` / `src/ui/` (`AGENTS.md` §11):** `box-shadow`, border, depth (`L0–L4`), radius, gap, dan padding masing-masing gaya wajib dirender secara nyata di `SoftCanvas` / `src/ui/` (Windows & Linux) pada tiap rilis.

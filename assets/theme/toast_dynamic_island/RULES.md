@@ -38,3 +38,4 @@ Referensi visual untuk **Toast Notification Notch** (compact & expanded) (`src/s
   3. `toast_layout_3_segmented_bar_two_tile_bento_minimalism_dark`
   4. `toast_layout_4_circular_timer_quote_block_minimalism_dark`
   5. `toast_layout_5_squircle_badge_action_column_minimalism_dark`
+- **Paritas `SoftCanvas` / `src/ui/` (`AGENTS.md` §11):** `box-shadow`, border, depth (`L0–L4`), radius, gap, dan padding masing-masing gaya wajib dirender secara nyata di `SoftCanvas` / `src/ui/` (Windows & Linux) pada tiap rilis.

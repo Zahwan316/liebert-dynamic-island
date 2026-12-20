@@ -1,0 +1,16 @@
+# Aturan Desain Varian Layout — `notification_layout_variant`
+
+Daftar aturan untuk seluruh subfolder varian layout di dalam `notifications_center/notification_layout_variant/`. Lihat aturan kategori di [RULES.md kategori](../RULES.md) dan aturan induk di [RULES.md induk](../../RULES.md).
+
+## 1. Standar Wajib (Web → Dynamic Island Native)
+- **Default Font:** **`Poppins`** (`assets/fonts/Poppins-{Regular,SemiBold,Bold}.ttf`); angka/jam/timer wajib `tabular-nums`.
+- **Render Nyata `SoftCanvas` / `src/ui/`:** Setiap rilis yang memakai varian di folder ini wajib merender `gap`, `padding`, `border`, `radius`, `depth` (`L0–L4`), dan `box-shadow` khusus gayanya secara nyata di `SoftCanvas` / `src/ui/` (Windows & Linux).
+- **Semua Tombol Wajib Berfungsi:** Seluruh kontrol, navigasi, toggle, dan aksi pada setiap varian wajib berfungsi penuh di **Windows dan Linux** (tanpa *dead button*).
+- **Isolasi Struktur:** Varian layout baru menggunakan tema netral `minimalism_dark` agar fokus evaluasi tetap pada hierarki & proporsi.
+
+## 2. Daftar Subfolder Varian
+- [`notifications_center_minimalism_dark_layout_1_compact_header_split_meta/RULES.md`](notifications_center_minimalism_dark_layout_1_compact_header_split_meta/RULES.md)
+- [`notifications_center_minimalism_dark_layout_2_two_column_notification_grid/RULES.md`](notifications_center_minimalism_dark_layout_2_two_column_notification_grid/RULES.md)
+- [`notifications_center_minimalism_dark_layout_3_left_control_rail_feed/RULES.md`](notifications_center_minimalism_dark_layout_3_left_control_rail_feed/RULES.md)
+- [`notifications_center_minimalism_dark_layout_4_grouped_app_stack_inline_actions/RULES.md`](notifications_center_minimalism_dark_layout_4_grouped_app_stack_inline_actions/RULES.md)
+- [`notifications_center_minimalism_dark_layout_5_minimal_feed_bottom_action_bar/RULES.md`](notifications_center_minimalism_dark_layout_5_minimal_feed_bottom_action_bar/RULES.md)
